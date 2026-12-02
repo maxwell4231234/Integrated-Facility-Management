@@ -1,0 +1,824 @@
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div class="head-left">
+        <h2>工程台账</h2>
+        <span class="sub">工程台账 → 进度上报与版本归档 → 施工资料完整性 → 逾期提醒</span>
+      </div>
+      <div class="head-right">
+        <el-button :icon="Download" @click="onExport">导出</el-button>
+        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openForm()">新增工程</el-button>
+      </div>
+    </div>
+
+    <!-- 统计卡 -->
+    <div class="stat-row">
+      <div class="stat-card">
+        <div class="stat-label">工程总数</div>
+        <div class="stat-value">{{ dash.total }}<span class="unit">个</span></div>
+        <div class="stat-foot">金额合计 ¥{{ money(dash.amountTotal) }}</div>
+      </div>
+      <div class="stat-card ok">
+        <div class="stat-label">施工中</div>
+        <div class="stat-value">{{ dash.doing }}<span class="unit">个</span></div>
+        <div class="stat-foot">在建金额 ¥{{ money(dash.amountOpen) }} · 平均进度 {{ dash.avgProgress }}%</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">已完工</div>
+        <div class="stat-value">{{ dash.done }}<span class="unit">个</span></div>
+        <div class="stat-foot">待开工 {{ dash.planning }} · 暂停 {{ dash.paused }}</div>
+      </div>
+      <div class="stat-card danger">
+        <div class="stat-label">逾期未完工</div>
+        <div class="stat-value">{{ dash.overdue }}<span class="unit">个</span></div>
+        <div class="stat-foot">计划完工日已过但未结项</div>
+      </div>
+      <div class="stat-card warn">
+        <div class="stat-label">资料不全</div>
+        <div class="stat-value">{{ dash.docGap }}<span class="unit">个</span></div>
+        <div class="stat-foot">缺必备资料 · 超 {{ staleDays }} 天未上报 {{ dash.stale }} 个</div>
+      </div>
+    </div>
+
+    <!-- 筛选 -->
+    <div class="filter-bar">
+      <el-input v-model="query.keyword" placeholder="编号 / 名称 / 单位 / 负责人"
+                clearable style="width: 200px" @keyup.enter="onSearch" />
+      <el-select v-model="query.type" placeholder="全部类型" clearable style="width: 116px">
+        <el-option v-for="t in meta.types" :key="t.value" :label="t.label" :value="t.value" />
+      </el-select>
+      <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 110px">
+        <el-option v-for="s in meta.statuses" :key="s.value" :label="s.label" :value="s.value" />
+      </el-select>
+      <el-date-picker v-model="planRange" type="daterange" unlink-panels
+                      range-separator="~" start-placeholder="计划完工起" end-placeholder="计划完工止"
+                      value-format="YYYY-MM-DD" style="width: 232px" />
+      <el-checkbox v-model="query.overdue">只看逾期</el-checkbox>
+      <el-checkbox v-model="query.docGap">只看资料不全</el-checkbox>
+      <el-button type="primary" :icon="Search" @click="onSearch">查询</el-button>
+      <el-button @click="onReset">重置</el-button>
+    </div>
+
+    <!-- 台账 -->
+    <el-table :data="rows" v-loading="loading" size="small" border class="tbl"
+              :row-class-name="rowClass" style="width: 100%">
+      <el-table-column prop="projectNo" label="工程编号" width="116" />
+      <el-table-column label="工程名称 / 施工单位" min-width="192">
+        <template #default="{ row }">
+          <div class="nm">{{ row.name }}</div>
+          <div class="ct" :title="row.contractor">{{ row.contractor || '—' }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="类型" width="88">
+        <template #default="{ row }">
+          <el-tag size="small" effect="plain" :type="typeTag(row.type)">{{ row.typeLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="施工区间" width="164">
+        <template #default="{ row }">
+          <div class="range">{{ row.rangeLabel }}</div>
+          <div class="sub-line" :class="leftClass(row)">{{ leftText(row) }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="进度" width="118">
+        <template #default="{ row }">
+          <el-progress :percentage="Number(row.progress || 0)" :stroke-width="8"
+                       :color="progressColor(row)" :show-text="true" />
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="78" align="center">
+        <template #default="{ row }">
+          <el-tag size="small" :type="statusTag(row.status)" effect="plain">{{ row.statusLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="资料" width="84" align="center">
+        <template #default="{ row }">
+          <el-button link :type="row.docComplete ? 'success' : 'warning'" @click="openDocs(row)">
+            {{ row.docComplete ? '齐全' : `缺 ${row.missingCount} 项` }}
+          </el-button>
+        </template>
+      </el-table-column>
+      <el-table-column label="最近上报" width="94" align="center">
+        <template #default="{ row }">
+          <div class="sub-line">{{ row.lastReportDate || '未上报' }}</div>
+          <div v-if="row.daysSinceReport !== undefined && row.daysSinceReport !== null"
+               class="sub-line" :class="{ orange: row.stale }">{{ row.daysSinceReport }} 天前</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="200" fixed="right">
+        <template #default="{ row }">
+          <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
+          <el-button v-if="canManage && row.status !== 'DONE'" link type="success"
+                     @click="openProgress(row)">上报</el-button>
+          <el-button link type="primary" @click="openHistory(row)">进度</el-button>
+          <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+          <el-button v-if="canManage" link type="danger" @click="onDelete(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div class="pager">
+      <el-pagination v-model:current-page="query.page" v-model:page-size="query.size"
+                     :total="total" :page-sizes="[10, 20, 50, 100]"
+                     layout="total, sizes, prev, pager, next" background
+                     @size-change="load" @current-change="load" />
+    </div>
+
+    <!-- 新增 / 编辑 -->
+    <el-dialog v-model="formVisible" :title="form.id ? '编辑工程' : '新增工程'" width="720px" destroy-on-close>
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" class="form">
+        <div class="grid2">
+          <el-form-item label="工程编号" prop="projectNo">
+            <el-input v-model="form.projectNo" :placeholder="meta.projectNoRule || '留空自动生成'" maxlength="64" />
+          </el-form-item>
+          <el-form-item label="工程类型" prop="type">
+            <el-select v-model="form.type" style="width: 100%">
+              <el-option v-for="t in meta.types" :key="t.value" :label="t.label" :value="t.value" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item label="工程名称" prop="name">
+          <el-input v-model="form.name" maxlength="200" show-word-limit placeholder="如：地下车库防水修缮工程" />
+        </el-form-item>
+        <div class="grid2">
+          <el-form-item label="施工单位" prop="contractor">
+            <el-input v-model="form.contractor" maxlength="200" placeholder="施工单位 / 班组" />
+          </el-form-item>
+          <el-form-item label="负责人" prop="owner">
+            <el-input v-model="form.owner" maxlength="64" placeholder="项目负责人" />
+          </el-form-item>
+        </div>
+        <div class="grid2">
+          <el-form-item label="负责人电话" prop="ownerPhone">
+            <el-input v-model="form.ownerPhone" maxlength="32" />
+          </el-form-item>
+          <el-form-item label="工程金额" prop="amount">
+            <el-input-number v-model="form.amount" :min="0" :precision="2" :step="1000"
+                             controls-position="right" style="width: 100%" />
+          </el-form-item>
+        </div>
+        <div class="grid3">
+          <el-form-item label="开工日期" prop="startDate">
+            <el-date-picker v-model="form.startDate" type="date" value-format="YYYY-MM-DD"
+                            style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="计划完工" prop="planEndDate">
+            <el-date-picker v-model="form.planEndDate" type="date" value-format="YYYY-MM-DD"
+                            style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="状态" prop="status">
+            <el-select v-model="form.status" style="width: 100%" :disabled="form.id && form.status === 'DONE'">
+              <el-option v-for="s in (form.id ? meta.statuses : meta.manualStatuses || [])"
+                         :key="s.value" :label="s.label" :value="s.value" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item label="备注" prop="remark">
+          <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        </el-form-item>
+        <div v-if="!form.id" class="tip-line">
+          提示：新建后进度为 0%，到「上报」里登记第一次进度；进度到 100% 自动结项并写实际完工日。
+        </div>
+        <div v-else-if="form.status === 'DONE'" class="tip-line">
+          已完工工程不能直接改回施工中；如需退回，请在「进度」里做进度回退（需管理密码）。
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="formVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="onSave">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 进度上报 -->
+    <el-dialog v-model="progressVisible" title="上报进度" width="560px" destroy-on-close>
+      <div class="dlg-head">
+        <span class="dlg-title">{{ cur?.projectNo }} {{ cur?.name }}</span>
+        <span class="dlg-sub">当前进度 {{ cur?.progress }}%，进度只能递增；回退请用「进度调整」</span>
+      </div>
+      <el-form label-width="98px" class="form">
+        <div class="grid2">
+          <el-form-item label="上报日期" required>
+            <el-date-picker v-model="progressForm.reportDate" type="date" value-format="YYYY-MM-DD"
+                            style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="上报后进度" required>
+            <el-input-number v-model="progressForm.progress" :min="Number(cur?.progress || 0)" :max="100"
+                             :step="5" controls-position="right" style="width: 100%" />
+          </el-form-item>
+        </div>
+        <el-form-item label="进度说明">
+          <el-input v-model="progressForm.note" type="textarea" :rows="3" maxlength="1000" show-word-limit
+                    placeholder="如：完成防水卷材铺贴 60%，正在进行保护层施工" />
+        </el-form-item>
+        <el-form-item label="现场照片">
+          <div class="photo-box">
+            <div v-for="(p, i) in progressForm.photoPaths" :key="p" class="photo-item">
+              <img :src="photoSrc[p] || ''" alt="照片" />
+              <span class="photo-del" @click="removePhoto(i)">×</span>
+            </div>
+            <label class="photo-add" v-if="progressForm.photoPaths.length < 6">
+              <input type="file" accept="image/*" hidden multiple @change="onPhotoPick" />
+              <el-icon><Plus /></el-icon>
+              <span>上传照片</span>
+            </label>
+          </div>
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon
+                title="提交后会更新项目当前进度、最近上报日期，并生成一次版本归档（可在系统「版本归档」里回看）。" />
+      <template #footer>
+        <el-button @click="adjustVisible = true">进度回退</el-button>
+        <el-button @click="progressVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="onReport">提交</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 进度回退 -->
+    <el-dialog v-model="adjustVisible" title="进度回退 / 修正" width="480px" destroy-on-close>
+      <el-alert type="warning" :closable="false" show-icon
+                title="回退会留痕（记 rollback 标记与原因），且需要管理密码。回退到 100% 以下时，已完工工程会退回「施工中」并清空实际完工日。" />
+      <el-form label-width="86px" class="form" style="margin-top: 12px">
+        <el-form-item label="调整后进度" required>
+          <el-input-number v-model="adjustForm.progress" :min="0" :max="100" :step="5"
+                           controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="回退原因" required>
+          <el-input v-model="adjustForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit
+                    placeholder="如：上报表单填错，实际只完成 40%" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="adjustVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="onAdjust">确认回退</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 进度历史 -->
+    <el-drawer v-model="historyVisible" title="进度上报历史" size="560px" destroy-on-close>
+      <div class="rel-head">
+        <span class="rel-title">{{ cur?.projectNo }} {{ cur?.name }}</span>
+        <span class="rel-sub">共 {{ history.length }} 次上报，当前 {{ cur?.progress }}%</span>
+      </div>
+      <el-empty v-if="!history.length" description="还没有进度上报" />
+      <el-timeline v-else class="history">
+        <el-timeline-item v-for="h in history" :key="h.id"
+                          :timestamp="h.reportDate" placement="top"
+                          :type="h.rollbackFlag ? 'warning' : 'primary'">
+          <div class="his-line">
+            <b>{{ h.progress }}%</b>
+            <el-tag v-if="h.rollbackFlag" size="small" type="warning" effect="plain">回退</el-tag>
+            <span class="his-by">{{ h.submittedBy || '—' }}</span>
+          </div>
+          <div v-if="h.note" class="his-note">{{ h.note }}</div>
+          <div v-if="h.rollbackReason" class="his-note warn">回退原因：{{ h.rollbackReason }}</div>
+          <div v-if="h.photos && h.photos.length" class="his-photos">
+            <img v-for="p in h.photos" :key="p" :src="photoSrc[p] || ''" alt="现场照片"
+                 @click="openPhotoPreview(p)" />
+          </div>
+        </el-timeline-item>
+      </el-timeline>
+    </el-drawer>
+
+    <!-- 施工资料 -->
+    <el-drawer v-model="docVisible" title="施工资料" size="580px" destroy-on-close>
+      <div class="rel-head">
+        <span class="rel-title">{{ cur?.projectNo }} {{ cur?.name }}</span>
+        <span class="rel-sub">必备资料 4 类：施工方案 / 隐蔽验收 / 竣工资料 / 图纸</span>
+      </div>
+      <el-alert v-if="missingDocs.length" type="warning" :closable="false" show-icon
+                :title="`资料不齐，还缺 ${missingDocs.length} 项：${missingDocs.map((m) => m.label).join('、')}`" />
+      <el-alert v-else type="success" :closable="false" show-icon title="必备资料齐全" />
+      <div class="doc-groups">
+        <div v-for="c in meta.docCategories" :key="c.value" class="doc-group">
+          <div class="doc-cat">
+            <span class="doc-cat-name">{{ c.label }}</span>
+            <el-tag v-if="isRequired(c.value)" size="small" type="danger" effect="plain">必备</el-tag>
+            <span class="doc-count">{{ docsOf(c.value).length }} 份</span>
+            <label class="doc-upload" v-if="canManage">
+              <input type="file" hidden @change="(e) => onDocPick(e, c.value)" />
+              <el-icon><Upload /></el-icon> 上传
+            </label>
+          </div>
+          <div v-if="!docsOf(c.value).length" class="doc-empty">暂无 {{ c.label }}</div>
+          <div v-for="d in docsOf(c.value)" :key="d.id" class="doc-row">
+            <span class="doc-name" :title="d.fileName">{{ d.fileName }}</span>
+            <span class="doc-size">{{ sizeText(d.fileSize) }}</span>
+            <el-button link type="primary" @click="previewDoc(d)">预览</el-button>
+            <el-button link type="primary" @click="downloadDoc(d)">下载</el-button>
+            <el-button v-if="canManage" link type="danger" @click="onDeleteDoc(d)">删除</el-button>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
+
+    <!-- 详情 -->
+    <el-drawer v-model="detailVisible" title="工程详情" size="540px" destroy-on-close>
+      <el-descriptions :column="1" border size="small" class="detail">
+        <el-descriptions-item label="工程编号">{{ cur?.projectNo }}</el-descriptions-item>
+        <el-descriptions-item label="工程名称">{{ cur?.name }}</el-descriptions-item>
+        <el-descriptions-item label="类型">{{ cur?.typeLabel }}</el-descriptions-item>
+        <el-descriptions-item label="施工单位">{{ cur?.contractor || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="负责人">{{ cur?.owner || '—' }} {{ cur?.ownerPhone || '' }}</el-descriptions-item>
+        <el-descriptions-item label="金额">¥{{ money(cur?.amount) }}</el-descriptions-item>
+        <el-descriptions-item label="施工区间">{{ cur?.rangeLabel }}</el-descriptions-item>
+        <el-descriptions-item label="实际完工">{{ cur?.actualEndDate || '—' }}
+          <el-tag v-if="cur?.delayDays" size="small" type="warning" effect="plain">
+            延期 {{ cur.delayDays }} 天
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="当前进度">{{ cur?.progress }}%（共 {{ cur?.reportCount }} 次上报）</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag size="small" :type="statusTag(cur?.status)" effect="plain">{{ cur?.statusLabel }}</el-tag>
+          <el-tag v-if="cur?.overdue" size="small" type="danger" effect="plain" style="margin-left: 6px">
+            逾期 {{ cur.overdueDays }} 天
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="最近上报">
+          {{ cur?.lastReportDate || '未上报' }}
+          <span v-if="cur?.daysSinceReport !== undefined && cur?.daysSinceReport !== null">
+            （{{ cur.daysSinceReport }} 天前）
+          </span>
+        </el-descriptions-item>
+        <el-descriptions-item label="资料情况">
+          <el-tag size="small" :type="cur?.docComplete ? 'success' : 'warning'" effect="plain">
+            {{ cur?.docComplete ? '资料齐全' : `缺 ${cur?.missingCount} 项` }}
+          </el-tag>
+          <span v-if="cur?.missingDocs?.length" class="miss-list">{{ cur.missingDocs.join('、') }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="备注">{{ cur?.remark || '—' }}</el-descriptions-item>
+      </el-descriptions>
+    </el-drawer>
+
+    <!-- 预览（资料 / 照片） -->
+    <el-dialog v-model="previewVisible" :title="previewTitle" width="920px" destroy-on-close @closed="closePreview">
+      <iframe v-if="previewUrl && previewKind === 'pdf'" :src="previewUrl" class="preview-frame" />
+      <div v-else-if="previewUrl" class="preview-img"><img :src="previewUrl" alt="预览" /></div>
+      <div v-else class="preview-empty">该格式暂不支持在线预览，请下载查看。</div>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Download, Plus, Search, Upload } from '@element-plus/icons-vue'
+import * as api from '@/api/project'
+import { useUserStore } from '@/store/user'
+
+const userStore = useUserStore()
+const canManage = computed(() => userStore.hasPerm('project', 'manage'))
+const staleDays = ref(15)
+
+const meta = reactive({
+  types: [], statuses: [], docCategories: [], manualStatuses: [],
+  requiredCategories: [], projectNoRule: ''
+})
+const dash = reactive({
+  total: 0, planning: 0, doing: 0, paused: 0, done: 0,
+  overdue: 0, stale: 0, docGap: 0, amountTotal: 0, amountOpen: 0, avgProgress: 0
+})
+
+const query = reactive({
+  keyword: '', type: '', status: '', overdue: false, docGap: false,
+  page: 1, size: 20
+})
+const planRange = ref([])
+const rows = ref([])
+const total = ref(0)
+const loading = ref(false)
+const saving = ref(false)
+
+const money = (v) => Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const sizeText = (n) => {
+  const size = Number(n || 0)
+  if (size < 1024) return size + ' B'
+  if (size < 1024 * 1024) return (size / 1024).toFixed(0) + ' KB'
+  return (size / 1024 / 1024).toFixed(1) + ' MB'
+}
+
+function typeTag(type) {
+  if (type === 'RENOVATE') return 'primary'
+  if (type === 'REPAIR') return 'warning'
+  if (type === 'NEWBUILD') return 'success'
+  return 'info'
+}
+function statusTag(status) {
+  if (status === 'DONE') return 'success'
+  if (status === 'DOING') return 'primary'
+  if (status === 'PAUSED') return 'warning'
+  return 'info'
+}
+function progressColor(row) {
+  if (row.status === 'DONE') return '#67c23a'
+  if (row.overdue) return '#f56c6c'
+  return '#409eff'
+}
+function leftText(row) {
+  if (row.status === 'DONE') {
+    return row.delayDays ? `延期完工 ${row.delayDays} 天` : '按期完工'
+  }
+  if (row.overdue) return `已逾期 ${row.overdueDays} 天`
+  if (!row.planEndDate) return '未定计划完工日'
+  return `计划还有 ${Math.max(0, daysUntil(row.planEndDate))} 天`
+}
+function daysUntil(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00')
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return Math.round((d - today) / 86400000)
+}
+function leftClass(row) {
+  if (row.status === 'DONE') return row.delayDays ? 'orange' : 'green'
+  return row.overdue ? 'red' : ''
+}
+function rowClass({ row }) {
+  if (row.overdue) return 'row-overdue'
+  if (row.status === 'DONE') return 'row-done'
+  return ''
+}
+
+// ---------------------------------------------------------------- 列表
+
+async function loadMeta() {
+  const data = await api.meta()
+  Object.assign(meta, data)
+  staleDays.value = data.defaults?.staleDays || 15
+}
+
+async function loadDash() {
+  Object.assign(dash, await api.dashboard())
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const params = { ...query }
+    if (planRange.value && planRange.value.length === 2) {
+      params.planEndFrom = planRange.value[0]
+      params.planEndTo = planRange.value[1]
+    }
+    if (!params.overdue) delete params.overdue
+    if (!params.docGap) delete params.docGap
+    const data = await api.page(params)
+    rows.value = data.list || []
+    total.value = Number(data.total || 0)
+  } finally {
+    loading.value = false
+  }
+}
+
+function onSearch() {
+  query.page = 1
+  load()
+}
+function onReset() {
+  Object.assign(query, { keyword: '', type: '', status: '', overdue: false, docGap: false, page: 1 })
+  planRange.value = []
+  load()
+}
+
+async function onExport() {
+  const params = { ...query }
+  if (planRange.value && planRange.value.length === 2) {
+    params.planEndFrom = planRange.value[0]
+    params.planEndTo = planRange.value[1]
+  }
+  delete params.page
+  delete params.size
+  await api.exportLedger(params)
+}
+
+// ---------------------------------------------------------------- 新增 / 编辑
+
+const formVisible = ref(false)
+const formRef = ref()
+const emptyForm = () => ({
+  id: null, projectNo: '', name: '', type: 'RENOVATE', contractor: '', owner: '',
+  ownerPhone: '', amount: 0, startDate: '', planEndDate: '', status: 'PLANNING', remark: ''
+})
+const form = reactive(emptyForm())
+const rules = {
+  name: [{ required: true, message: '请填写工程名称', trigger: 'blur' }]
+}
+
+function openForm(row) {
+  Object.assign(form, emptyForm())
+  if (row) {
+    Object.assign(form, {
+      id: row.id, projectNo: row.projectNo, name: row.name, type: row.type,
+      contractor: row.contractor, owner: row.owner, ownerPhone: row.ownerPhone,
+      amount: Number(row.amount || 0), startDate: row.startDate, planEndDate: row.planEndDate,
+      status: row.status, remark: row.remark
+    })
+  }
+  formVisible.value = true
+}
+
+async function onSave() {
+  const ok = await formRef.value.validate().catch(() => false)
+  if (!ok) return
+  saving.value = true
+  try {
+    const body = { ...form, amount: Number(form.amount || 0) }
+    if (!body.projectNo) delete body.projectNo
+    if (form.id) await api.update(form.id, body)
+    else await api.create(body)
+    ElMessage.success('已保存')
+    formVisible.value = false
+    await Promise.all([load(), loadDash()])
+  } finally {
+    saving.value = false
+  }
+}
+
+async function onDelete(row) {
+  await ElMessageBox.confirm(
+    `确定删除工程「${row.name}」？进度记录与施工资料会一并删除，且不可恢复。`,
+    '删除确认', { type: 'warning' })
+  await api.remove(row.id)
+  ElMessage.success('已删除')
+  await Promise.all([load(), loadDash()])
+}
+
+// ---------------------------------------------------------------- 进度
+
+const cur = ref(null)
+const progressVisible = ref(false)
+const progressForm = reactive({ reportDate: '', progress: 0, note: '', photoPaths: [] })
+const photoSrc = reactive({})
+
+function todayStr() {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+async function openProgress(row) {
+  cur.value = row
+  Object.assign(progressForm, {
+    reportDate: todayStr(),
+    progress: Number(row.progress || 0),
+    note: '',
+    photoPaths: []
+  })
+  progressVisible.value = true
+}
+
+async function onPhotoPick(e) {
+  const files = Array.from(e.target.files || [])
+  e.target.value = ''
+  for (const f of files) {
+    const ret = await api.uploadPhoto(cur.value.id, f)
+    const path = ret.path
+    progressForm.photoPaths.push(path)
+    photoSrc[path] = await api.photoUrl(cur.value.id, path)
+  }
+}
+
+function removePhoto(i) {
+  const p = progressForm.photoPaths[i]
+  if (photoSrc[p]) URL.revokeObjectURL(photoSrc[p])
+  delete photoSrc[p]
+  progressForm.photoPaths.splice(i, 1)
+}
+
+async function onReport() {
+  if (!progressForm.reportDate) return ElMessage.warning('请选择上报日期')
+  saving.value = true
+  try {
+    const ret = await api.reportProgress(cur.value.id, {
+      reportDate: progressForm.reportDate,
+      progress: progressForm.progress,
+      note: progressForm.note,
+      photoPaths: progressForm.photoPaths
+    })
+    ElMessage.success(ret.message + (ret.archived ? `（已归档 v${ret.versionNo}）` : ''))
+    progressVisible.value = false
+    await Promise.all([load(), loadDash()])
+  } finally {
+    saving.value = false
+  }
+}
+
+const adjustVisible = ref(false)
+const adjustForm = reactive({ progress: 0, reason: '' })
+
+async function onAdjust() {
+  if (!adjustForm.reason.trim()) return ElMessage.warning('请填写回退原因')
+  saving.value = true
+  try {
+    const ret = await api.adjustProgress(cur.value.id, {
+      progress: adjustForm.progress, reason: adjustForm.reason
+    })
+    ElMessage.success(ret.message)
+    adjustVisible.value = false
+    progressVisible.value = false
+    await Promise.all([load(), loadDash()])
+  } finally {
+    saving.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 进度历史
+
+const historyVisible = ref(false)
+const history = ref([])
+
+async function openHistory(row) {
+  cur.value = row
+  history.value = await api.progressList(row.id)
+  // 预先取照片 blob
+  for (const h of history.value) {
+    for (const p of h.photos || []) {
+      if (!photoSrc[p]) {
+        try {
+          photoSrc[p] = await api.photoUrl(row.id, p)
+        } catch (e) { /* 文件可能已被清理 */ }
+      }
+    }
+  }
+  historyVisible.value = true
+}
+
+// ---------------------------------------------------------------- 施工资料
+
+const docVisible = ref(false)
+const docs = ref([])
+const missingDocs = ref([])
+
+const docsOf = (cat) => docs.value.filter((d) => d.category === cat)
+const isRequired = (cat) => (meta.requiredCategories || []).includes(cat)
+
+async function openDocs(row) {
+  cur.value = row
+  await refreshDocs()
+  docVisible.value = true
+}
+
+async function refreshDocs() {
+  const [list, miss] = await Promise.all([api.docList(cur.value.id), api.missingDocs(cur.value.id)])
+  docs.value = list || []
+  missingDocs.value = miss.items || []
+}
+
+async function onDocPick(e, category) {
+  const file = (e.target.files || [])[0]
+  e.target.value = ''
+  if (!file) return
+  await api.uploadDoc(cur.value.id, { category, file })
+  ElMessage.success('已上传')
+  await Promise.all([refreshDocs(), load(), loadDash()])
+}
+
+async function onDeleteDoc(d) {
+  await ElMessageBox.confirm(`确定删除「${d.fileName}」？`, '删除资料', { type: 'warning' })
+  await api.removeDoc(cur.value.id, d.id)
+  ElMessage.success('已删除')
+  await Promise.all([refreshDocs(), load(), loadDash()])
+}
+
+async function previewDoc(d) {
+  const ext = (d.fileName || '').split('.').pop().toLowerCase()
+  const isImg = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)
+  if (!isImg && !['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'wps', 'et', 'dps'].includes(ext)) {
+    ElMessage.warning('该格式暂不支持在线预览，请下载查看')
+    return
+  }
+  previewTitle.value = d.fileName
+  previewKind.value = isImg ? 'image' : 'pdf'
+  previewUrl.value = await api.docBlobUrl(cur.value.id, d.id, true)
+  previewVisible.value = true
+}
+
+async function downloadDoc(d) {
+  const url = await api.docBlobUrl(cur.value.id, d.id, false)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = d.fileName
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 3000)
+}
+
+// ---------------------------------------------------------------- 详情 / 预览
+
+const detailVisible = ref(false)
+function openDetail(row) {
+  cur.value = row
+  detailVisible.value = true
+}
+
+const previewVisible = ref(false)
+const previewUrl = ref('')
+const previewTitle = ref('')
+const previewKind = ref('pdf')
+
+async function openPhotoPreview(path) {
+  previewTitle.value = '现场照片'
+  previewKind.value = 'image'
+  previewUrl.value = photoSrc[path] || await api.photoUrl(cur.value.id, path)
+  previewVisible.value = true
+}
+
+function closePreview() {
+  if (previewUrl.value && previewUrl.value.startsWith('blob:') && previewKind.value === 'pdf') {
+    URL.revokeObjectURL(previewUrl.value)
+  }
+  previewUrl.value = ''
+}
+
+onMounted(async () => {
+  await loadMeta()
+  await loadDash()
+  await load()
+})
+</script>
+
+<style scoped>
+.page { padding: 14px 16px 24px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 10px; }
+.page-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.page-head .sub { display: block; margin-top: 2px; font-size: 12px; color: #909399; }
+
+.stat-row { display: flex; gap: 12px; margin-bottom: 12px; }
+.stat-card {
+  flex: 1; min-width: 0; padding: 10px 14px; border-radius: 6px;
+  background: #f5f7fa; border-left: 3px solid #c0c4cc;
+}
+.stat-card.ok { border-left-color: #67c23a; }
+.stat-card.warn { border-left-color: #e6a23c; }
+.stat-card.danger { border-left-color: #f56c6c; }
+.stat-label { font-size: 12px; color: #909399; }
+.stat-value { margin-top: 2px; font-size: 22px; font-weight: 600; line-height: 1.2; }
+.stat-value .unit { margin-left: 2px; font-size: 12px; font-weight: 400; color: #909399; }
+.stat-foot { margin-top: 2px; font-size: 12px; color: #909399; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.tbl { font-size: 13px; }
+/* 操作列 5 个链接按钮，收紧字距与间距，避免折成两行 */
+.tbl :deep(.el-table__cell .cell .el-button) { font-size: 12px; padding: 0; }
+.tbl :deep(.el-table__cell .cell .el-button + .el-button) { margin-left: 8px; }
+.nm { font-weight: 500; }
+.ct { font-size: 12px; color: #909399; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.range { font-size: 12px; white-space: nowrap; }
+.sub-line { font-size: 12px; color: #909399; line-height: 1.4; }
+.sub-line.red { color: #f56c6c; }
+.sub-line.orange { color: #e6a23c; }
+.sub-line.green { color: #67c23a; }
+:deep(.row-overdue) { background: #fef0f0; }
+:deep(.row-done) { color: #909399; }
+.pager { display: flex; justify-content: flex-end; margin-top: 10px; }
+
+.form { margin-top: 4px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
+.tip-line { margin: -4px 0 4px 96px; font-size: 12px; color: #909399; line-height: 1.5; }
+
+.dlg-head { margin-bottom: 10px; }
+.dlg-title { font-weight: 600; }
+.dlg-sub { display: block; margin-top: 2px; font-size: 12px; color: #909399; }
+
+.photo-box { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-item { position: relative; width: 72px; height: 72px; border-radius: 4px; overflow: hidden; border: 1px solid #ebeef5; }
+.photo-item img { width: 100%; height: 100%; object-fit: cover; }
+.photo-del {
+  position: absolute; top: 0; right: 0; width: 16px; height: 16px; line-height: 14px;
+  text-align: center; color: #fff; background: rgba(0, 0, 0, .5); cursor: pointer; font-size: 13px;
+}
+.photo-add {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 72px; height: 72px; border: 1px dashed #dcdfe6; border-radius: 4px;
+  color: #909399; font-size: 12px; cursor: pointer;
+}
+.photo-add:hover { border-color: #409eff; color: #409eff; }
+
+.rel-head { margin-bottom: 10px; }
+.rel-title { font-weight: 600; }
+.rel-sub { display: block; margin-top: 2px; font-size: 12px; color: #909399; }
+
+.history { padding-left: 4px; margin-top: 12px; }
+.his-line { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.his-by { font-size: 12px; color: #909399; }
+.his-note { margin-top: 2px; font-size: 12px; color: #606266; }
+.his-note.warn { color: #e6a23c; }
+.his-photos { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.his-photos img { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; cursor: pointer; border: 1px solid #ebeef5; }
+
+.doc-groups { margin-top: 12px; }
+.doc-group { margin-bottom: 14px; }
+.doc-cat { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; border-bottom: 1px solid #f0f2f5; }
+.doc-cat-name { font-weight: 600; font-size: 13px; }
+.doc-count { font-size: 12px; color: #909399; }
+.doc-upload { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #409eff; cursor: pointer; }
+.doc-empty { padding: 6px 0; font-size: 12px; color: #c0c4cc; }
+.doc-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12px; }
+.doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-size { color: #909399; width: 64px; text-align: right; }
+
+.detail :deep(.el-descriptions__label) { width: 96px; }
+.miss-list { margin-left: 6px; font-size: 12px; color: #e6a23c; }
+
+.preview-frame { width: 100%; height: 62vh; border: 0; }
+.preview-img { text-align: center; }
+.preview-img img { max-width: 100%; max-height: 62vh; }
+.preview-empty { padding: 40px 0; text-align: center; color: #909399; }
+</style>

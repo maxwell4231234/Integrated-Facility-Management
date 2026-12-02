@@ -1,0 +1,783 @@
+-- =====================================================================
+-- 本地开发库（H2 / MySQL 兼容模式）表结构，随应用启动自动执行（幂等）
+-- 生产环境请使用 sql/01-schema-mysql.sql
+-- =====================================================================
+
+-- ---------------------------- 系统 sys_ ----------------------------
+CREATE TABLE IF NOT EXISTS sys_user (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    username        VARCHAR(64)  NOT NULL,
+    password_hash   VARCHAR(100) NOT NULL,
+    real_name       VARCHAR(64),
+    post            VARCHAR(64),
+    phone           VARCHAR(32),
+    status          TINYINT      DEFAULT 1,
+    must_change_pwd TINYINT      DEFAULT 0,
+    last_login_at   DATETIME,
+    created_by      BIGINT,
+    created_at      DATETIME,
+    updated_by      BIGINT,
+    updated_at      DATETIME,
+    deleted         TINYINT      DEFAULT 0,
+    version         INT          DEFAULT 0,
+    CONSTRAINT uk_sys_user_username UNIQUE (username)
+);
+
+CREATE TABLE IF NOT EXISTS sys_role (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code       VARCHAR(32) NOT NULL,
+    name       VARCHAR(64) NOT NULL,
+    remark     VARCHAR(255),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sys_role_code UNIQUE (code)
+);
+
+CREATE TABLE IF NOT EXISTS sys_user_role (
+    id      BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    role_id BIGINT NOT NULL,
+    CONSTRAINT uk_sys_user_role UNIQUE (user_id, role_id)
+);
+
+CREATE TABLE IF NOT EXISTS sys_permission (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    role_id     BIGINT      NOT NULL,
+    module_code VARCHAR(32) NOT NULL,
+    action      VARCHAR(32) NOT NULL,
+    CONSTRAINT uk_sys_permission UNIQUE (role_id, module_code, action)
+);
+
+CREATE TABLE IF NOT EXISTS sys_dict (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dict_type  VARCHAR(64) NOT NULL,
+    dict_code  VARCHAR(64) NOT NULL,
+    dict_label VARCHAR(64) NOT NULL,
+    sort       INT DEFAULT 0,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sys_dict UNIQUE (dict_type, dict_code)
+);
+
+-- 只增不删的审计表
+CREATE TABLE IF NOT EXISTS sys_audit_log (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id     BIGINT,
+    user_name   VARCHAR(64),
+    module      VARCHAR(32),
+    action      VARCHAR(64),
+    target_type VARCHAR(64),
+    target_id   BIGINT,
+    before_json TEXT,
+    after_json  TEXT,
+    ip          VARCHAR(64),
+    created_at  DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_audit_module ON sys_audit_log (module);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON sys_audit_log (created_at);
+
+CREATE TABLE IF NOT EXISTS sys_manage_pwd (
+    id            BIGINT PRIMARY KEY,
+    password_hash VARCHAR(100) NOT NULL,
+    fail_count    INT DEFAULT 0,
+    lock_until    DATETIME,
+    updated_at    DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS sys_archive_record (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    module       VARCHAR(32)  NOT NULL,
+    object_type  VARCHAR(64),
+    object_id    BIGINT,
+    version_no   INT DEFAULT 1,
+    file_name    VARCHAR(255) NOT NULL,
+    file_path    VARCHAR(500) NOT NULL,
+    md5          VARCHAR(64),
+    size         BIGINT,
+    trigger_type VARCHAR(32),
+    created_by   BIGINT,
+    created_at   DATETIME,
+    updated_by   BIGINT,
+    updated_at   DATETIME,
+    deleted      TINYINT DEFAULT 0,
+    version      INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_archive_obj ON sys_archive_record (module, object_type, object_id);
+
+CREATE TABLE IF NOT EXISTS sys_seq (
+    id       BIGINT AUTO_INCREMENT PRIMARY KEY,
+    seq_key  VARCHAR(128) NOT NULL,
+    seq_date DATE         NOT NULL,
+    cur_val  BIGINT       NOT NULL,
+    CONSTRAINT uk_sys_seq UNIQUE (seq_key)
+);
+
+CREATE TABLE IF NOT EXISTS sys_job_log (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    job_name    VARCHAR(128),
+    trigger_type VARCHAR(32),
+    status      VARCHAR(16),
+    message     VARCHAR(4000),
+    started_at  DATETIME,
+    finished_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_job_log_name ON sys_job_log (job_name);
+
+CREATE TABLE IF NOT EXISTS sys_job_lock (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    job_name     VARCHAR(128) NOT NULL,
+    locked_until DATETIME,
+    locked_by    VARCHAR(64),
+    CONSTRAINT uk_sys_job_lock UNIQUE (job_name)
+);
+
+CREATE TABLE IF NOT EXISTS sys_maintenance_mode (
+    id         BIGINT PRIMARY KEY,
+    enabled    TINYINT DEFAULT 0,
+    reason     VARCHAR(255),
+    started_at DATETIME
+);
+
+-- ---------------------------- 维保 mnt_ ----------------------------
+-- 项目库：周期 + 起始月 + 基准日 是排程推算的三个输入
+CREATE TABLE IF NOT EXISTS mnt_item (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name           VARCHAR(200) NOT NULL,
+    system         VARCHAR(32)  NOT NULL,
+    mode           VARCHAR(16)  NOT NULL,
+    cycle          VARCHAR(16)  NOT NULL,
+    content        VARCHAR(2000),
+    owner          VARCHAR(64),
+    vendor         VARCHAR(100),
+    contract_no    VARCHAR(64),
+    contract_start DATE,
+    contract_end   DATE,
+    start_month    INT DEFAULT 1,
+    anchor_day     INT DEFAULT 12,
+    active         TINYINT DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT DEFAULT 0,
+    version        INT     DEFAULT 0,
+    CONSTRAINT uk_mnt_item_name UNIQUE (name)
+);
+CREATE INDEX IF NOT EXISTS idx_item_system ON mnt_item (system);
+CREATE INDEX IF NOT EXISTS idx_item_active ON mnt_item (active);
+
+-- 作业：一条 = 一次。年度矩阵 / 月度派工单 / 现场登记读的都是它
+CREATE TABLE IF NOT EXISTS mnt_work (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    year       INT  NOT NULL,
+    item_id    BIGINT NOT NULL,
+    month      INT  NOT NULL,
+    seq        INT  NOT NULL DEFAULT 1,
+    half       VARCHAR(8) DEFAULT '',
+    cycle_code VARCHAR(16) NOT NULL,
+    plan_date  DATE NOT NULL,
+    status     VARCHAR(16) DEFAULT 'PENDING',
+    done_date  DATE,
+    inspector  VARCHAR(64),
+    work_order VARCHAR(64),
+    note       VARCHAR(1000),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    -- 幂等键：同一项目同月第 N 次，重排时同槽位就地更新，登记与附件不丢
+    CONSTRAINT uk_mnt_work_slot UNIQUE (year, item_id, month, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_work_ym ON mnt_work (year, month);
+CREATE INDEX IF NOT EXISTS idx_work_yi ON mnt_work (year, item_id);
+CREATE INDEX IF NOT EXISTS idx_work_status ON mnt_work (status);
+CREATE INDEX IF NOT EXISTS idx_work_date ON mnt_work (plan_date);
+
+CREATE TABLE IF NOT EXISTS mnt_work_attach (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    work_id    BIGINT       NOT NULL,
+    item_id    BIGINT,
+    file_name  VARCHAR(255) NOT NULL,
+    file_path  VARCHAR(500) NOT NULL,
+    file_type  VARCHAR(32),
+    file_size  BIGINT,
+    md5        VARCHAR(64),
+    kind       VARCHAR(16) DEFAULT 'photo',
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_attach_work ON mnt_work_attach (work_id);
+
+-- ================================================================
+-- 培训管理 trn_
+-- ================================================================
+
+-- 年度培训计划：一个主题一条。是否已实施看 trn_record，不看 status
+CREATE TABLE IF NOT EXISTS trn_plan (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    plan_no      VARCHAR(32)  NOT NULL,
+    year         INT          NOT NULL,
+    topic        VARCHAR(200) NOT NULL,
+    content      VARCHAR(2000),
+    trainer      VARCHAR(64),
+    target       VARCHAR(200),
+    plan_month   INT DEFAULT 1,
+    months       VARCHAR(64),
+    cycle        VARCHAR(16) DEFAULT 'YEAR',
+    hours        DECIMAL(5,1) DEFAULT 1.0,
+    form         VARCHAR(16) DEFAULT 'CENTER',
+    status       VARCHAR(16) DEFAULT 'DRAFT',
+    published_at DATETIME,
+    published_by BIGINT,
+    remark       VARCHAR(500),
+    created_by   BIGINT,
+    created_at   DATETIME,
+    updated_by   BIGINT,
+    updated_at   DATETIME,
+    deleted      TINYINT DEFAULT 0,
+    version      INT     DEFAULT 0,
+    CONSTRAINT uk_trn_plan_no UNIQUE (plan_no)
+);
+CREATE INDEX IF NOT EXISTS idx_trn_plan_year ON trn_plan (year);
+CREATE INDEX IF NOT EXISTS idx_trn_plan_month ON trn_plan (year, plan_month);
+CREATE INDEX IF NOT EXISTS idx_trn_plan_status ON trn_plan (status);
+-- 老库补列（H2 语法，重复执行安全）
+ALTER TABLE trn_plan ADD COLUMN IF NOT EXISTS cycle VARCHAR(16) DEFAULT 'YEAR';
+ALTER TABLE trn_plan ADD COLUMN IF NOT EXISTS months VARCHAR(64);
+-- 老库补数据：没有 months 的先按原来的单个月份填上（周期推出的多月份由应用层兜底）
+UPDATE trn_plan SET months = CAST(plan_month AS VARCHAR) WHERE months IS NULL;
+
+-- 实施记录：一个计划允许多条（分批培训、补训）
+CREATE TABLE IF NOT EXISTS trn_record (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    plan_id        BIGINT NOT NULL,
+    actual_date    DATE   NOT NULL,
+    attendee_json  TEXT,
+    attendee_count INT DEFAULT 0,
+    summary        VARCHAR(2000),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT DEFAULT 0,
+    version        INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_trn_record_plan ON trn_record (plan_id);
+CREATE INDEX IF NOT EXISTS idx_trn_record_date ON trn_record (actual_date);
+
+-- 培训计划逐月状态：矩阵格子的三种颜色，只存人工设置过的格子
+-- 培训计划逐月状态（矩阵三色：完成/待开始/逾期）
+-- 注意：这张表靠「物理删除」维护 UNIQUE (plan_id, month)，deleted 列只为对齐 BaseEntity，
+--       业务代码不要对它做逻辑删除，否则软删的行会一直占着唯一键（见 TrnPlanStatusMapper）
+CREATE TABLE IF NOT EXISTS trn_plan_status (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    plan_id    BIGINT      NOT NULL,
+    month      INT         NOT NULL,
+    status     VARCHAR(16) NOT NULL,
+    remark     VARCHAR(200),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_trn_plan_status UNIQUE (plan_id, month)
+);
+CREATE INDEX IF NOT EXISTS idx_trn_plan_status_plan ON trn_plan_status (plan_id);
+
+-- 培训材料：计划课件与记录材料共用。owner_type=PLAN 时 owner_id 为计划 id，RECORD 时为记录 id
+CREATE TABLE IF NOT EXISTS trn_attach (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    owner_type VARCHAR(16)  NOT NULL DEFAULT 'PLAN',
+    owner_id   BIGINT       NOT NULL,
+    plan_id    BIGINT,
+    kind       VARCHAR(16)  DEFAULT 'other',
+    file_name  VARCHAR(255) NOT NULL,
+    file_path  VARCHAR(500) NOT NULL,
+    file_type  VARCHAR(32),
+    file_size  BIGINT,
+    md5        VARCHAR(64),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_trn_attach_owner ON trn_attach (owner_type, owner_id);
+CREATE INDEX IF NOT EXISTS idx_trn_attach_plan ON trn_attach (plan_id);
+
+-- ============================================================ 排班管理 sch_
+-- 岗位：休息规则 + 编制人数。每天要几个人由 sch_demand（岗位 × 班次 × 星期）决定
+CREATE TABLE IF NOT EXISTS sch_post (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name           VARCHAR(64)  NOT NULL,
+    required_count INT          DEFAULT 1,
+    schedulable    TINYINT      DEFAULT 1,
+    -- 休息规则：CYCLE 上X休Y轮转 / MONTH_REST 月休N天 / WEEKEND 固定星期休
+    rule_type      VARCHAR(16)  DEFAULT 'MONTH_REST',
+    cycle_work     INT          DEFAULT 5,
+    cycle_rest     INT          DEFAULT 2,
+    month_rest     INT          DEFAULT 4,
+    -- 固定休息的星期，1=周一 … 7=周日，逗号分隔，如 6,7
+    rest_weekdays  VARCHAR(16)  DEFAULT '6,7',
+    sort_no        INT          DEFAULT 0,
+    active         TINYINT      DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT      DEFAULT 0,
+    version        INT          DEFAULT 0,
+    CONSTRAINT uk_sch_post_name UNIQUE (name)
+);
+
+-- 老库升级：列已存在时 H2 会跳过（MySQL 生产库见 sql/02-migrate-schedule-demand.sql）
+ALTER TABLE sch_post ADD COLUMN IF NOT EXISTS rule_type     VARCHAR(16) DEFAULT 'MONTH_REST';
+ALTER TABLE sch_post ADD COLUMN IF NOT EXISTS cycle_work    INT DEFAULT 5;
+ALTER TABLE sch_post ADD COLUMN IF NOT EXISTS cycle_rest    INT DEFAULT 2;
+ALTER TABLE sch_post ADD COLUMN IF NOT EXISTS month_rest    INT DEFAULT 4;
+ALTER TABLE sch_post ADD COLUMN IF NOT EXISTS rest_weekdays VARCHAR(16) DEFAULT '6,7';
+
+-- 需求人数：岗位 × 班次 × 星期（1=周一 … 7=周日）。这是排班的唯一人数口径
+CREATE TABLE IF NOT EXISTS sch_demand (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    post_id        BIGINT       NOT NULL,
+    shift_id       BIGINT       NOT NULL,
+    weekday        INT          NOT NULL,
+    required_count INT          DEFAULT 0,
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT      DEFAULT 0,
+    version        INT          DEFAULT 0,
+    CONSTRAINT uk_sch_demand UNIQUE (post_id, shift_id, weekday)
+);
+CREATE INDEX IF NOT EXISTS idx_sch_demand_post ON sch_demand (post_id);
+
+-- 人员：可排时间/技能/请假日期均为文本，请假日期逗号分隔 yyyy-MM-dd
+CREATE TABLE IF NOT EXISTS sch_staff (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name           VARCHAR(64)  NOT NULL,
+    post_id        BIGINT       NOT NULL,
+    phone          VARCHAR(32),
+    skills         VARCHAR(200),
+    available_time VARCHAR(200),
+    leave_dates    VARCHAR(2000),
+    sort_no        INT          DEFAULT 0,
+    active         TINYINT      DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT      DEFAULT 0,
+    version        INT          DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_staff_post ON sch_staff (post_id);
+
+-- 班次：起止时间存 HH:mm，跨天班（如 20:00-08:00）cross_day=1
+CREATE TABLE IF NOT EXISTS sch_shift (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name           VARCHAR(32)  NOT NULL,
+    short_name     VARCHAR(8),
+    start_time     VARCHAR(8),
+    end_time       VARCHAR(8),
+    cross_day      TINYINT      DEFAULT 0,
+    color          VARCHAR(16),
+    required_count INT          DEFAULT 1,
+    sort_no        INT          DEFAULT 0,
+    active         TINYINT      DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT      DEFAULT 0,
+    version        INT          DEFAULT 0,
+    CONSTRAINT uk_sch_shift_name UNIQUE (name)
+);
+
+-- 排班明细：一天一人最多一条（唯一键兜底），只存要上班的格
+CREATE TABLE IF NOT EXISTS sch_schedule (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    year            INT          NOT NULL,
+    month           INT          NOT NULL,
+    day             INT          NOT NULL,
+    staff_id        BIGINT       NOT NULL,
+    post_id         BIGINT,
+    shift_id        BIGINT       NOT NULL,
+    status          VARCHAR(8)   DEFAULT 'WORK',
+    source          VARCHAR(8)   DEFAULT 'AUTO',
+    -- 替岗：替谁上的这一班（被替人当天请假/休息），0/NULL 表示正常出勤
+    substitute_for  BIGINT,
+    is_substitute   TINYINT      DEFAULT 0,
+    remark          VARCHAR(255),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT      DEFAULT 0,
+    version    INT          DEFAULT 0,
+    CONSTRAINT uk_sch_schedule UNIQUE (year, month, day, staff_id)
+);
+ALTER TABLE sch_schedule ADD COLUMN IF NOT EXISTS substitute_for BIGINT;
+ALTER TABLE sch_schedule ADD COLUMN IF NOT EXISTS is_substitute  TINYINT DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_sch_schedule_ym ON sch_schedule (year, month);
+CREATE INDEX IF NOT EXISTS idx_sch_schedule_staff ON sch_schedule (staff_id, year, month);
+
+-- 版本快照：保存/确认/回滚各生成一条，回滚不改历史
+CREATE TABLE IF NOT EXISTS sch_version (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    year           INT           NOT NULL,
+    month          INT           NOT NULL,
+    version_no     INT           NOT NULL,
+    action         VARCHAR(16)   DEFAULT 'SAVE',
+    cell_count     INT           DEFAULT 0,
+    change_summary VARCHAR(1000),
+    snapshot_json  TEXT,
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT       DEFAULT 0,
+    version        INT           DEFAULT 0,
+    CONSTRAINT uk_sch_version UNIQUE (year, month, version_no)
+);
+CREATE INDEX IF NOT EXISTS idx_sch_version_ym ON sch_version (year, month);
+
+-- ============================================================ 合同管理 ctr_
+-- 合同台账：合同号唯一。status 存 ACTIVE/EXPIRED/TERMINATED；
+-- 展示状态按 effective_end 与今天实时计算，refresh-status 负责批量落库。
+CREATE TABLE IF NOT EXISTS ctr_contract (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    contract_no      VARCHAR(64)  NOT NULL,
+    name             VARCHAR(200) NOT NULL,
+    party_b          VARCHAR(200),
+    contract_type    VARCHAR(16)  DEFAULT 'SERVICE',
+    sign_date        DATE,
+    effective_start  DATE,
+    effective_end    DATE,
+    amount           DECIMAL(14,2) DEFAULT 0,
+    pay_method       VARCHAR(32),
+    contact          VARCHAR(64),
+    phone            VARCHAR(32),
+    file_path        VARCHAR(500),
+    file_name        VARCHAR(255),
+    status           VARCHAR(16)  DEFAULT 'ACTIVE',
+    terminate_date   DATE,
+    terminate_reason VARCHAR(500),
+    remark           VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_ctr_contract_no UNIQUE (contract_no)
+);
+CREATE INDEX IF NOT EXISTS idx_ctr_contract_status ON ctr_contract (status);
+CREATE INDEX IF NOT EXISTS idx_ctr_contract_end ON ctr_contract (effective_end);
+CREATE INDEX IF NOT EXISTS idx_ctr_contract_type ON ctr_contract (contract_type);
+
+-- 合同 ↔ 维保项目关联
+CREATE TABLE IF NOT EXISTS ctr_item_rel (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    contract_id BIGINT NOT NULL,
+    item_id     BIGINT NOT NULL,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_ctr_item_rel UNIQUE (contract_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ctr_item_rel_item ON ctr_item_rel (item_id);
+
+-- ---------------------------------------------------------------- 工程施工
+CREATE TABLE IF NOT EXISTS prj_project (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    project_no       VARCHAR(64)   NOT NULL,
+    name             VARCHAR(200)  NOT NULL,
+    project_type     VARCHAR(16)   DEFAULT 'RENOVATE',
+    contractor       VARCHAR(200),
+    owner            VARCHAR(64),
+    owner_phone      VARCHAR(32),
+    amount           DECIMAL(14,2) DEFAULT 0,
+    start_date       DATE,
+    plan_end_date    DATE,
+    actual_end_date  DATE,
+    progress         INT           DEFAULT 0,
+    status           VARCHAR(16)   DEFAULT 'PLANNING',
+    last_report_date DATE,
+    remark           VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_prj_project_no UNIQUE (project_no)
+);
+CREATE INDEX IF NOT EXISTS idx_prj_project_status ON prj_project (status);
+CREATE INDEX IF NOT EXISTS idx_prj_project_plan_end ON prj_project (plan_end_date);
+CREATE INDEX IF NOT EXISTS idx_prj_project_type ON prj_project (project_type);
+
+CREATE TABLE IF NOT EXISTS prj_progress (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    project_id      BIGINT        NOT NULL,
+    report_date     DATE          NOT NULL,
+    progress        INT           NOT NULL,
+    note            VARCHAR(1000),
+    photo_paths     CLOB,
+    submitted_by    VARCHAR(64),
+    rollback_flag   TINYINT       DEFAULT 0,
+    rollback_reason VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_prj_progress_project ON prj_progress (project_id);
+CREATE INDEX IF NOT EXISTS idx_prj_progress_date ON prj_progress (report_date);
+
+CREATE TABLE IF NOT EXISTS prj_archive (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    project_id    BIGINT       NOT NULL,
+    category      VARCHAR(32)  NOT NULL,
+    file_name     VARCHAR(255) NOT NULL,
+    file_path     VARCHAR(500) NOT NULL,
+    file_size     BIGINT       DEFAULT 0,
+    required_flag TINYINT      DEFAULT 0,
+    remark        VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_prj_archive_project ON prj_archive (project_id);
+CREATE INDEX IF NOT EXISTS idx_prj_archive_category ON prj_archive (project_id, category);
+
+-- ---------------------------------------------------------------- 作业文件（doc_）
+-- 一份文件一行台账；版本单独存 doc_version，version_no 递增，当前版本 = doc_file.version_no
+CREATE TABLE IF NOT EXISTS doc_file (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    file_no       VARCHAR(64)  NOT NULL,
+    name          VARCHAR(200) NOT NULL,
+    category      VARCHAR(32)  NOT NULL,
+    apply_post    VARCHAR(200),
+    version_no    INT          DEFAULT 0,
+    publish_date  DATE,
+    effective_date DATE,
+    author        VARCHAR(64),
+    reviewer      VARCHAR(64),
+    status        VARCHAR(16)  DEFAULT 'DRAFT',
+    ver_path      VARCHAR(500),
+    ver_name      VARCHAR(255),
+    ver_size      BIGINT       DEFAULT 0,
+    remark        VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_doc_file_no UNIQUE (file_no)
+);
+CREATE INDEX IF NOT EXISTS idx_doc_file_category ON doc_file (category);
+CREATE INDEX IF NOT EXISTS idx_doc_file_status ON doc_file (status);
+CREATE INDEX IF NOT EXISTS idx_doc_file_post ON doc_file (apply_post);
+
+CREATE TABLE IF NOT EXISTS doc_version (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    file_id     BIGINT       NOT NULL,
+    version_no  INT          NOT NULL,
+    file_name   VARCHAR(255) NOT NULL,
+    file_path   VARCHAR(500) NOT NULL,
+    file_size   BIGINT       DEFAULT 0,
+    md5         VARCHAR(64),
+    change_note VARCHAR(500),
+    uploaded_by VARCHAR(64),
+    uploaded_at DATETIME,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_doc_version_no UNIQUE (file_id, version_no)
+);
+CREATE INDEX IF NOT EXISTS idx_doc_version_file ON doc_version (file_id);
+
+-- ---------------------------- 设备台账 eqp_ ----------------------------
+-- 位置树：园区 → 楼栋 → 楼层 → 机房 / 区域
+CREATE TABLE IF NOT EXISTS eqp_location (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code       VARCHAR(32)  NOT NULL,
+    name       VARCHAR(100) NOT NULL,
+    parent_id  BIGINT       DEFAULT 0,
+    level      VARCHAR(16)  DEFAULT 'AREA',
+    path       VARCHAR(500),
+    manager    VARCHAR(64),
+    sort       INT          DEFAULT 100,
+    active     TINYINT      DEFAULT 1,
+    remark     VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_eqp_location_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_eqp_location_parent ON eqp_location (parent_id);
+CREATE INDEX IF NOT EXISTS idx_eqp_location_path ON eqp_location (path);
+
+-- 设备分类树：分类决定系统、参数模板与编号缩写
+CREATE TABLE IF NOT EXISTS eqp_category (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code           VARCHAR(32)  NOT NULL,
+    name           VARCHAR(100) NOT NULL,
+    parent_id      BIGINT       DEFAULT 0,
+    system         VARCHAR(32),
+    default_cycle  VARCHAR(16),
+    default_mode   VARCHAR(16),
+    param_template TEXT,
+    abbr           VARCHAR(12),
+    sort           INT          DEFAULT 100,
+    active         TINYINT      DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT DEFAULT 0,
+    version        INT     DEFAULT 0,
+    CONSTRAINT uk_eqp_category_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_eqp_category_parent ON eqp_category (parent_id);
+CREATE INDEX IF NOT EXISTS idx_eqp_category_system ON eqp_category (system);
+
+-- 设备台账：一物一码
+CREATE TABLE IF NOT EXISTS eqp_asset (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    eqp_no        VARCHAR(64)  NOT NULL,
+    asset_no      VARCHAR(64),
+    name          VARCHAR(200) NOT NULL,
+    category_id   BIGINT,
+    system        VARCHAR(32),
+    location_id   BIGINT,
+    install_place VARCHAR(200),
+    brand         VARCHAR(64),
+    model         VARCHAR(100),
+    serial_no     VARCHAR(64),
+    power         VARCHAR(32),
+    spec          VARCHAR(200),
+    keeper        VARCHAR(64),
+    vendor        VARCHAR(100),
+    contract_id   BIGINT,
+    install_date  DATE,
+    accept_date   DATE,
+    warranty_end  DATE,
+    design_life   INT,
+    scrap_date    DATE,
+    status        VARCHAR(16) DEFAULT 'IN_USE',
+    critical      VARCHAR(2)  DEFAULT 'B',
+    active        TINYINT     DEFAULT 1,
+    qty           INT         DEFAULT 1,
+    remark        VARCHAR(500),
+    qr_printed_at DATETIME,
+    created_by    BIGINT,
+    created_at    DATETIME,
+    updated_by    BIGINT,
+    updated_at    DATETIME,
+    deleted       TINYINT DEFAULT 0,
+    version       INT     DEFAULT 0,
+    CONSTRAINT uk_eqp_asset_no UNIQUE (eqp_no)
+);
+CREATE INDEX IF NOT EXISTS idx_eqp_asset_cat ON eqp_asset (category_id);
+CREATE INDEX IF NOT EXISTS idx_eqp_asset_loc ON eqp_asset (location_id);
+CREATE INDEX IF NOT EXISTS idx_eqp_asset_status ON eqp_asset (status);
+CREATE INDEX IF NOT EXISTS idx_eqp_asset_system ON eqp_asset (system);
+CREATE INDEX IF NOT EXISTS idx_eqp_asset_active ON eqp_asset (active);
+
+-- 技术参数：按分类模板生成的 KV 行
+CREATE TABLE IF NOT EXISTS eqp_param (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    asset_id   BIGINT       NOT NULL,
+    code       VARCHAR(32),
+    name       VARCHAR(64)  NOT NULL,
+    param_value VARCHAR(200),
+    unit       VARCHAR(32),
+    sort       INT          DEFAULT 100,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_eqp_param_asset ON eqp_param (asset_id);
+
+-- 异动履历：状态变更 / 调拨 / 维修 / 报废
+CREATE TABLE IF NOT EXISTS eqp_log (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    asset_id    BIGINT      NOT NULL,
+    type        VARCHAR(16) NOT NULL,
+    before_json TEXT,
+    after_json  TEXT,
+    reason      VARCHAR(500),
+    operator    VARCHAR(64),
+    created_by  BIGINT,
+    created_at  DATETIME,
+    updated_by  BIGINT,
+    updated_at  DATETIME,
+    deleted     TINYINT DEFAULT 0,
+    version     INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_eqp_log_asset ON eqp_log (asset_id);
+
+-- 附件：铭牌照 / 合格证 / 说明书 / 验收单
+CREATE TABLE IF NOT EXISTS eqp_attach (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    asset_id     BIGINT       NOT NULL,
+    kind         VARCHAR(16)  DEFAULT 'OTHER',
+    file_name    VARCHAR(255) NOT NULL,
+    file_path    VARCHAR(500) NOT NULL,
+    file_size    BIGINT       DEFAULT 0,
+    content_type VARCHAR(128),
+    remark       VARCHAR(500),
+    created_by   BIGINT,
+    created_at   DATETIME,
+    updated_by   BIGINT,
+    updated_at   DATETIME,
+    deleted      TINYINT DEFAULT 0,
+    version      INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_eqp_attach_asset ON eqp_attach (asset_id);
+
+-- 老库补列：维保项目挂设备（可空，不挂也能正常排程）
+ALTER TABLE mnt_item ADD COLUMN IF NOT EXISTS eqp_id BIGINT;
+CREATE INDEX IF NOT EXISTS idx_mnt_item_eqp ON mnt_item (eqp_id);

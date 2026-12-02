@@ -1,0 +1,60 @@
+package com.company.pm.boot.controller;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+/**
+ * SPA 页面入口：Vue Router 用 history 模式，/doc/list 这类地址在磁盘上没有对应文件，
+ * 统一返回 index.html 交给前端路由；刷新页面不会 404。
+ *
+ * 只匹配「不超过 3 段且不含点」的路径（现有页面最深是 /maintenance/works/:id），
+ * 带扩展名的请求与 /api/** 不会进来，避免把 HTML 当静态资源返回。
+ */
+@Controller
+public class SpaController {
+
+    private static final Logger log = LoggerFactory.getLogger(SpaController.class);
+
+    private final Path index;
+
+    public SpaController(@Value("${app.web-root:}") String webRoot) {
+        Path root = null;
+        if (webRoot != null && !webRoot.isBlank()) {
+            Path p = Paths.get(webRoot).toAbsolutePath().normalize();
+            if (Files.isDirectory(p) && Files.isReadable(p.resolve("index.html"))) {
+                root = p;
+            }
+        }
+        this.index = root == null ? null : root.resolve("index.html");
+        if (this.index != null) {
+            log.info("SPA 页面入口已启用：{}", this.index);
+        }
+    }
+
+    @GetMapping({"/", "/{p1:[^\\.]*}", "/{p1:[^\\.]*}/{p2:[^\\.]*}", "/{p1:[^\\.]*}/{p2:[^\\.]*}/{p3:[^\\.]*}"})
+    public ResponseEntity<Resource> index(@PathVariable(required = false) String p1) {
+        if (p1 != null && "api".equals(p1)) {
+            return ResponseEntity.notFound().build();
+        }
+        if (index == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_HTML)
+                .cacheControl(CacheControl.noStore())
+                .body(new FileSystemResource(index));
+    }
+}

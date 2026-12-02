@@ -1,0 +1,263 @@
+<template>
+  <el-container class="layout">
+    <el-aside width="236px" class="aside">
+      <div class="brand">
+        <div class="brand-logo">IFM</div>
+        <div class="brand-text">
+          <div class="brand-title">综合设施管理</div>
+          <div class="brand-sub">Integrated Facility Management</div>
+        </div>
+      </div>
+
+      <el-menu :default-active="activeMenu" :default-openeds="openeds" router class="menu" background-color="transparent">
+        <el-menu-item index="/">
+          <el-icon><HomeFilled /></el-icon>
+          <span>总门户</span>
+        </el-menu-item>
+
+        <el-sub-menu index="maintenance">
+          <template #title>
+            <el-icon><Tools /></el-icon>
+            <span>维保管理</span>
+          </template>
+          <el-menu-item index="/maintenance/dashboard">维保概览</el-menu-item>
+          <el-menu-item index="/maintenance/matrix">年度维保计划</el-menu-item>
+          <el-menu-item index="/maintenance/dispatch">月度维保计划</el-menu-item>
+          <el-menu-item index="/maintenance/items">维保项目库</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="training">
+          <template #title>
+            <el-icon><Reading /></el-icon>
+            <span>培训管理</span>
+          </template>
+          <el-menu-item v-if="can('training', 'view')" index="/training/plans">年度培训计划</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="schedule">
+          <template #title>
+            <el-icon><Calendar /></el-icon>
+            <span>排班管理</span>
+          </template>
+          <el-menu-item v-if="can('schedule', 'view')" index="/schedule/month">月度排班</el-menu-item>
+          <el-menu-item v-if="can('schedule', 'view')" index="/schedule/base">基础资料</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="equipment">
+          <template #title>
+            <el-icon><Cpu /></el-icon>
+            <span>设备台账</span>
+          </template>
+          <el-menu-item v-if="can('equipment', 'view')" index="/equipment/assets">设备台账</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="contract">
+          <template #title>
+            <el-icon><Document /></el-icon>
+            <span>合同管理</span>
+          </template>
+          <el-menu-item v-if="can('contract', 'view')" index="/contract/list">合同台账</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="project">
+          <template #title>
+            <el-icon><OfficeBuilding /></el-icon>
+            <span>工程施工</span>
+          </template>
+          <el-menu-item v-if="can('project', 'view')" index="/project/list">工程台账</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="doc">
+          <template #title>
+            <el-icon><Files /></el-icon>
+            <span>作业文件</span>
+          </template>
+          <el-menu-item v-if="can('doc', 'view')" index="/doc/list">作业文件台账</el-menu-item>
+        </el-sub-menu>
+
+        <el-menu-item v-for="m in plannedModules" :key="m.code" :index="`/placeholder/${m.code}`">
+          <el-icon><component :is="m.icon" /></el-icon>
+          <span>{{ m.label }}</span>
+          <el-tag size="small" class="planned-tag" type="info">规划中</el-tag>
+        </el-menu-item>
+
+        <el-sub-menu index="system">
+          <template #title>
+            <el-icon><Setting /></el-icon>
+            <span>系统管理</span>
+          </template>
+          <el-menu-item v-if="can('system', 'view')" index="/system/users">用户与权限</el-menu-item>
+          <el-menu-item v-if="can('system', 'audit')" index="/system/audit">审计日志</el-menu-item>
+          <el-menu-item v-if="can('system', 'view')" index="/system/archives">版本归档</el-menu-item>
+          <el-menu-item v-if="can('system', 'view')" index="/system/job-logs">任务日志</el-menu-item>
+        </el-sub-menu>
+      </el-menu>
+    </el-aside>
+
+    <el-container>
+      <el-header class="header">
+        <div class="crumb">{{ currentTitle }}</div>
+        <div class="header-right">
+          <span class="user">{{ userStore.realName }}</span>
+          <el-button link type="primary" @click="onLogout">退出登录</el-button>
+        </div>
+      </el-header>
+      <el-main class="main">
+        <router-view v-slot="{ Component }">
+          <component :is="Component" />
+        </router-view>
+      </el-main>
+    </el-container>
+  </el-container>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
+import { useUserStore } from '@/store/user'
+
+const route = useRoute()
+const router = useRouter()
+const userStore = useUserStore()
+
+const plannedModules = []
+
+const activeMenu = computed(() => route.path)
+const currentTitle = computed(() => route.meta.title || '')
+
+// 首次进入时展开命中的分组（作业详情等非菜单页也保持维保分组展开）
+const openeds = route.path.startsWith('/system')
+  ? ['system']
+  : route.path.startsWith('/maintenance') ? ['maintenance']
+    : route.path.startsWith('/training') ? ['training']
+      : route.path.startsWith('/schedule') ? ['schedule']
+        : route.path.startsWith('/contract') ? ['contract']
+        : route.path.startsWith('/equipment') ? ['equipment']
+          : route.path.startsWith('/project') ? ['project'] : []
+
+const can = (module, action) => userStore.hasPerm(module, action)
+
+async function onLogout() {
+  await ElMessageBox.confirm('确定退出登录吗？', '提示', { type: 'warning' })
+  await userStore.logout()
+  router.push('/login')
+}
+</script>
+
+<style scoped>
+.layout {
+  height: 100%;
+}
+
+.aside {
+  background: #1f2733;
+  color: #c8d1de;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #409eff, #2b6cb0);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand-title {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.brand-sub {
+  color: #7d8b9e;
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+  letter-spacing: 0.2px;
+}
+
+.menu {
+  border-right: none;
+  padding: 8px 6px 24px;
+}
+
+.menu :deep(.el-menu-item),
+.menu :deep(.el-sub-menu__title) {
+  color: #c8d1de;
+  height: 42px;
+  border-radius: 6px;
+  margin: 2px 4px;
+}
+
+.menu :deep(.el-menu-item:hover),
+.menu :deep(.el-sub-menu__title:hover) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+.menu :deep(.el-menu-item.is-active) {
+  background: rgba(64, 158, 255, 0.18);
+  color: #6cb6ff;
+}
+
+.menu :deep(.el-sub-menu .el-menu-item) {
+  min-width: auto;
+  padding-left: 44px !important;
+}
+
+.planned-tag {
+  margin-left: auto;
+  transform: scale(0.82);
+}
+
+.header {
+  height: 56px;
+  background: #fff;
+  border-bottom: 1px solid #ebeef5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+}
+
+.crumb {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.user {
+  color: #4a5568;
+}
+
+.main {
+  padding: 0;
+  background: #f4f6f9;
+  overflow-y: auto;
+}
+</style>

@@ -1,0 +1,46 @@
+[Unit]
+Description=IFM 综合设施管理 (Integrated Facility Management)
+Documentation=file:///opt/pm-portal/README-安装说明.md
+# 数据库在本机时（--db mariadb）由下面这行保证启动顺序；用 H2 时无影响
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pm
+Group=pm
+WorkingDirectory=/opt/pm-portal
+
+# 所有可调项都集中在 /etc/pm-portal/pm.env，改完 systemctl restart pm-server 即可
+EnvironmentFile=/etc/pm-portal/pm.env
+
+# 关键：LibreOffice 无头转换要写用户配置目录，HOME 必须是 pm 可写的路径
+Environment=HOME=/var/lib/pm-portal
+
+# JAVA_OPTS / SERVER_PORT 由 EnvironmentFile 提供；$VAR 由 systemd 展开并做分词
+ExecStart=/usr/bin/java $JAVA_OPTS -jar /opt/pm-portal/pm-server.jar \
+          --spring.profiles.active=${SPRING_PROFILE} \
+          --server.port=${SERVER_PORT}
+
+Restart=always
+RestartSec=10
+# 停机时要给正在写归档文件的请求留时间，否则可能出现半个 PDF
+TimeoutStopSec=45
+KillSignal=SIGTERM
+SuccessExitStatus=143
+
+# 文件句柄：导出 + 预览并发的场景下默认 1024 不够
+LimitNOFILE=65535
+
+# 只允许写自己的数据目录和日志目录
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=false
+ReadWritePaths=/var/lib/pm-portal /var/log/pm-portal
+
+StandardOutput=append:/var/log/pm-portal/stdout.log
+StandardError=append:/var/log/pm-portal/stderr.log
+
+[Install]
+WantedBy=multi-user.target

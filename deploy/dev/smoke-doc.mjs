@@ -1,0 +1,403 @@
+// 作业文件模块接口回归脚本
+//
+// 用法（Node 18+，无需安装依赖）：
+//   node deploy/dev/smoke-doc.mjs
+// 可用环境变量覆盖：
+//   PM_API          默认 http://127.0.0.1:18183/api —— 脚本会建文件、传版本、发布，别指向正式库
+//   PM_USER / PM_PWD          默认 admin / Admin@123
+//   PM_MANAGE_PWD             默认 Manage@123
+//
+// 自建自清：测试文件编号统一 ZY-SMK-yyyyMMdd-HHmmss-*，结束按 id 删除（连带版本与磁盘文件）。
+//
+// 注意：全局 default-property-inclusion: non_null，null 字段不会出现在 JSON 里，
+// 断言统一用 `== null`（同时覆盖 null 与 undefined）。
+
+const BASE = process.env.PM_API || 'http://127.0.0.1:18183/api'
+const USER = process.env.PM_USER || 'admin'
+const PWD = process.env.PM_PWD || 'Admin@123'
+const MANAGE_PWD = process.env.PM_MANAGE_PWD || 'Manage@123'
+let TOKEN = ''
+const results = []
+const created = []
+const num = (v) => Number(v)
+
+function ok(name, cond, extra = '') {
+  results.push({ name, pass: !!cond, extra })
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  → ' + extra : ''}`)
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+const now = new Date()
+const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+const NO_A = `ZY-SMK-${stamp}-A`
+const NO_B = `ZY-SMK-${stamp}-B`
+const NAME_A = `[SMK] 作业文件回归A-${stamp}`
+const NAME_B = `[SMK] 作业文件回归B-${stamp}`
+
+async function request(method, path, body, opts = {}) {
+  const headers = {}
+  if (opts.auth !== false) headers.Authorization = `Bearer ${TOKEN}`
+  let payload
+  if (body instanceof FormData) payload = body
+  else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
+  const r = await fetch(BASE + path, { method, headers, body: payload })
+  if (opts.raw) return { status: r.status, headers: r.headers, buf: Buffer.from(await r.arrayBuffer()) }
+  return r.json().catch(() => ({}))
+}
+const api = (m, p, b) => request(m, p, b)
+const raw = (m, p, b) => request(m, p, b, { raw: true })
+
+// ---------------------------------------------------------------- 素材
+
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    t[n] = c
+  }
+  return t
+})()
+const crc32 = (buf) => {
+  let c = -1
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ -1) >>> 0
+}
+
+function zipStore(entries) {
+  const locals = []
+  const centrals = []
+  let offset = 0
+  for (const [name, content] of entries) {
+    const nameBuf = Buffer.from(name, 'utf8')
+    const data = Buffer.from(content, 'utf8')
+    const crc = crc32(data)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0x0800, 6)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(data.length, 18)
+    local.writeUInt32LE(data.length, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    locals.push(local, nameBuf, data)
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(0x0800, 8)
+    central.writeUInt32LE(crc, 16)
+    central.writeUInt32LE(data.length, 20)
+    central.writeUInt32LE(data.length, 24)
+    central.writeUInt16LE(nameBuf.length, 28)
+    central.writeUInt32LE(offset, 42)
+    centrals.push(central, nameBuf)
+    offset += local.length + nameBuf.length + data.length
+  }
+  const centralBuf = Buffer.concat(centrals)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(centralBuf.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, centralBuf, end])
+}
+
+function makeDocx(lines) {
+  const body = lines.map((l) => `<w:p><w:r><w:t xml:space="preserve">${l}</w:t></w:r></w:p>`).join('')
+  return zipStore([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '</Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+      + '</Relationships>'],
+    ['word/document.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      + `<w:body>${body}</w:body></w:document>`]
+  ])
+}
+
+/** 极简 PDF（手算 xref 偏移），用于验证 PDF 直出预览 */
+function makePdf(lines) {
+  const stream = ['BT', '/F1 12 Tf', '60 780 Td', '16 TL',
+    ...lines.map((l) => `(${l.replace(/[()\\]/g, ' ')}) Tj T*`), 'ET'].join('\n')
+  const objs = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>',
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    `<</Length ${Buffer.byteLength(stream)}>>\nstream\n${stream}\nendstream`
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = []
+  objs.forEach((o, i) => {
+    offsets.push(Buffer.byteLength(pdf, 'latin1'))
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`
+  })
+  const xrefPos = Buffer.byteLength(pdf, 'latin1')
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`
+  offsets.forEach((o) => {
+    pdf += String(o).padStart(10, '0') + ' 00000 n \n'
+  })
+  pdf += `trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${xrefPos}\n%%EOF\n`
+  return Buffer.from(pdf, 'latin1')
+}
+
+const DOCX = makeDocx(['作业文件回归测试', '一、第一条', '二、第二条'])
+const PDF = makePdf(['Smoke Test Document', 'line 1', 'line 2'])
+
+function form(buf, fileName, note) {
+  const f = new FormData()
+  f.append('file', new Blob([buf]), fileName)
+  if (note) f.append('changeNote', note)
+  return f
+}
+
+// ---------------------------------------------------------------- 主流程
+
+async function main() {
+  const login = await api('POST', '/system/auth/login', { username: USER, password: PWD })
+  ok('登录成功', login.code === 0, login.message)
+  TOKEN = login.data.token
+  const preAuth = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+  ok('管理密码校验通过（前置）', preAuth.code === 0, preAuth.message)
+
+  // ---------------------------------------------------------------- meta
+  const meta = await api('GET', '/doc/meta')
+  ok('meta 可用', meta.code === 0)
+  ok('类别 3 个（作业指导书/操作规程/应急预案）', meta.data.categories.length === 3
+    && meta.data.categories.map((c) => c.label).join(',') === '作业指导书,操作规程,应急预案',
+    meta.data.categories.map((c) => c.value).join(','))
+  ok('状态 3 个（待发布/已发布/已作废）', meta.data.statuses.length === 3
+    && meta.data.statuses.map((s) => s.label).join(',') === '待发布,已发布,已作废')
+  ok('返回编号规则文案', /ZY-年-三位序号/.test(meta.data.fileNoRule || ''), meta.data.fileNoRule)
+  ok('归档前缀为「作业文件」', meta.data.archiveLabel === '作业文件', meta.data.archiveLabel)
+
+  // ---------------------------------------------------------------- 新建
+  const c1 = await api('POST', '/doc/files', {
+    fileNo: NO_A, name: NAME_A, category: 'GUIDE', applyPost: '制冷工', author: '回归', reviewer: '审核'
+  })
+  ok('新建作业文件（指定编号）', c1.code === 0, c1.message)
+  const A = num(c1.data)
+  created.push(A)
+
+  const detail = await api('GET', `/doc/files/${A}`)
+  ok('新文件默认待发布', detail.data.status === 'DRAFT' && detail.data.statusLabel === '待发布')
+  ok('新文件无版本（versionNo=0，标签「未上传」）',
+    num(detail.data.versionNo) === 0 && detail.data.versionLabel === '未上传',
+    detail.data.versionLabel)
+  ok('hasFile=false', detail.data.hasFile === false)
+
+  const auto = await api('POST', '/doc/files', { name: NAME_B, category: 'RULE', applyPost: '电工' })
+  ok('新建作业文件（编号自动生成）', auto.code === 0, auto.message)
+  const B = num(auto.data)
+  created.push(B)
+  const autoDetail = await api('GET', `/doc/files/${B}`)
+  ok('自动编号符合 ZY-年-三位序号', /^ZY-\d{4}-\d{3}$/.test(autoDetail.data.fileNo), autoDetail.data.fileNo)
+
+  const dup = await api('POST', '/doc/files', { fileNo: NO_A, name: '重复编号', category: 'GUIDE' })
+  ok('编号重复被拒（1009）', dup.code === 1009, `${dup.code} ${dup.message}`)
+
+  const badCat = await api('POST', '/doc/files', { name: '非法类别', category: 'XXX' })
+  ok('非法类别被拒（1001）', badCat.code === 1001, `${badCat.code} ${badCat.message}`)
+
+  const noName = await api('POST', '/doc/files', { name: '', category: 'GUIDE' })
+  ok('名称为空被拒（1001）', noName.code === 1001, `${noName.code}`)
+
+  // ---------------------------------------------------------------- 无版本时不能发布
+  const pubNoVer = await api('POST', `/doc/files/${A}/publish`, {})
+  ok('无版本时发布被拒（1001）', pubNoVer.code === 1001, `${pubNoVer.code} ${pubNoVer.message}`)
+
+  // ---------------------------------------------------------------- 管理密码闸门
+  await api('POST', '/system/manage-auth/logout')
+  const needPwd = await api('POST', `/doc/files/${A}/versions`, form(PDF, 'a-v1.pdf', '首版'))
+  ok('上传版本需要管理密码（1002）', needPwd.code === 1002, `${needPwd.code} ${needPwd.message}`)
+  const verify = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+  ok('管理密码校验通过', verify.code === 0, verify.message)
+
+  // ---------------------------------------------------------------- 版本上传
+  const v1 = await api('POST', `/doc/files/${A}/versions`, form(PDF, '巡检指导书.pdf', '首版发布'))
+  ok('上传 V1 成功', v1.code === 0 && num(v1.data.versionNo) === 1, v1.message)
+  ok('V1 标签正确', v1.data.versionLabel === 'V1' && v1.data.current === true)
+  ok('V1 PDF 可预览', v1.data.previewable === true)
+
+  const afterV1 = await api('GET', `/doc/files/${A}`)
+  ok('台账回写当前版本 V1', num(afterV1.data.versionNo) === 1 && afterV1.data.versionLabel === 'V1')
+  ok('台账回写当前文件名', afterV1.data.currentName === '巡检指导书.pdf', afterV1.data.currentName)
+  ok('台账状态仍为待发布', afterV1.data.status === 'DRAFT')
+  ok('versionCount=1', num(afterV1.data.versionCount) === 1)
+
+  const v2 = await api('POST', `/doc/files/${A}/versions`, form(DOCX, '巡检指导书-修订.docx', '补充巡检点位'))
+  ok('上传 V2 成功且版本号递增', v2.code === 0 && num(v2.data.versionNo) === 2, v2.data?.versionLabel)
+
+  const vlist = await api('GET', `/doc/files/${A}/versions`)
+  ok('版本列表 2 条', vlist.data.length === 2, String(vlist.data.length))
+  ok('版本列表按版本号倒序', num(vlist.data[0].versionNo) === 2 && num(vlist.data[1].versionNo) === 1)
+  ok('当前版本唯一', vlist.data.filter((v) => v.current).length === 1, JSON.stringify(vlist.data.map((v) => [v.versionNo, v.current])))
+  ok('历史版本标记为非当前', vlist.data[1].current === false)
+  ok('V2 为 Office，标记可预览（走转 PDF）', vlist.data[0].previewable === true)
+
+  // ---------------------------------------------------------------- 预览 / 下载
+  const prevPdf = await raw('GET', `/doc/files/${A}/versions/${num(vlist.data[1].id)}/preview`)
+  ok('PDF 预览返回 200', prevPdf.status === 200, String(prevPdf.status))
+  ok('PDF 预览 Content-Type 为 application/pdf',
+    (prevPdf.headers.get('content-type') || '').includes('application/pdf'), prevPdf.headers.get('content-type'))
+  ok('PDF 内容以 %PDF 开头', prevPdf.buf.slice(0, 4).toString() === '%PDF')
+
+  const prevOffice = await raw('GET', `/doc/files/${A}/versions/${num(vlist.data[0].id)}/preview`)
+  const officeOk = prevOffice.status === 200
+  ok('Office 预览转 PDF（或明确 204 不可转换）',
+    officeOk || prevOffice.status === 204, `status=${prevOffice.status}`)
+  if (officeOk) {
+    ok('Office 转出的也是 PDF',
+      (prevOffice.headers.get('content-type') || '').includes('application/pdf')
+      && prevOffice.buf.slice(0, 4).toString() === '%PDF')
+  }
+
+  const dl = await raw('GET', `/doc/files/${A}/versions/${num(vlist.data[1].id)}/file`)
+  ok('下载返回 200 且带附件名', dl.status === 200
+    && (dl.headers.get('content-disposition') || '').includes('attachment'), dl.headers.get('content-disposition'))
+  ok('下载内容与上传一致（字节数）', dl.buf.length === PDF.length, `${dl.buf.length} vs ${PDF.length}`)
+
+  // ---------------------------------------------------------------- 发布 + 归档
+  const pub1 = await api('POST', `/doc/files/${A}/publish`, {
+    publishDate: '2026-11-01', effectiveDate: '2026-11-05', note: '回归发布 V2'
+  })
+  ok('发布 V2 成功', pub1.code === 0, pub1.message)
+  ok('发布后状态 ACTIVE/已发布', pub1.data.status === 'ACTIVE' && pub1.data.statusLabel === '已发布')
+  ok('归档文件名含编号/名称/版本/日期',
+    /^作业文件_ZY-SMK-.*_V2_\d{8}_\d{2}\.pdf$/.test(pub1.data.archived || ''), pub1.data.archived)
+  ok('发布日期/生效日期写入', pub1.data.publishDate === '2026-11-01' && pub1.data.effectiveDate === '2026-11-05',
+    `${pub1.data.publishDate} / ${pub1.data.effectiveDate}`)
+
+  const arcs = await api('GET', '/system/archives?module=doc&pageNum=1&pageSize=50')
+  const arcRows = (arcs.data?.list || []).filter((a) => num(a.objectId) === A)
+  ok('归档台账可按工程对象查到', arcRows.length >= 1, `count=${arcRows.length}`)
+  ok('归档 objectId 挂在本文件上（不是序号）', arcRows.every((a) => num(a.objectId) === A))
+  ok('归档版本号 = 发布版本 V2', arcRows.some((a) => num(a.versionNo) === 2),
+    arcRows.map((a) => a.versionNo).join(','))
+  ok('归档目录前缀为「作业文件」', arcRows.every((a) => (a.filePath || '').startsWith('作业文件/')),
+    arcRows[0]?.filePath)
+
+  // 生效日期早于发布日期应被拒
+  const badDate = await api('POST', `/doc/files/${A}/publish`, { publishDate: '2026-11-10', effectiveDate: '2026-11-01' })
+  ok('生效日期早于发布时间被拒（1001）', badDate.code === 1001, `${badDate.code} ${badDate.message}`)
+
+  // ---------------------------------------------------------------- 上传新版打回待发布
+  const v3 = await api('POST', `/doc/files/${A}/versions`, form(PDF, '巡检指导书-V3.pdf', '第三次修订'))
+  ok('已发布文件上传新版成功', v3.code === 0 && num(v3.data.versionNo) === 3, v3.data?.versionLabel)
+  const afterV3 = await api('GET', `/doc/files/${A}`)
+  ok('上传新版后状态回到待发布', afterV3.data.status === 'DRAFT', afterV3.data.status)
+  ok('当前版本为 V3', num(afterV3.data.versionNo) === 3)
+  ok('版本数 3', num(afterV3.data.versionCount) === 3)
+
+  const pub2 = await api('POST', `/doc/files/${A}/publish`, { publishDate: '2026-11-20', effectiveDate: '2026-11-20' })
+  ok('再次发布 V3 成功', pub2.code === 0, pub2.message)
+  ok('归档名含 V3', /_V3_\d{8}_\d{2}\.pdf$/.test(pub2.data.archived || ''), pub2.data.archived)
+  const arcs2 = await api('GET', '/system/archives?module=doc&pageNum=1&pageSize=50')
+  const arcRows2 = (arcs2.data?.list || []).filter((a) => num(a.objectId) === A)
+  ok('每次发布都留一条归档（≥2）', arcRows2.length >= 2, `count=${arcRows2.length}`)
+
+  // ---------------------------------------------------------------- 列表筛选口径
+  const listDefault = await api('GET', `/doc/files?keyword=${encodeURIComponent('[SMK]')}&pageNum=1&pageSize=50`)
+  ok('默认列表包含两个测试文件', listDefault.data.total >= 2, `total=${listDefault.data.total}`)
+
+  const listDraft = await api('GET', '/doc/files?status=DRAFT&pageNum=1&pageSize=50')
+  ok('按状态筛选待发布可用', listDraft.code === 0 && listDraft.data.list.every((r) => r.status === 'DRAFT'))
+
+  const missBefore = await api('GET', '/doc/dashboard')
+  const missList = await api('GET', '/doc/files?missingFile=true&pageNum=1&pageSize=50')
+  ok('「只看缺文件」条数与概览 missingFile 一致',
+    num(missList.data.total) === num(missBefore.data.missingFile),
+    `${missList.data.total} vs ${missBefore.data.missingFile}`)
+
+  // ---------------------------------------------------------------- 匹配接口（维保联动预留）
+  const match = await api('GET', '/doc/match?category=GUIDE&post=制冷&limit=20')
+  ok('匹配接口可用', match.code === 0)
+  ok('匹配只返回已发布', (match.data || []).every((r) => r.status === 'ACTIVE'),
+    JSON.stringify((match.data || []).map((r) => r.status)))
+  ok('匹配结果含刚发布的 A（岗位制冷工）', (match.data || []).some((r) => num(r.id) === A))
+  const matchOther = await api('GET', '/doc/match?category=GUIDE&post=不存在的岗位')
+  ok('岗位不匹配时返回空', matchOther.code === 0 && (matchOther.data || []).length === 0,
+    String((matchOther.data || []).length))
+
+  // ---------------------------------------------------------------- 作废
+  const obBlank = await api('POST', `/doc/files/${B}/obsolete`, { reason: '  ' })
+  ok('作废原因为空被拒（1001）', obBlank.code === 1001, `${obBlank.code} ${obBlank.message}`)
+  const ob = await api('POST', `/doc/files/${B}/obsolete`, { reason: '并入新规程' })
+  ok('作废成功', ob.code === 0 && ob.data.status === 'OBSOLETE', ob.message)
+  const obDetail = await api('GET', `/doc/files/${B}`)
+  ok('作废后详情状态 OBSOLETE', obDetail.data.status === 'OBSOLETE')
+  ok('作废原因写入备注', (obDetail.data.remark || '').includes('并入新规程'), obDetail.data.remark)
+
+  const listNoB = await api('GET', `/doc/files?keyword=${encodeURIComponent(NAME_B)}&pageNum=1&pageSize=20`)
+  ok('默认列表不含作废文件', num(listNoB.data.total) === 0, `total=${listNoB.data.total}`)
+  const listOb = await api('GET', `/doc/files?keyword=${encodeURIComponent(NAME_B)}&status=OBSOLETE&pageNum=1&pageSize=20`)
+  ok('显式查已作废能查到', num(listOb.data.total) === 1, `total=${listOb.data.total}`)
+
+  const obAgain = await api('POST', `/doc/files/${B}/obsolete`, { reason: '再作废一次' })
+  ok('重复作废被拒（1009）', obAgain.code === 1009, `${obAgain.code} ${obAgain.message}`)
+  const obUpload = await api('POST', `/doc/files/${B}/versions`, form(PDF, 'x.pdf'))
+  ok('作废文件不能再上传版本（1009）', obUpload.code === 1009, `${obUpload.code} ${obUpload.message}`)
+  const obPublish = await api('POST', `/doc/files/${B}/publish`, {})
+  ok('作废文件不能发布（1009）', obPublish.code === 1009, `${obPublish.code} ${obPublish.message}`)
+
+  // ---------------------------------------------------------------- 导出
+  const exp = await raw('GET', `/doc/files/export?keyword=${encodeURIComponent('[SMK]')}`)
+  ok('导出返回 200', exp.status === 200, String(exp.status))
+  ok('导出为 xlsx（zip 头 PK）', exp.buf.slice(0, 2).toString() === 'PK', exp.buf.slice(0, 2).toString())
+  ok('导出 Content-Disposition 带文件名',
+    (exp.headers.get('content-disposition') || '').includes('.xlsx'), exp.headers.get('content-disposition'))
+
+  // ---------------------------------------------------------------- 删除级联
+  const del = await api('DELETE', `/doc/files/${A}`)
+  ok('删除文件成功', del.code === 0, del.message)
+  const gone = await api('GET', `/doc/files/${A}`)
+  ok('删除后详情 1008', gone.code === 1008, `${gone.code} ${gone.message}`)
+  const goneVer = await api('GET', `/doc/files/${A}/versions`)
+  ok('删除后版本也查不到（1008）', goneVer.code === 1008, `${goneVer.code}`)
+  ok('删除后默认列表不含该文件',
+    num((await api('GET', `/doc/files?keyword=${encodeURIComponent(NO_A)}&pageNum=1&pageSize=20`)).data.total) === 0)
+
+  const delB = await api('DELETE', `/doc/files/${B}`)
+  ok('删除作废文件成功', delB.code === 0)
+}
+
+function cleanup() {
+  // 兜底：出错时把已建的文件删掉，避免污染演示库
+  return (async () => {
+    for (const id of created) {
+      try {
+        await api('DELETE', `/doc/files/${id}`)
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  })()
+}
+
+main()
+  .catch(async (e) => {
+    console.error('异常中止：', e.message)
+    await cleanup()
+    process.exitCode = 1
+  })
+  .finally(async () => {
+    await cleanup()
+    const pass = results.filter((r) => r.pass).length
+    console.log(`\n结果：${pass}/${results.length} 通过`)
+    if (pass !== results.length) {
+      console.log('失败项：')
+      results.filter((r) => !r.pass).forEach((r) => console.log('  -', r.name, r.extra))
+      process.exitCode = 1
+    }
+  })

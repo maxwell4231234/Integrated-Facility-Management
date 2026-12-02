@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.company.pm</groupId>
+        <artifactId>pm-server</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>pm-module-training</artifactId>
+    <name>pm-module-training</name>
+    <description>培训管理：年度培训计划 → 发布归档 → 实施记录（签到/照片/小结）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-common</artifactId>
+        </dependency>
+        <!-- 仅通过 Service 读取用户/序号，不写系统表 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-system</artifactId>
+        </dependency>
+    </dependencies>
+</project>

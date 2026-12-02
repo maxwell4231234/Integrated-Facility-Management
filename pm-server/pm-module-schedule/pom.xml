@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.company.pm</groupId>
+        <artifactId>pm-server</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>pm-module-schedule</artifactId>
+    <name>pm-module-schedule</name>
+    <description>排班管理：岗位/人员/班次基础资料 → 月度自动排班 → 手工调整 → 版本快照与回滚 → 排班表导出</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-common</artifactId>
+        </dependency>
+        <!-- 仅通过 Service 读取用户姓名，不写系统表 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-system</artifactId>
+        </dependency>
+    </dependencies>
+</project>

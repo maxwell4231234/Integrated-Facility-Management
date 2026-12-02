@@ -1,0 +1,35 @@
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import ElementPlus from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import * as ElementPlusIconsVue from '@element-plus/icons-vue'
+import 'element-plus/dist/index.css'
+import './styles/index.css'
+
+import App from './App.vue'
+import router from './router'
+import { setManageAuthHandler } from './utils/request'
+import { useManageAuthStore } from './store/manageAuth'
+import { useUserStore } from './store/user'
+
+const app = createApp(App)
+const pinia = createPinia()
+
+app.use(pinia)
+app.use(router)
+app.use(ElementPlus, { locale: zhCn })
+
+for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
+  app.component(key, component)
+}
+
+// 把「管理密码弹窗」注入请求层，避免 request <-> store 循环依赖
+setManageAuthHandler(() => {
+  const store = useManageAuthStore()
+  return store.requestVerify()
+})
+
+const userStore = useUserStore()
+userStore.restore()
+
+app.mount('#app')

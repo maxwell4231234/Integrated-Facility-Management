@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.company.pm</groupId>
+        <artifactId>pm-server</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>pm-module-project</artifactId>
+    <name>pm-module-project</name>
+    <description>工程施工：工程台账 → 进度上报与版本归档 → 施工资料完整性 → 逾期提醒 → 导出</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-common</artifactId>
+        </dependency>
+        <!-- 仅通过 Service 读用户/序号/归档，不写系统表 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-system</artifactId>
+        </dependency>
+        <!-- 合同台账里已登记工程类合同，工程模块只读关联，不跨表写 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-module-contract</artifactId>
+        </dependency>
+    </dependencies>
+</project>

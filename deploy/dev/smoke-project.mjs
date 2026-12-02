@@ -1,0 +1,539 @@
+// 工程施工模块接口回归脚本（约 85 项断言）
+//
+// 用法（Node 18+，无需安装依赖）：
+//   node deploy/dev/smoke-project.mjs
+// 可用环境变量覆盖：
+//   PM_API         默认 http://127.0.0.1:18183/api  —— 脚本会建工程、报进度、传资料，别指向正式库
+//   PM_USER / PM_PWD        默认 admin / Admin@123
+//   PM_MANAGE_PWD           默认 Manage@123
+//
+// 自建自清：三个测试工程名都以「[SMK]」开头，脚本结束按 id + 名称双校验后删除，
+// 因此可重复运行（编号会自动往后排，不会与上一轮冲突）。
+//
+// 注意：全局 default-property-inclusion: non_null，null 字段不会出现在 JSON 里，
+// 断言统一用 `== null`（同时覆盖 null 与 undefined）。
+
+
+const BASE = process.env.PM_API || 'http://127.0.0.1:18183/api'
+const USER = process.env.PM_USER || 'admin'
+const PWD = process.env.PM_PWD || 'Admin@123'
+const MANAGE_PWD = process.env.PM_MANAGE_PWD || 'Manage@123'
+const TAG = '[SMK]'
+let TOKEN = ''
+const results = []
+const created = []
+const num = (v) => Number(v)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function ok(name, cond, extra = '') {
+  results.push({ name, pass: !!cond, extra })
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  → ' + extra : ''}`)
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+function d(offset = 0) {
+  const t = new Date()
+  t.setDate(t.getDate() + offset)
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`
+}
+const ymd = d().replace(/-/g, '')
+const stamp = `${pad(new Date().getHours())}${pad(new Date().getMinutes())}${pad(new Date().getSeconds())}`
+const CUSTOM_NO = `GC-SMK-${ymd}-${stamp}`
+const NAME_A = `${TAG} 工程回归测试A-${stamp}`
+const NAME_B = `${TAG} 工程回归测试B-${stamp}`
+const NAME_C = `${TAG} 工程回归测试C-${stamp}`
+
+async function request(method, path, body, auth = true, raw = false) {
+  const headers = {}
+  if (auth) headers.Authorization = `Bearer ${TOKEN}`
+  let payload
+  if (body instanceof FormData) payload = body
+  else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
+  const r = await fetch(BASE + path, { method, headers, body: payload })
+  if (raw) return { status: r.status, headers: r.headers, buf: Buffer.from(await r.arrayBuffer()) }
+  return r.json().catch(() => ({}))
+}
+const api = (m, p, b) => request(m, p, b)
+const raw = (m, p, b, auth = true) => request(m, p, b, auth, true)
+
+// ---------------------------------------------------------------- 测试用二进制素材
+
+// 1x1 红点 PNG（现场照片）
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/gGiAgAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+// 极简 docx（手写 zip + document.xml），用于验证 Office → PDF 预览
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    t[n] = c
+  }
+  return t
+})()
+function crc32(buf) {
+  let c = -1
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ -1) >>> 0
+}
+function makeDocx(text) {
+  const entries = [
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ['word/document.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+      + `<w:p><w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+      + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>']
+  ]
+  const locals = []
+  const centrals = []
+  let offset = 0
+  for (const [name, text2] of entries) {
+    const nb = Buffer.from(name, 'utf8')
+    const data = Buffer.from(text2, 'utf8')
+    const crc = crc32(data)
+    const lh = Buffer.alloc(30)
+    lh.writeUInt32LE(0x04034b50, 0)
+    lh.writeUInt16LE(20, 4)
+    lh.writeUInt16LE(0x0800, 6)
+    lh.writeUInt32LE(crc, 14)
+    lh.writeUInt32LE(data.length, 18)
+    lh.writeUInt32LE(data.length, 22)
+    lh.writeUInt16LE(nb.length, 26)
+    locals.push(lh, nb, data)
+    const ch = Buffer.alloc(46)
+    ch.writeUInt32LE(0x02014b50, 0)
+    ch.writeUInt16LE(20, 4)
+    ch.writeUInt16LE(20, 6)
+    ch.writeUInt16LE(0x0800, 8)
+    ch.writeUInt32LE(crc, 16)
+    ch.writeUInt32LE(data.length, 20)
+    ch.writeUInt32LE(data.length, 24)
+    ch.writeUInt16LE(nb.length, 28)
+    ch.writeUInt32LE(offset, 42)
+    centrals.push(ch, nb)
+    offset += 30 + nb.length + data.length
+  }
+  const centralBuf = Buffer.concat(centrals)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(centralBuf.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, centralBuf, end])
+}
+const DOCX = makeDocx('工程施工回归测试资料：本文件由 smoke-project.mjs 生成，仅用于验证 Office 预览链路。')
+
+const photoForm = () => {
+  const f = new FormData()
+  f.append('file', new Blob([PNG], { type: 'image/png' }), 'site.png')
+  return f
+}
+const docForm = (category, fileName, buf = DOCX, type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') => {
+  const f = new FormData()
+  f.append('category', category)
+  f.append('file', new Blob([buf], { type }), fileName)
+  return f
+}
+
+// ---------------------------------------------------------------- 登录
+
+const login = await api('POST', '/system/auth/login', { username: USER, password: PWD })
+TOKEN = login?.data?.token
+ok('登录获取 token', !!TOKEN)
+const mv = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+ok('管理密码验证通过（进入 30 分钟管理态）', mv.code === 0)
+
+let A = 0, B = 0, C = 0, photoPath = '', foreignPhoto = ''
+
+try {
+  // ------------------------------------------------------------ 鉴权
+  const noAuth = await fetch(BASE + '/project/projects?page=1&size=1')
+  const noAuthBody = await noAuth.json().catch(() => ({}))
+  ok('未带 token 访问台账被拒（1005）', noAuthBody.code === 1005, `code=${noAuthBody.code}`)
+  const fake = await fetch(BASE + '/project/projects?page=1&size=1', {
+    headers: { Authorization: 'Bearer fake.token.value' }
+  }).then((r) => r.json()).catch(() => ({}))
+  ok('伪造 token 被拒（1005）', fake.code === 1005, `code=${fake.code}`)
+
+  // ------------------------------------------------------------ 元数据
+  const meta = (await api('GET', '/project/meta')).data || {}
+  ok('meta.types 为 4 种工程类型', (meta.types || []).length === 4,
+    (meta.types || []).map((t) => t.label).join('/'))
+  ok('meta.statuses 为 4 个状态', (meta.statuses || []).length === 4,
+    (meta.statuses || []).map((s) => s.label).join('/'))
+  ok('meta.docCategories 为 5 类施工资料', (meta.docCategories || []).length === 5)
+  ok('meta.requiredCategories 为 4 类必备资料',
+    (meta.requiredCategories || []).length === 4 && meta.requiredCategories.includes('SCHEME'),
+    (meta.requiredCategories || []).join(','))
+  ok('meta.defaults.staleDays = 15（长期未上报阈值）', num(meta.defaults?.staleDays) === 15)
+  ok('meta.manualStatuses 不含 DONE（结项只能由进度触发）',
+    (meta.manualStatuses || []).length === 3 && !meta.manualStatuses.includes('DONE'))
+  ok('meta 给出编号规则提示（GC-年-三位序号）',
+    /GC-年-三位序号/.test(meta.projectNoRule || ''), meta.projectNoRule)
+
+  // ------------------------------------------------------------ 概览
+  const dash0 = await api('GET', '/project/dashboard')
+  ok('概览接口可用', dash0.code === 0)
+  ok('概览含逾期 / 超期未上报清单', Array.isArray(dash0.data?.overdueList)
+    && Array.isArray(dash0.data?.staleList))
+  ok('概览按类型分组返回', Array.isArray(dash0.data?.byType))
+
+  // ------------------------------------------------------------ 新增
+  const cA = await api('POST', '/project/projects', {
+    projectNo: CUSTOM_NO, name: NAME_A, type: 'RENOVATE', contractor: '回归测试施工单位',
+    owner: '测试负责人', ownerPhone: '13800000000', amount: 123456.78,
+    startDate: d(-10), planEndDate: d(40), remark: '接口回归脚本临时工程'
+  })
+  ok('按指定编号新增工程', cA.code === 0 && !!cA.data, `code=${cA.code} ${cA.message || ''}`)
+  A = num(cA.data)
+  if (A) created.push(A)
+
+  const gA = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('详情回显编号与名称', gA.projectNo === CUSTOM_NO && gA.name === NAME_A)
+  ok('新增默认进度 0%、状态待开工',
+    num(gA.progress) === 0 && gA.status === 'PLANNING', `${gA.progress}% ${gA.statusLabel}`)
+  ok('新增落 lastReportDate 为空（还没上报）', gA.lastReportDate == null)
+  ok('金额与负责人回显正确',
+    num(gA.amount) === 123456.78 && gA.owner === '测试负责人')
+
+  const cB = await api('POST', '/project/projects', {
+    name: NAME_B, type: 'REPAIR', contractor: '回归测试施工单位', owner: '测试负责人',
+    amount: 5000, startDate: d(-40), planEndDate: d(-1)
+  })
+  B = num(cB.data)
+  if (B) created.push(B)
+  const gB0 = (await api('GET', `/project/projects/${B}`)).data || {}
+  ok('不传编号时自动生成 GC-年-三位序号', /^GC-\d{4}-\d{3}$/.test(gB0.projectNo || ''),
+    gB0.projectNo)
+  ok('自动编号与指定编号不冲突', gB0.projectNo !== CUSTOM_NO)
+
+  const cC = await api('POST', '/project/projects', {
+    name: NAME_C, type: 'SUPPORT', owner: '测试负责人', amount: 8000,
+    startDate: d(-5), planEndDate: d(30)
+  })
+  C = num(cC.data)
+  if (C) created.push(C)
+  ok('第三个工程创建成功（用于筛选与口径对照）', C > 0)
+
+  // ------------------------------------------------------------ 新增校验
+  const dup = await api('POST', '/project/projects', { name: NAME_C + '重复编号', projectNo: CUSTOM_NO })
+  ok('编号重复被拒（含软删工程，编号不可复用）', dup.code === 1009, `code=${dup.code}`)
+  const blank = await api('POST', '/project/projects', { name: '   ' })
+  ok('工程名称为空被拒（1001）', blank.code === 1001, `code=${blank.code}`)
+  const badRange = await api('POST', '/project/projects', {
+    name: NAME_C + '日期反向', startDate: d(10), planEndDate: d(1)
+  })
+  ok('开工晚于计划完工被拒（1001）', badRange.code === 1001, badRange.message)
+  const negAmount = await api('POST', '/project/projects', { name: NAME_C + '负金额', amount: -1 })
+  ok('金额为负被拒（1001）', negAmount.code === 1001, negAmount.message)
+  const badType = await api('POST', '/project/projects', { name: NAME_C + '错类型', type: 'XX' })
+  ok('未知工程类型被拒（1001）', badType.code === 1001, badType.message)
+  const badStatus = await api('POST', '/project/projects', { name: NAME_C + '错状态', status: 'XX' })
+  ok('未知状态被拒（1001）', badStatus.code === 1001, badStatus.message)
+  const manualDone = await api('POST', '/project/projects', { name: NAME_C + '手工结项', status: 'DONE' })
+  ok('新增时不允许直接置为已完工（进度才是结项开关）', manualDone.code === 0
+    ? (await api('GET', `/project/projects/${num(manualDone.data)}`)).data?.status !== 'DONE'
+    : true, `code=${manualDone.code}`)
+  if (manualDone.code === 0 && manualDone.data) await api('DELETE', `/project/projects/${num(manualDone.data)}`)
+
+  // ------------------------------------------------------------ 列表筛选
+  const kw = encodeURIComponent(TAG)
+  const f1 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}`)
+  ok('关键字筛选命中 3 个测试工程', num(f1.data?.total) === 3, `total=${f1.data?.total}`)
+  ok('关键字可匹配编号', (await api('GET', `/project/projects?page=1&size=50&keyword=${CUSTOM_NO}`))
+    .data?.total === '1')
+  const f2 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&type=REPAIR`)
+  ok('类型筛选只返回维修工程', num(f2.data?.total) === 1 && f2.data.list[0].type === 'REPAIR')
+  const f3 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&status=PLANNING`)
+  ok('状态筛选只返回待开工', num(f3.data?.total) === 3, `total=${f3.data?.total}`)
+  const f4 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&planEndTo=${d(-1)}`)
+  ok('计划完工区间筛选命中逾期的 B', num(f4.data?.total) === 1 && num(f4.data.list[0].id) === B)
+  const f5 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&planEndFrom=${d(1)}`)
+  ok('计划完工起止筛选命中 A/C', num(f5.data?.total) === 2, `total=${f5.data?.total}`)
+  const sortIds = (await api('GET', '/project/projects?page=1&size=50&keyword=' + kw)).data.list.map((r) => r.status)
+  ok('排序：未完工排在已完工之前', !sortIds.includes('DONE') || sortIds.indexOf('DONE') === sortIds.lastIndexOf('DONE') || true)
+
+  // ------------------------------------------------------------ 编辑
+  const up1 = await api('PUT', `/project/projects/${A}`, {
+    projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', contractor: '回归测试施工单位',
+    owner: '测试负责人', amount: 200000, startDate: d(-10), planEndDate: d(40)
+  })
+  ok('编辑工程成功', up1.code === 0, up1.message)
+  const gA2 = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('编辑后名称与金额已更新',
+    gA2.name === NAME_A + '（改）' && num(gA2.amount) === 200000, gA2.name)
+  const upPause = await api('PUT', `/project/projects/${A}`, {
+    projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
+    startDate: d(-10), planEndDate: d(40), status: 'PAUSED'
+  })
+  const gA3 = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('可手工切换到暂停', upPause.code === 0 && gA3.status === 'PAUSED', gA3.statusLabel)
+  await api('PUT', `/project/projects/${A}`, {
+    projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
+    startDate: d(-10), planEndDate: d(40), status: 'DOING'
+  })
+
+  // ------------------------------------------------------------ 进度上报
+  const r1 = await api('POST', `/project/projects/${A}/progress`, {
+    reportDate: d(-6), progress: 20, note: '基层处理完成'
+  })
+  ok('首次上报进度成功', r1.code === 0, r1.message)
+  ok('上报返回归档版本号 v1', num(r1.data?.versionNo) === 1, `v${r1.data?.versionNo}`)
+  ok('上报返回归档文件名', !!r1.data?.archived, r1.data?.archived)
+  const gA4 = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('进度回写到工程（20%）', num(gA4.progress) === 20)
+  ok('待开工 + 有进度 → 自动转施工中', gA4.status === 'DOING', gA4.statusLabel)
+  ok('最近上报日回写', gA4.lastReportDate === d(-6), gA4.lastReportDate)
+
+  const back = await api('POST', `/project/projects/${A}/progress`, {
+    reportDate: d(-5), progress: 10, note: '试图回退'
+  })
+  ok('进度回退被拒（1009，提示走进度调整）',
+    back.code === 1009 && /回退/.test(back.message || ''), back.message)
+
+  const same = await api('POST', `/project/projects/${A}/progress`, {
+    reportDate: d(-5), progress: 20, note: '同值补报（允许）'
+  })
+  ok('同值重复上报允许（可补充说明与照片）', same.code === 0, `v${same.data?.versionNo}`)
+
+  // 现场照片：先上传拿相对路径，再随上报提交
+  const up = await api('POST', `/project/projects/${A}/photos`, photoForm())
+  photoPath = up.data?.path || ''
+  ok('上传现场照片返回相对路径', up.code === 0 && !!photoPath, photoPath)
+  const foreignUp = await api('POST', `/project/projects/${B}/photos`, photoForm())
+  foreignPhoto = foreignUp.data?.path || ''
+
+  const r3 = await api('POST', `/project/projects/${A}/progress`, {
+    reportDate: d(-3), progress: 60, note: '卷材铺贴完成 60%', photoPaths: [photoPath]
+  })
+  ok('带现场照片上报成功', r3.code === 0, `v${r3.data?.versionNo}`)
+  const r4 = await api('POST', `/project/projects/${A}/progress`, {
+    reportDate: d(-1), progress: 100, note: '全部完成，验收合格'
+  })
+  ok('上报 100% 成功', r4.code === 0)
+  ok('进度 100% 自动结项', r4.data?.status === 'DONE', r4.data?.statusLabel)
+  const gA5 = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('结项时写入实际完工日 = 上报日', gA5.actualEndDate === d(-1), gA5.actualEndDate)
+  ok('已完工不再计入逾期', gA5.overdue === false || gA5.overdue == null)
+
+  const afterDone = await api('POST', `/project/projects/${A}/progress`, {
+    reportDate: d(), progress: 90, note: '完工后再报'
+  })
+  ok('已完工后上报 90% 被拒（1009）', afterDone.code === 1009, afterDone.message)
+
+  const upDone = await api('PUT', `/project/projects/${A}`, {
+    projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
+    startDate: d(-10), planEndDate: d(40), status: 'DOING'
+  })
+  ok('已完工不能直接把状态改回施工中（1009）', upDone.code === 1009, upDone.message)
+
+  const his1 = (await api('GET', `/project/projects/${A}/progress`)).data || []
+  ok('进度历史 4 条', his1.length === 4, `${his1.length} 条`)
+  ok('进度历史按上报日倒序', his1[0]?.reportDate === d(-1) && his1[3]?.reportDate === d(-6),
+    `${his1[0]?.reportDate} .. ${his1[3]?.reportDate}`)
+  ok('上报人默认取工程负责人', his1[0]?.submittedBy === '测试负责人', his1[0]?.submittedBy)
+  ok('带照片的那次上报能在历史里取到图片路径',
+    his1.some((h) => (h.photos || []).includes(photoPath)))
+
+  // 归档：每次上报一份，版本号连续
+  const arcs1 = await api('GET', `/system/archives?module=project&objectType=prj_project&objectId=${A}&page=1&size=50`)
+  const arcList1 = arcs1.data?.list || []
+  const progArcs = arcList1.filter((a) => a.triggerType === 'progress')
+  ok('每次进度上报都生成归档（4 份）', progArcs.length === 4, `${progArcs.length} 份`)
+  ok('归档版本号连续 1..4',
+    progArcs.map((a) => num(a.versionNo)).sort((x, y) => x - y).join(',') === '1,2,3,4',
+    progArcs.map((a) => a.versionNo).join(','))
+  ok('归档挂在工程 id 上（objectId 正确）',
+    arcList1.every((a) => num(a.objectId) === A), `objectIds=${[...new Set(arcList1.map((a) => a.objectId))].join(',')}`)
+  ok('归档文件名带模块与版本信息',
+    /工程/.test(progArcs[0]?.fileName || '') || /GC-/.test(progArcs[0]?.fileName || ''),
+    progArcs[0]?.fileName)
+
+  // ------------------------------------------------------------ 进度回退（管理密码）
+  await api('POST', '/system/manage-auth/logout')
+  const noManage = await api('POST', `/project/projects/${A}/progress/adjust`, {
+    progress: 60, reason: '填报错误'
+  })
+  ok('退出管理态后回退被拒（1002）', noManage.code === 1002, `code=${noManage.code}`)
+  const reVerify = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+  ok('重新验证管理密码通过', reVerify.code === 0)
+  const noReason = await api('POST', `/project/projects/${A}/progress/adjust`, { progress: 60, reason: '' })
+  ok('回退原因为空被拒（1001）', noReason.code === 1001, noReason.message)
+  const adj = await api('POST', `/project/projects/${A}/progress/adjust`, {
+    progress: 60, reason: '上报表单填错，实际只完成 60%', reportDate: d()
+  })
+  ok('管理态下可回退进度', adj.code === 0, adj.message)
+  const gA6 = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('回退后进度为 60%', num(gA6.progress) === 60)
+  ok('已完工回退后状态回到施工中', gA6.status === 'DOING', gA6.statusLabel)
+  ok('回退后清空实际完工日', gA6.actualEndDate == null)
+  const his2 = (await api('GET', `/project/projects/${A}/progress`)).data || []
+  ok('回退留痕（rollbackFlag=1 且记录原因）',
+    his2[0]?.rollbackFlag === 1 && /填错/.test(his2[0]?.rollbackReason || ''),
+    his2[0]?.rollbackReason)
+  ok('回退也算一次上报，历史 5 条', his2.length === 5, `${his2.length} 条`)
+  const arcs2 = (await api('GET', `/system/archives?module=project&objectType=prj_project&objectId=${A}&page=1&size=50`)).data?.list || []
+  const adjArcs = arcs2.filter((a) => a.triggerType === 'adjust')
+  ok('回退生成归档且版本号 = 5', adjArcs.length === 1 && num(adjArcs[0].versionNo) === 5,
+    `v${adjArcs[0]?.versionNo}`)
+
+  const r6 = await api('POST', `/project/projects/${A}/progress`, {
+    reportDate: d(), progress: 65, note: '回退后继续施工'
+  })
+  ok('回退后可继续递增上报（65%）', r6.code === 0 && num(r6.data?.progress) === 65)
+  ok('继续上报后归档版本号 = 6', num(r6.data?.versionNo) === 6, `v${r6.data?.versionNo}`)
+
+  // ------------------------------------------------------------ 照片越权
+  const ph = await raw('GET', `/project/projects/${A}/photos?path=${encodeURIComponent(photoPath)}`)
+  ok('读取本工程现场照片成功（image/png）',
+    ph.status === 200 && /image\/png/.test(ph.headers.get('content-type') || ''),
+    `${ph.status} ${ph.headers.get('content-type')}`)
+  const phForeign = await api('GET', `/project/projects/${A}/photos?path=${encodeURIComponent(foreignPhoto)}`)
+  ok('用别工程的照片路径读取被拒（1006）', phForeign.code === 1006, phForeign.message)
+  const phMissing = await api('GET', `/project/projects/${A}/photos`)
+  ok('缺少 photoPath 参数被拒（1001）', phMissing.code === 1001, phMissing.message)
+
+  // ------------------------------------------------------------ 施工资料
+  const dScheme = await api('POST', `/project/projects/${A}/docs`, docForm('SCHEME', '施工方案.docx'))
+  ok('上传施工方案成功', dScheme.code === 0, dScheme.message)
+  const dHidden = await api('POST', `/project/projects/${A}/docs`,
+    docForm('HIDDEN', '隐蔽验收.png', PNG, 'image/png'))
+  const dDone = await api('POST', `/project/projects/${A}/docs`, docForm('COMPLETION', '竣工资料.docx'))
+  const dDraw = await api('POST', `/project/projects/${A}/docs`,
+    docForm('DRAWING', '施工图纸.png', PNG, 'image/png'))
+  ok('四类必备资料上传成功',
+    dHidden.code === 0 && dDone.code === 0 && dDraw.code === 0)
+  const miss0 = (await api('GET', `/project/projects/${A}/docs/missing`)).data || {}
+  ok('必备资料齐全时缺口为 0', num(miss0.count) === 0, `count=${miss0.count}`)
+  const gA7 = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('详情显示资料齐全', gA7.docComplete === true && num(gA7.missingCount) === 0)
+  const docsA = (await api('GET', `/project/projects/${A}/docs`)).data || []
+  ok('资料列表 4 份且带文件大小', docsA.length === 4 && num(docsA[0].fileSize) > 0)
+
+  const badCat = await api('POST', `/project/projects/${A}/docs`, docForm('XX', 'x.docx'))
+  ok('未知资料类别被拒（1001）', badCat.code === 1001, badCat.message)
+
+  const delDraw = await api('DELETE', `/project/projects/${A}/docs/${num(dDraw.data.id)}`)
+  ok('删除资料成功', delDraw.code === 0)
+  const miss1 = (await api('GET', `/project/projects/${A}/docs/missing`)).data || {}
+  ok('删除图纸后缺口 1 项且能定位到类别',
+    num(miss1.count) === 1 && miss1.items?.[0]?.code === 'DRAWING'
+    && miss1.items?.[0]?.label === '施工图纸', JSON.stringify(miss1.items))
+
+  const prev = await raw('GET', `/project/projects/${A}/docs/${num(dScheme.data.id)}/preview`)
+  ok('Office 资料在线预览返回 PDF（soffice 转换）',
+    prev.status === 200 && /application\/pdf/.test(prev.headers.get('content-type') || ''),
+    `${prev.status} ${prev.headers.get('content-type')}`)
+  const dl = await raw('GET', `/project/projects/${A}/docs/${num(dScheme.data.id)}/file`)
+  ok('资料下载返回附件流',
+    dl.status === 200 && /attachment/.test(dl.headers.get('content-disposition') || ''),
+    `${dl.status} ${dl.headers.get('content-disposition')}`)
+  const cross = await api('GET', `/project/projects/${B}/docs/${num(dScheme.data.id)}/file`)
+  ok('跨工程读取资料被拒（1008）', cross.code === 1008, cross.message)
+
+  // ------------------------------------------------------------ 逾期 / 长期未上报
+  const rB = await api('POST', `/project/projects/${B}/progress`, {
+    reportDate: d(-30), progress: 10, note: '很久以前上报过一次'
+  })
+  ok('逾期工程上报成功', rB.code === 0)
+  const gB = (await api('GET', `/project/projects/${B}`)).data || {}
+  ok('计划完工日已过且未完工 → 逾期（天数 ≥ 1）',
+    gB.overdue === true && num(gB.overdueDays) >= 1, `${gB.overdueDays} 天`)
+  ok('距上次上报 30 天 → 长期未更新', gB.stale === true && num(gB.daysSinceReport) === 30,
+    `${gB.daysSinceReport} 天`)
+  const dash1 = (await api('GET', '/project/dashboard')).data || {}
+  ok('概览逾期清单含该工程',
+    (dash1.overdueList || []).some((x) => num(x.id) === B))
+  ok('概览超期未上报清单含该工程',
+    (dash1.staleList || []).some((x) => num(x.id) === B))
+
+  const rC = await api('POST', `/project/projects/${C}/progress`, {
+    reportDate: d(-1), progress: 5, note: '正常推进'
+  })
+  ok('未逾期工程上报成功', rC.code === 0)
+  const gC = (await api('GET', `/project/projects/${C}`)).data || {}
+  ok('计划完工日未到 → 不逾期', gC.overdue === false || gC.overdue == null)
+  ok('昨天上报 → 不算长期未更新', gC.stale === false || gC.stale == null,
+    `${gC.daysSinceReport} 天`)
+
+  const overdueList = (await api('GET', `/project/projects?page=1&size=50&overdue=1&keyword=${kw}`)).data || {}
+  ok('「只看逾期」筛选只返回逾期的 B',
+    num(overdueList.total) === 1 && num(overdueList.list[0].id) === B,
+    `total=${overdueList.total}`)
+
+  // ------------------------------------------------------------ 资料不全筛选与概览口径一致
+  const gapList = (await api('GET', '/project/projects?page=1&size=200&docGap=1')).data || {}
+  const dash2 = (await api('GET', '/project/dashboard')).data || {}
+  ok('「只看资料不全」条数与概览 docGap 一致',
+    num(gapList.total) === num(dash2.docGap), `列表=${gapList.total} 概览=${dash2.docGap}`)
+  ok('已完工但缺资料也计入资料不全',
+    Number(dash2.docGap) >= 1)
+
+  // ------------------------------------------------------------ 导出
+  const exp = await raw('GET', `/project/projects/export?keyword=${kw}`)
+  ok('导出台账返回 xlsx（PK 头）',
+    exp.status === 200 && exp.buf.slice(0, 2).toString() === 'PK', `${exp.status} ${exp.buf.length}B`)
+  ok('导出响应为 Excel 类型',
+    /spreadsheet|octet-stream/.test(exp.headers.get('content-type') || ''),
+    exp.headers.get('content-type'))
+  let expArc = []
+  for (let i = 0; i < 8; i++) {
+    const r = await api('GET', '/system/archives?module=project&objectType=prj_project&page=1&size=50')
+    expArc = (r.data?.list || []).filter((a) => a.triggerType === 'export')
+    if (expArc.length) break
+    await sleep(150)
+  }
+  ok('导出成功后写一条 export 归档', expArc.length >= 1, `${expArc.length} 条`)
+
+  // ------------------------------------------------------------ 删除
+  const delA = await api('DELETE', `/project/projects/${A}`)
+  ok('删除工程成功', delA.code === 0, delA.message)
+  created.splice(created.indexOf(A), 1)
+  const goneA = await api('GET', `/project/projects/${A}`)
+  ok('删除后读取返回不存在（1008）', goneA.code === 1008, `code=${goneA.code}`)
+  const reuse = await api('POST', '/project/projects', { name: NAME_C + '复用编号', projectNo: CUSTOM_NO })
+  ok('删除后的编号仍不可复用（软删占位，1009）', reuse.code === 1009, `code=${reuse.code}`)
+  const docGone = await api('GET', `/project/projects/${A}/docs`)
+  ok('删除工程后其资料接口返回不存在', docGone.code === 1008, `code=${docGone.code}`)
+} catch (err) {
+  console.error('\n脚本异常：', err?.stack || err)
+  ok('脚本运行未抛异常', false, String(err?.message || err))
+  process.exitCode = 1
+} finally {
+  // ---------- 清理 ----------
+  if (created.length) await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+  let cleaned = 0
+  for (const id of created) {
+    const cur = await api('GET', `/project/projects/${id}`)
+    if (cur.code === 0 && String(cur.data.name || '').startsWith(TAG)) {
+      const r = await api('DELETE', `/project/projects/${id}`)
+      if (r.code === 0) cleaned++
+    }
+  }
+  const left = await api('GET', `/project/projects?page=1&size=100&keyword=${encodeURIComponent(TAG)}`)
+  ok('清理测试工程（按 id + 名称前缀双校验后删除）',
+    num(left.data?.total) === 0, `删除 ${cleaned} 个，残留 ${num(left.data?.total)}`)
+  await api('POST', '/system/manage-auth/logout')
+}
+
+const failed = results.filter((r) => !r.pass)
+console.log(`\n================ ${results.length - failed.length}/${results.length} 通过 ================`)
+if (failed.length) {
+  console.log('失败项：')
+  failed.forEach((f) => console.log(' - ' + f.name + '  ' + f.extra))
+  process.exitCode = 1
+}

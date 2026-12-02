@@ -1,0 +1,93 @@
+# =====================================================================
+# IFM 综合设施管理 · nginx 站点配置（可选）
+# 安装：sudo cp nginx-pm.conf.example /etc/nginx/sites-available/pm-portal.conf
+#       sudo ln -sf /etc/nginx/sites-available/pm-portal.conf /etc/nginx/sites-enabled/
+#       sudo rm -f /etc/nginx/sites-enabled/default
+#       sudo nginx -t && sudo systemctl reload nginx
+#
+# 说明：程序 jar 自身就能托管前端页面（含 SPA 深链回落），nginx 只负责
+#      80 端口、域名、HTTPS、上传体积和大文件下载超时。不用 nginx 也能跑，
+#      直接把 SERVER_PORT 改成 80 即可（需要 root 或用 setcap）。
+# =====================================================================
+
+upstream pm_backend {
+    server 127.0.0.1:8080;
+    keepalive 32;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name pm.example.com;      # ← 改成实际域名或服务器 IP
+
+    # 上传限制必须 ≥ 应用侧的 max-request-size（60MB），否则 nginx 先返回 413
+    client_max_body_size 64m;
+    client_body_timeout 300s;
+
+    # 安全响应头（不依赖外部模块）
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy same-origin always;
+
+    # 访问日志单独一份，排障时不用在系统日志里翻
+    access_log /var/log/nginx/pm-portal.access.log;
+    error_log  /var/log/nginx/pm-portal.error.log warn;
+
+    # 健康检查不写日志，方便监控每分钟打一次
+    location = /api/health {
+        access_log off;
+        proxy_pass http://pm_backend;
+    }
+
+    # 静态资源：由 jar 托管并已带 1 年强缓存，nginx 这里只做透传 + gzip
+    location /assets/ {
+        proxy_pass http://pm_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        gzip on;
+        gzip_types text/css application/javascript image/svg+xml;
+        expires 1y;
+    }
+
+    # 其余全部转发（含 /api/**、SPA 路由、文件预览/下载）
+    location / {
+        proxy_pass http://pm_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+
+        # 导出 Excel / 归档 PDF / 附件下载都可能超过默认 60s
+        proxy_connect_timeout 10s;
+        proxy_send_timeout    300s;
+        proxy_read_timeout    300s;
+
+        # 让下载走流式，别被 nginx 缓冲到临时文件再吐
+        proxy_buffering off;
+    }
+
+    # 需要 HTTPS 时：先用 certbot 申请证书，它会把下面这段自动补上
+    # sudo apt install -y certbot python3-certbot-nginx
+    # sudo certbot --nginx -d pm.example.com
+}
+
+# ---------------------------------------------------------------------
+# 备选方案：如果希望 nginx 直接托管静态文件（省一点 java 的 IO），
+# 把上面的 location /assets/ 和 location / 换成下面这两段：
+#
+# location /assets/ {
+#     root /opt/pm-portal/web;
+#     expires 1y;
+#     access_log off;
+# }
+# location / {
+#     root /opt/pm-portal/web;
+#     try_files $uri $uri/ /index.html;    # SPA 深链回落
+# }
+# location /api/ {
+#     proxy_pass http://pm_backend;
+#     ...（同上 proxy_set_header 那几行）
+# }
+# ---------------------------------------------------------------------

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.company.pm</groupId>
+        <artifactId>pm-server</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>pm-module-equipment</artifactId>
+    <name>pm-module-equipment</name>
+    <description>设备台账：位置树 / 分类树 / 设备一物一码 / 技术参数 / 异动履历 / 挂维保项目</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-system</artifactId>
+        </dependency>
+        <!-- 设备要挂维保项目、要反查维保履历，因此依赖维保模块（单向，维保不反向依赖设备） -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-module-maintenance</artifactId>
+        </dependency>
+    </dependencies>
+</project>

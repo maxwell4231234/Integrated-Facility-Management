@@ -1,0 +1,70 @@
+server:
+  port: 8080
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: pm-server
+  datasource:
+    # 本地开发：H2 文件库（MySQL 兼容模式），免安装；生产改为 application-prod.yml 的 MySQL
+    # NON_KEYWORDS：让 year/month/day 这类 MySQL 非保留字在 H2 中也能当列名用
+    url: jdbc:h2:file:${user.home}/pm-data/db/pmdb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;NON_KEYWORDS=YEAR,MONTH,DAY,HOUR,MINUTE,SECOND
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema-h2.sql
+      continue-on-error: true
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 60MB
+  jackson:
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+
+app:
+  db-type: H2
+  # 前端产物目录（pm-web/dist）。留空 = 只提供 API，由 nginx 托管页面；
+  # 指向目录时 jar 自己托管页面并支持 SPA 深链回落，单进程即可对内服务。
+  web-root: ${PM_WEB_ROOT:}
+  # 由 PM_VERSION 注入（install.sh / upgrade.sh 写入 pm.env），
+  # 保证 /api/health 上报的版本与实际部署一致
+  version: ${PM_VERSION:1.0.0}
+  archive-root: ${user.home}/pm-data/archive
+  backup-root: ${user.home}/pm-data/backup
+  attachment-root: ${user.home}/pm-data/attachments
+  preview-cache: ${user.home}/pm-data/preview_cache
+  soffice: soffice
+  manage-password:
+    session-minutes: 30
+    max-fail: 5
+    lock-minutes: 10
+  jwt:
+    secret: pm-portal-secret-change-in-production-0123456789abcdef
+    expire-minutes: 480
+  jobs:
+    monthly-generate-cron: "0 0 1 1 * ?"
+    overdue-cron: "0 30 0 * * ?"
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+logging:
+  level:
+    root: INFO
+    com.company.pm: INFO

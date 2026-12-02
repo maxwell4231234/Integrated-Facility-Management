@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.company.pm</groupId>
+        <artifactId>pm-server</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>pm-module-doc</artifactId>
+    <name>pm-module-doc</name>
+    <description>作业文件：文件台账 → 多版本管理 → 发布归档 → 作废 → 在线预览 → 与维保作业按类别/岗位匹配</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-common</artifactId>
+        </dependency>
+        <!-- 仅通过 Service 使用归档、序号、附件存储，不写系统表 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-system</artifactId>
+        </dependency>
+    </dependencies>
+</project>

@@ -1,0 +1,18 @@
+# =====================================================================
+# WSL2 资源配置 · Windows 10 LTSC 版
+# 放到：C:\Users\<你的用户名>\.wslconfig
+# 改完执行：wsl --shutdown   等 10 秒后重新打开 WSL 生效
+# ---------------------------------------------------------------------
+# 注意：以下两项在 Windows 11 才能用，LTSC 上写了不生效，故不写：
+#   networkingMode=mirrored    （Win10 只能用 netsh portproxy 转发）
+#   autoMemoryReclaim=gradual  （Win10 上 vmmem 涨上去不回落，靠重启 WSL 释放）
+# =====================================================================
+
+[wsl2]
+# 宿主机 32G，给 WSL 8G 足够跑 Java + MySQL + nginx + soffice，其余留给 Windows
+memory=8GB
+processors=8
+swap=4GB
+
+# 宿主机内用 localhost 也能访问 WSL 的服务（局域网访问仍需 portproxy）
+localhostForwarding=true

@@ -1,0 +1,691 @@
+package com.company.pm.maintenance.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.pm.common.audit.AuditContext;
+import com.company.pm.common.excel.ExcelHelper;
+import com.company.pm.common.exception.BizException;
+import com.company.pm.common.storage.FileStorageService;
+import com.company.pm.common.storage.StoredFile;
+import com.company.pm.common.util.JsonUtils;
+import com.company.pm.maintenance.constant.MntConstants;
+import com.company.pm.maintenance.dto.query.CellStat;
+import com.company.pm.maintenance.dto.query.GroupStat;
+import com.company.pm.maintenance.dto.query.MonthRow;
+import com.company.pm.maintenance.dto.request.WorkSaveRequest;
+import com.company.pm.maintenance.dto.vo.AttachVo;
+import com.company.pm.maintenance.dto.vo.CellVo;
+import com.company.pm.maintenance.dto.vo.DashboardVo;
+import com.company.pm.maintenance.dto.vo.DispatchVo;
+import com.company.pm.maintenance.dto.vo.MatrixRowVo;
+import com.company.pm.maintenance.dto.vo.MatrixVo;
+import com.company.pm.maintenance.dto.vo.WorkVo;
+import com.company.pm.maintenance.entity.MntItem;
+import com.company.pm.maintenance.entity.MntWork;
+import com.company.pm.maintenance.entity.MntWorkAttach;
+import com.company.pm.maintenance.excel.DispatchExportRow;
+import com.company.pm.maintenance.mapper.MntItemMapper;
+import com.company.pm.maintenance.mapper.MntWorkAttachMapper;
+import com.company.pm.maintenance.mapper.MntWorkMapper;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * 作业：年度维保计划（矩阵）、月度维保计划（派工单）、现场登记、附件。
+ * 三者读同一批 mnt_work 数据，改一处其它地方立刻一致。
+ */
+@Service
+public class MntWorkService {
+
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+    private final MntWorkMapper workMapper;
+    private final MntWorkAttachMapper attachMapper;
+    private final MntItemMapper itemMapper;
+    private final MntScheduleService scheduleService;
+    private final FileStorageService storageService;
+
+    public MntWorkService(MntWorkMapper workMapper, MntWorkAttachMapper attachMapper, MntItemMapper itemMapper,
+                          MntScheduleService scheduleService, FileStorageService storageService) {
+        this.workMapper = workMapper;
+        this.attachMapper = attachMapper;
+        this.itemMapper = itemMapper;
+        this.scheduleService = scheduleService;
+        this.storageService = storageService;
+    }
+
+    // ---------------------------------------------------------------- 年度矩阵
+
+    public MatrixVo matrix(Integer year, String system, String mode, Integer active, String keyword) {
+        int y = year == null ? LocalDate.now().getYear() : year;
+        LocalDate today = LocalDate.now();
+
+        LambdaQueryWrapper<MntItem> w = new LambdaQueryWrapper<>();
+        w.eq(StringUtils.hasText(system), MntItem::getSystem, system)
+                .eq(StringUtils.hasText(mode), MntItem::getMode, mode)
+                .eq(active != null, MntItem::getActive, active);
+        if (StringUtils.hasText(keyword)) {
+            String kw = keyword.trim();
+            w.and(x -> x.like(MntItem::getName, kw).or().like(MntItem::getContent, kw).or().like(MntItem::getOwner, kw));
+        }
+        w.orderByAsc(MntItem::getSystem).orderByAsc(MntItem::getId);
+        List<MntItem> items = itemMapper.selectList(w);
+
+        Map<String, CellStat> cellMap = new HashMap<>();
+        for (CellStat c : workMapper.selectCellStats(y, today)) {
+            cellMap.put(c.getItemId() + "#" + c.getMonth(), c);
+        }
+        // 一格可能有两次作业（如半月维保 + 季度维保），周期组合成「半月/季度」
+        Map<String, List<String>> cycleMap = new HashMap<>();
+        for (MonthRow r : workMapper.selectYearCycles(y)) {
+            if (r.getCycleCode() == null) {
+                continue;
+            }
+            cycleMap.computeIfAbsent(r.getItemId() + "#" + r.getMonth(), k -> new ArrayList<>())
+                    .add(r.getCycleCode());
+        }
+
+        MatrixVo vo = new MatrixVo();
+        vo.setYear(y);
+        CellStat total = workMapper.selectYearTotal(y, today);
+        int t = total == null || total.getTotal() == null ? 0 : total.getTotal();
+        int d = total == null || total.getDoneN() == null ? 0 : total.getDoneN();
+        vo.setTotal(t);
+        vo.setDone(d);
+        vo.setDelayed(total == null || total.getDelayN() == null ? 0 : total.getDelayN());
+        vo.setOverdue(total == null || total.getOverdueN() == null ? 0 : total.getOverdueN());
+        vo.setRateLabel(rate(d, t));
+
+        Map<Integer, int[]> byMonth = new HashMap<>();
+        for (MonthRow r : workMapper.selectMonthTotals(y)) {
+            byMonth.put(r.getMonth(), new int[]{nz(r.getTotalN()), nz(r.getDoneN())});
+        }
+        List<MatrixVo.MonthVo> months = new ArrayList<>();
+        for (int m = 1; m <= 12; m++) {
+            int[] v = byMonth.getOrDefault(m, new int[]{0, 0});
+            MatrixVo.MonthVo mv = new MatrixVo.MonthVo();
+            mv.setMonth(m);
+            mv.setTotal(v[0]);
+            mv.setDone(v[1]);
+            mv.setRateLabel(rate(v[1], v[0]));
+            months.add(mv);
+        }
+        vo.setMonths(months);
+
+        List<MatrixRowVo> rows = new ArrayList<>();
+        for (MntItem it : items) {
+            MatrixRowVo r = new MatrixRowVo();
+            r.setItemId(it.getId());
+            r.setName(it.getName());
+            r.setSystem(it.getSystem());
+            r.setSystemLabel(MntConstants.sysLabel(it.getSystem()));
+            r.setMode(it.getMode());
+            r.setModeLabel(MntConstants.modeLabel(it.getMode()));
+            r.setCycle(it.getCycle());
+            r.setCycleLabel(MntConstants.cycleLabel(it.getCycle()));
+            r.setCycleShort(MntConstants.cycleShort(it.getCycle()));
+            r.setContent(it.getContent());
+            r.setOwner(it.getOwner());
+            r.setVendor(it.getVendor());
+            r.setContractNo(it.getContractNo());
+            r.setRemark(it.getRemark());
+            r.setActive(it.getActive());
+            int rt = 0;
+            int rd = 0;
+            for (int m = 1; m <= 12; m++) {
+                CellVo cell = cellOf(m, cellMap.get(it.getId() + "#" + m), cycleMap.get(it.getId() + "#" + m));
+                rt += cell.getTotal();
+                rd += cell.getDone();
+                r.getCells().add(cell);
+            }
+            r.setPlanTotal(rt);
+            r.setDoneTotal(rd);
+            r.setRateLabel(rate(rd, rt));
+            rows.add(r);
+        }
+        vo.setRows(rows);
+
+        vo.setSystemStats(groupStats(workMapper.selectSystemStats(y), true));
+        vo.setModeStats(groupStats(workMapper.selectModeStats(y), false));
+        return vo;
+    }
+
+    private CellVo cellOf(int month, CellStat st, List<String> cycles) {
+        CellVo cell = CellVo.of(month);
+        if (st == null) {
+            return cell;
+        }
+        int total = nz(st.getTotal());
+        int done = nz(st.getDoneN());
+        int delay = nz(st.getDelayN());
+        int overdue = nz(st.getOverdueN());
+        cell.setCode(st.getCycleCode());
+        cell.setCodeLabel(MntConstants.cycleLabel(st.getCycleCode()));
+        cell.setTotal(total);
+        cell.setDone(done);
+        cell.setHalf(MntConstants.CYCLE_HALF.equals(st.getCycleCode()));
+        if (cycles != null) {
+            cell.setCodes(new ArrayList<>(cycles));
+        }
+        // 格里直接写频次描述（半月/月度/季度/半年/年度）；一格两次时按次拼成「半月/季度」
+        cell.setMark(freqLabel(st.getCycleCode(), cycles));
+        if (done >= total && total > 0) {
+            cell.setCls("done");
+        } else if (delay > 0) {
+            cell.setCls("delay");
+        } else if (done > 0) {
+            cell.setCls("part");
+        } else if (overdue > 0) {
+            cell.setCls("overdue");
+        } else {
+            cell.setCls("open");
+        }
+        return cell;
+    }
+
+    /** 一格的频次文字：按作业顺序把周期拼起来，如 半月/半月、半月/季度 */
+    private static String freqLabel(String fallback, List<String> cycles) {
+        if (cycles == null || cycles.isEmpty()) {
+            return MntConstants.cycleShort(fallback);
+        }
+        List<String> labels = new ArrayList<>();
+        for (String c : cycles) {
+            String lb = MntConstants.cycleShort(c);
+            if (StringUtils.hasText(lb)) {
+                labels.add(lb);
+            }
+        }
+        return labels.isEmpty() ? MntConstants.cycleShort(fallback) : String.join("/", labels);
+    }
+
+    private List<MatrixVo.GroupVo> groupStats(List<GroupStat> list, boolean bySystem) {
+        List<MatrixVo.GroupVo> out = new ArrayList<>();
+        for (GroupStat g : list) {
+            MatrixVo.GroupVo vo = new MatrixVo.GroupVo();
+            vo.setCode(g.getGrp());
+            vo.setLabel(bySystem ? MntConstants.sysLabel(g.getGrp()) : MntConstants.modeLabel(g.getGrp()));
+            vo.setTotal(nz(g.getTotalN()));
+            vo.setDone(nz(g.getDoneN()));
+            vo.setDelayed(nz(g.getDelayN()));
+            vo.setRateLabel(rate(nz(g.getDoneN()), nz(g.getTotalN())));
+            out.add(vo);
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- 月度维保计划
+
+    public DispatchVo month(Integer year, Integer month, String system, String mode, String status, String keyword) {
+        int y = year == null ? LocalDate.now().getYear() : year;
+        Integer m = month == null ? LocalDate.now().getMonthValue() : month;
+        List<MonthRow> rows = workMapper.selectMonthRows(y, m, system, mode, status, null, keyword);
+        List<WorkVo> vos = rows.stream().map(this::toVo).collect(Collectors.toList());
+
+        DispatchVo vo = new DispatchVo();
+        vo.setYear(y);
+        vo.setMonth(m);
+        vo.setTitle(y + " 年 " + m + " 月维保计划");
+        vo.setRows(vos);
+        int total = vos.size();
+        int done = (int) vos.stream().filter(x -> MntConstants.STATUS_DONE.equals(x.getStatus())).count();
+        vo.setTotal(total);
+        vo.setDone(done);
+        vo.setPending(total - done);
+        vo.setRateLabel(rate(done, total));
+        return vo;
+    }
+
+    public List<WorkVo> dueSoon(Integer year, int days) {
+        int y = year == null ? LocalDate.now().getYear() : year;
+        return workMapper.selectDueRows(y, LocalDate.now().plusDays(days)).stream()
+                .map(this::toVo).collect(Collectors.toList());
+    }
+
+    // ---------------------------------------------------------------- 单条作业
+
+    public WorkVo get(Long id) {
+        MntWork work = workMapper.selectById(id);
+        if (work == null) {
+            throw BizException.notFound("作业不存在或已删除");
+        }
+        MntItem item = itemMapper.selectById(work.getItemId());
+        WorkVo vo = toVo(work, item);
+        Long attachCount = attachMapper.selectCount(new LambdaQueryWrapper<MntWorkAttach>()
+                .eq(MntWorkAttach::getWorkId, id));
+        vo.setAttachCount(attachCount == null ? 0 : attachCount.intValue());
+        return vo;
+    }
+
+    @Transactional
+    public void save(Long id, WorkSaveRequest req) {
+        MntWork work = workMapper.selectById(id);
+        if (work == null) {
+            throw BizException.notFound("作业不存在或已删除");
+        }
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(get(id), 4000));
+        AuditContext.setTargetId(id);
+
+        boolean statusGiven = StringUtils.hasText(req.getStatus());
+        if (statusGiven) {
+            if (!MntConstants.isStatus(req.getStatus())) {
+                throw BizException.param("作业状态不合法");
+            }
+            work.setStatus(req.getStatus());
+        }
+        if (MntConstants.STATUS_DONE.equals(work.getStatus())) {
+            if (req.getDoneDate() != null) {
+                work.setDoneDate(req.getDoneDate());
+            } else if (statusGiven) {
+                // 本次刚转为完成且没给日期 → 记今天；只改备注等场景保留原完成日期
+                work.setDoneDate(LocalDate.now());
+            }
+        } else if (req.getDoneDate() != null) {
+            work.setDoneDate(req.getDoneDate());
+        } else if (statusGiven) {
+            work.setDoneDate(null);
+        }
+        if (req.getInspector() != null) {
+            work.setInspector(req.getInspector());
+        }
+        if (req.getWorkOrder() != null) {
+            work.setWorkOrder(req.getWorkOrder());
+        }
+        if (req.getNote() != null) {
+            work.setNote(req.getNote());
+        }
+        workMapper.updateById(work);
+    }
+
+    /**
+     * 把某次作业挪到该月第 N 周（1-4）。保持原来的「星期偏移」，超出月末或周界则钳制。
+     * 月度计划页的下拉用它改计划时间。
+     */
+    @Transactional
+    public Map<String, Object> moveToWeek(Long id, int week) {
+        if (week < 1 || week > 4) {
+            throw BizException.param("计划周只能是第 1-4 周");
+        }
+        MntWork work = workMapper.selectById(id);
+        if (work == null) {
+            throw BizException.notFound("作业不存在或已删除");
+        }
+        LocalDate old = work.getPlanDate();
+        if (old == null) {
+            throw BizException.param("该作业没有计划日期");
+        }
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(get(id), 4000));
+        AuditContext.setTargetId(id);
+
+        int len = YearMonth.of(old.getYear(), old.getMonthValue()).lengthOfMonth();
+        int start = (week - 1) * 7 + 1;
+        int end = week >= 4 ? len : Math.min(start + 6, len);
+        int day = Math.min(start + (old.getDayOfMonth() - 1) % 7, end);
+        LocalDate nd = LocalDate.of(old.getYear(), old.getMonthValue(), day);
+        work.setPlanDate(nd);
+        workMapper.updateById(work);
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("planDate", nd.toString());
+        res.put("planWeek", MntConstants.weekOfMonth(nd));
+        res.put("planWeekLabel", MntConstants.weekNoLabel(nd));
+        res.put("weekRange", MntConstants.weekRangeLabel(nd));
+        return res;
+    }
+
+    /** 一键完成（手机端常用） */
+    @Transactional
+    public void complete(Long id, WorkSaveRequest req) {
+        WorkSaveRequest r = req == null ? new WorkSaveRequest() : req;
+        r.setStatus(MntConstants.STATUS_DONE);
+        if (r.getDoneDate() == null) {
+            r.setDoneDate(LocalDate.now());
+        }
+        save(id, r);
+    }
+
+    /** 一键延期：保持未完成，标记为延期 */
+    @Transactional
+    public void delay(Long id, WorkSaveRequest req) {
+        WorkSaveRequest r = req == null ? new WorkSaveRequest() : req;
+        r.setStatus(MntConstants.STATUS_DELAY);
+        r.setDoneDate(null);
+        save(id, r);
+    }
+
+    /** 撤销：回到未完成 */
+    @Transactional
+    public void undo(Long id) {
+        MntWork work = workMapper.selectById(id);
+        if (work == null) {
+            throw BizException.notFound("作业不存在或已删除");
+        }
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(get(id), 4000));
+        AuditContext.setTargetId(id);
+        work.setStatus(MntConstants.STATUS_PENDING);
+        work.setDoneDate(null);
+        workMapper.updateById(work);
+    }
+
+    // ---------------------------------------------------------------- 附件
+
+    public List<AttachVo> attachments(Long workId) {
+        return attachMapper.selectList(new LambdaQueryWrapper<MntWorkAttach>()
+                        .eq(MntWorkAttach::getWorkId, workId)
+                        .orderByDesc(MntWorkAttach::getId))
+                .stream().map(this::toAttachVo).collect(Collectors.toList());
+    }
+
+    @Transactional
+    public List<AttachVo> upload(Long workId, MultipartFile[] files, String kind) {
+        MntWork work = workMapper.selectById(workId);
+        if (work == null) {
+            throw BizException.notFound("作业不存在或已删除");
+        }
+        String k = MntConstants.ATTACH_KINDS.containsKey(kind) ? kind : "photo";
+        if (files != null) {
+            for (MultipartFile f : files) {
+                StoredFile sf = storageService.store(f, "maintenance", "work");
+                MntWorkAttach a = new MntWorkAttach();
+                a.setWorkId(workId);
+                a.setItemId(work.getItemId());
+                a.setFileName(sf.getOriginalName());
+                a.setFilePath(sf.getRelPath());
+                a.setFileType(sf.getExt());
+                a.setFileSize(sf.getSize());
+                a.setMd5(sf.getMd5());
+                a.setKind(k);
+                attachMapper.insert(a);
+            }
+        }
+        return attachments(workId);
+    }
+
+    @Transactional
+    public void deleteAttachment(Long attachId) {
+        MntWorkAttach a = attachMapper.selectById(attachId);
+        if (a == null) {
+            throw BizException.notFound("附件不存在或已删除");
+        }
+        AuditContext.setBefore("{\"fileName\":\"" + a.getFileName() + "\"}");
+        AuditContext.setTargetId(attachId);
+        attachMapper.deleteById(attachId);
+    }
+
+    public MntWorkAttach getAttachment(Long attachId) {
+        MntWorkAttach a = attachMapper.selectById(attachId);
+        if (a == null) {
+            throw BizException.notFound("附件不存在或已删除");
+        }
+        return a;
+    }
+
+    private AttachVo toAttachVo(MntWorkAttach a) {
+        AttachVo vo = new AttachVo();
+        vo.setId(a.getId());
+        vo.setWorkId(a.getWorkId());
+        vo.setFileName(a.getFileName());
+        vo.setFileType(a.getFileType());
+        vo.setFileSize(a.getFileSize());
+        vo.setSizeLabel(AttachVo.sizeLabel(a.getFileSize()));
+        vo.setKind(a.getKind());
+        vo.setKindLabel(MntConstants.ATTACH_KINDS.getOrDefault(a.getKind(), a.getKind()));
+        vo.setCreatedAt(a.getCreatedAt());
+        vo.setPreviewUrl("/api/maintenance/work-attachments/" + a.getId() + "/preview");
+        vo.setDownloadUrl("/api/maintenance/work-attachments/" + a.getId() + "/download");
+        return vo;
+    }
+
+    // ---------------------------------------------------------------- 概览
+
+    public DashboardVo dashboard(Integer year) {
+        int y = year == null ? LocalDate.now().getYear() : year;
+        LocalDate today = LocalDate.now();
+        MatrixVo matrix = matrix(y, null, null, null, null);
+
+        DashboardVo vo = new DashboardVo();
+        vo.setYear(y);
+        vo.setTotal(matrix.getTotal());
+        vo.setDone(matrix.getDone());
+        vo.setDelayed(matrix.getDelayed());
+        vo.setOverdue(matrix.getOverdue());
+        vo.setRateLabel(matrix.getRateLabel());
+        vo.setMonths(matrix.getMonths());
+        vo.setSystemStats(matrix.getSystemStats());
+        vo.setModeStats(matrix.getModeStats());
+
+        List<MntItem> items = itemMapper.selectList(new LambdaQueryWrapper<>());
+        vo.setItemTotal(items.size());
+        vo.setItemActive((int) items.stream().filter(i -> i.getActive() != null && i.getActive() == 1).count());
+        vo.setItemOutsource((int) items.stream().filter(i -> MntConstants.MODE_OUT.equals(i.getMode())).count());
+
+        List<DashboardVo.Contract> contracts = new ArrayList<>();
+        LocalDate limit = today.plusDays(90);
+        for (MntItem it : items) {
+            if (it.getContractEnd() == null) {
+                continue;
+            }
+            long days = java.time.temporal.ChronoUnit.DAYS.between(today, it.getContractEnd());
+            // 只统计 0~90 天内到期：已过期的合同不算「即将到期」，否则过期几百天的也会混进提醒
+            // （口径与合同台账 expiring 接口一致，两侧条数才能对上）
+            if (days < 0) {
+                continue;
+            }
+            if (it.getContractEnd().isAfter(limit)) {
+                continue;
+            }
+            DashboardVo.Contract c = new DashboardVo.Contract();
+            c.setItemId(it.getId());
+            c.setName(it.getName());
+            c.setVendor(it.getVendor());
+            c.setContractNo(it.getContractNo());
+            c.setContractEnd(it.getContractEnd());
+            c.setDaysLeft(days);
+            contracts.add(c);
+        }
+        contracts.sort(java.util.Comparator.comparing(DashboardVo.Contract::getContractEnd));
+        vo.setExpiringContracts(contracts);
+        vo.setItemExpiring(contracts.size());
+
+        List<DashboardVo.Due> dues = new ArrayList<>();
+        for (MonthRow r : workMapper.selectDueRows(y, today.plusDays(7))) {
+            DashboardVo.Due due = new DashboardVo.Due();
+            due.setId(r.getId());
+            due.setItemName(r.getItemName());
+            due.setSystem(r.getSystem());
+            due.setSystemLabel(MntConstants.sysLabel(r.getSystem()));
+            due.setPlanDate(r.getPlanDate());
+            due.setStatus(r.getStatus());
+            due.setStatusLabel(MntConstants.statusLabel(r.getStatus()));
+            due.setMonth(r.getMonth());
+            due.setSeqLabel(seqLabel(r.getSeq(), r.getHalf()));
+            due.setOverdue(r.getPlanDate() != null && r.getPlanDate().isBefore(today));
+            dues.add(due);
+        }
+        vo.setDueSoon(dues);
+        return vo;
+    }
+
+    // ---------------------------------------------------------------- 导出
+
+    public void exportMonth(Integer year, Integer month, HttpServletResponse response) {
+        DispatchVo d = month(year, month, null, null, null, null);
+        List<DispatchExportRow> rows = new ArrayList<>();
+        int no = 0;
+        for (WorkVo w : d.getRows()) {
+            DispatchExportRow r = new DispatchExportRow();
+            r.setNo(++no);
+            // 计划周：第 N 周（01.08–01.14）
+            String week = w.getPlanWeekLabel() == null ? "" : w.getPlanWeekLabel();
+            if (StringUtils.hasText(w.getWeekRange())) {
+                week = week + "（" + w.getWeekRange() + "）";
+            }
+            r.setPlanWeek(week);
+            r.setName(w.getItemName());
+            r.setSystem(w.getSystemLabel());
+            r.setMode(w.getModeLabel());
+            r.setContent(w.getContent());
+            r.setOwner(w.getOwner());
+            r.setNote(w.getNote());
+            rows.add(r);
+        }
+        ExcelHelper.write(response, d.getTitle(), d.getMonth() + "月", DispatchExportRow.class, rows);
+    }
+
+    // ---------------------------------------------------------------- 转换
+
+    private WorkVo toVo(MonthRow r) {
+        WorkVo vo = new WorkVo();
+        vo.setId(r.getId());
+        vo.setYear(r.getYear());
+        vo.setMonth(r.getMonth());
+        vo.setSeq(r.getSeq());
+        vo.setHalf(r.getHalf());
+        vo.setSeqLabel(seqLabel(r.getSeq(), r.getHalf()));
+        vo.setCycleCode(r.getCycleCode());
+        vo.setCycleLabel(MntConstants.cycleLabel(r.getCycleCode()));
+        vo.setPlanDate(r.getPlanDate());
+        vo.setWeekLabel(MntConstants.weekLabel(r.getPlanDate()));
+        vo.setPlanWeek(MntConstants.weekOfMonth(r.getPlanDate()));
+        vo.setPlanWeekLabel(MntConstants.weekNoLabel(r.getPlanDate()));
+        vo.setWeekRange(MntConstants.weekRangeLabel(r.getPlanDate()));
+        vo.setStatus(r.getStatus());
+        vo.setStatusLabel(MntConstants.statusLabel(r.getStatus()));
+        vo.setDoneDate(r.getDoneDate());
+        vo.setInspector(r.getInspector());
+        vo.setWorkOrder(r.getWorkOrder());
+        vo.setNote(r.getNote());
+        vo.setItemId(r.getItemId());
+        vo.setItemName(r.getItemName());
+        vo.setSystem(r.getSystem());
+        vo.setSystemLabel(MntConstants.sysLabel(r.getSystem()));
+        vo.setMode(r.getMode());
+        vo.setModeLabel(MntConstants.modeLabel(r.getMode()));
+        vo.setContent(r.getContent());
+        vo.setOwner(r.getOwner());
+        vo.setVendor(r.getVendor());
+        vo.setContractNo(r.getContractNo());
+        vo.setAttachCount(r.getAttachN() == null ? 0 : r.getAttachN());
+        vo.setOverdue(r.getPlanDate() != null && r.getPlanDate().isBefore(LocalDate.now())
+                && !MntConstants.STATUS_DONE.equals(r.getStatus())
+                && !MntConstants.STATUS_CANCEL.equals(r.getStatus()));
+        return vo;
+    }
+
+    private WorkVo toVo(MntWork w, MntItem item) {
+        WorkVo vo = new WorkVo();
+        vo.setId(w.getId());
+        vo.setYear(w.getYear());
+        vo.setMonth(w.getMonth());
+        vo.setSeq(w.getSeq());
+        vo.setHalf(w.getHalf());
+        vo.setSeqLabel(seqLabel(w.getSeq(), w.getHalf()));
+        vo.setCycleCode(w.getCycleCode());
+        vo.setCycleLabel(MntConstants.cycleLabel(w.getCycleCode()));
+        vo.setPlanDate(w.getPlanDate());
+        vo.setWeekLabel(MntConstants.weekLabel(w.getPlanDate()));
+        vo.setPlanWeek(MntConstants.weekOfMonth(w.getPlanDate()));
+        vo.setPlanWeekLabel(MntConstants.weekNoLabel(w.getPlanDate()));
+        vo.setWeekRange(MntConstants.weekRangeLabel(w.getPlanDate()));
+        vo.setStatus(w.getStatus());
+        vo.setStatusLabel(MntConstants.statusLabel(w.getStatus()));
+        vo.setDoneDate(w.getDoneDate());
+        vo.setInspector(w.getInspector());
+        vo.setWorkOrder(w.getWorkOrder());
+        vo.setNote(w.getNote());
+        if (item != null) {
+            vo.setItemId(item.getId());
+            vo.setItemName(item.getName());
+            vo.setSystem(item.getSystem());
+            vo.setSystemLabel(MntConstants.sysLabel(item.getSystem()));
+            vo.setMode(item.getMode());
+            vo.setModeLabel(MntConstants.modeLabel(item.getMode()));
+            vo.setContent(item.getContent());
+            vo.setOwner(item.getOwner());
+            vo.setVendor(item.getVendor());
+            vo.setContractNo(item.getContractNo());
+            vo.setContractEnd(item.getContractEnd());
+        }
+        vo.setOverdue(w.getPlanDate() != null && w.getPlanDate().isBefore(LocalDate.now())
+                && !MntConstants.STATUS_DONE.equals(w.getStatus())
+                && !MntConstants.STATUS_CANCEL.equals(w.getStatus()));
+        return vo;
+    }
+
+    private static String seqLabel(Integer seq, String half) {
+        if (StringUtils.hasText(half)) {
+            return half;
+        }
+        return seq == null || seq <= 1 ? "" : String.valueOf(seq);
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    private static String rate(int done, int total) {
+        if (total <= 0) {
+            return "-";
+        }
+        return Math.round(done * 100.0 / total) + "%";
+    }
+
+    /** 月度按系统分组，前端打印用 */
+    public Map<String, List<WorkVo>> monthGrouped(Integer year, Integer month, String system, String mode,
+                                                  String status, String keyword) {
+        Map<String, List<WorkVo>> map = new LinkedHashMap<>();
+        for (WorkVo w : month(year, month, system, mode, status, keyword).getRows()) {
+            map.computeIfAbsent(w.getSystemLabel(), k -> new ArrayList<>()).add(w);
+        }
+        return map;
+    }
+
+    /** 单格改周期 */
+    @Transactional
+    public int updateCell(Integer year, Long itemId, Integer month, String code,
+                          List<String> codes, Boolean syncItemCycle) {
+        MntItem item = itemMapper.selectById(itemId);
+        if (item == null) {
+            throw BizException.notFound("维保项目不存在或已删除");
+        }
+        if (StringUtils.hasText(code) && !MntConstants.isCycle(code)) {
+            throw BizException.param("周期不合法：" + code);
+        }
+        List<String> combo = new ArrayList<>();
+        if (codes != null) {
+            for (String c : codes) {
+                if (StringUtils.hasText(c)) {
+                    if (!MntConstants.isCycle(c)) {
+                        throw BizException.param("周期不合法：" + c);
+                    }
+                    combo.add(c);
+                }
+            }
+        }
+        AuditContext.setTargetId(itemId);
+        AuditContext.setBefore("{\"year\":" + year + ",\"month\":" + month + "}");
+        int n;
+        if (combo.size() >= 2) {
+            n = scheduleService.syncCellCodes(itemId, year, month, combo, item.getAnchorDay());
+        } else {
+            n = scheduleService.syncCell(itemId, year, month, code == null ? "" : code, item.getAnchorDay());
+        }
+        // 组合排程不改项目周期（一格两种频次，改项目周期会打架）
+        if (Boolean.TRUE.equals(syncItemCycle) && StringUtils.hasText(code) && combo.size() < 2) {
+            item.setCycle(code);
+            itemMapper.updateById(item);
+        }
+        return n;
+    }
+}

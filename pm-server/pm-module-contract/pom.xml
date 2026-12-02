@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.company.pm</groupId>
+        <artifactId>pm-server</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>pm-module-contract</artifactId>
+    <name>pm-module-contract</name>
+    <description>合同管理：合同台账 → 状态流转与到期提醒 → 维保项目关联 → 扫描件 → 归档导出</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-common</artifactId>
+        </dependency>
+        <!-- 仅通过 Service 读用户/序号/归档，不写系统表 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-system</artifactId>
+        </dependency>
+        <!-- 关联维保项目、反写 contract_no/contract_end 走 MntItemService，不直接跨表写 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-module-maintenance</artifactId>
+        </dependency>
+    </dependencies>
+</project>

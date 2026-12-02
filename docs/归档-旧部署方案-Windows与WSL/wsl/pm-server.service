@@ -1,0 +1,25 @@
+[Unit]
+Description=PM Server (物业工程运维管理系统)
+Documentation=file:///opt/pm/README-Win10部署.md
+After=network.target
+# 同一台 WSL 里如果 MySQL 也是 systemd 服务，取消下行注释
+# After=mysql.service
+# Wants=mysql.service
+
+[Service]
+Type=simple
+User=pm
+Group=pm
+WorkingDirectory=/opt/pm
+EnvironmentFile=/opt/pm/pm.env
+# $JAVA_OPTS / $SERVER_PORT 由 EnvironmentFile 提供
+ExecStart=/usr/bin/java $JAVA_OPTS -jar /opt/pm/pm-server.jar --spring.profiles.active=prod --server.port=${SERVER_PORT}
+Restart=always
+RestartSec=10
+LimitNOFILE=65535
+
+StandardOutput=append:/var/log/pm/pm-server.out
+StandardError=append:/var/log/pm/pm-server.err
+
+[Install]
+WantedBy=multi-user.target

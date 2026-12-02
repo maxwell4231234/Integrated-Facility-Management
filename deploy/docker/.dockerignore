@@ -1,0 +1,20 @@
+# 构建上下文里这些不需要进镜像
+# 注意：deploy/docker/ 下的 Dockerfile / entrypoint.sh / pm.env.docker 必须保留，
+#      镜像构建要 COPY 它们，不要在这里排除。
+*.tar.gz
+*.sha256
+sql/
+README-安装说明.md
+VERSION
+deploy/debian/
+deploy/wsl/
+deploy/windows/
+deploy/dev/
+deploy/docker/*.md
+deploy/docker/build.sh
+deploy/docker/backup.sh
+deploy/docker/.env.example
+deploy/docker/.dockerignore
+**/.git
+**/node_modules
+**/target

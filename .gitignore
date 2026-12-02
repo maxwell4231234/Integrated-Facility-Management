@@ -1,0 +1,33 @@
+# ===== 构建产物 =====
+pm-server/*/target/
+pm-server/pm-boot/target/
+*.class
+*.jar
+!mvnw
+!*.mvn
+
+# ===== 前端 =====
+pm-web/node_modules/
+pm-web/dist/
+pm-web/.vite/
+
+# ===== 发布包 / 二进制 =====
+release/
+
+# ===== IDE / 系统 =====
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# ===== 日志 / 临时 =====
+*.log
+logs/
+*.tmp
+/tmp/
+
+# ===== 本地数据 / 敏感 =====
+pm-data/
+*.env
+.env.local

@@ -1,0 +1,187 @@
+package com.company.pm.common.storage;
+
+import com.company.pm.common.config.AppProperties;
+import com.company.pm.common.exception.BizException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.util.DigestUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 文件落盘 + Office 转 PDF 预览（LibreOffice headless）。
+ * 各业务模块自己维护附件表，物理文件统一走本服务，保证目录结构与预览缓存口径一致。
+ */
+@Component
+public class FileStorageService {
+
+    private static final Logger log = LoggerFactory.getLogger(FileStorageService.class);
+    private static final DateTimeFormatter YM = DateTimeFormatter.ofPattern("yyyyMM");
+
+    private final AppProperties props;
+    private volatile Boolean sofficeAvailable;
+
+    public FileStorageService(AppProperties props) {
+        this.props = props;
+    }
+
+    public StoredFile store(MultipartFile file, String module, String bizType) {
+        if (file == null || file.isEmpty()) {
+            throw BizException.param("上传文件为空");
+        }
+        try (InputStream in = file.getInputStream()) {
+            return store(in.readAllBytes(), file.getOriginalFilename(), module, bizType);
+        } catch (IOException e) {
+            throw new BizException("读取上传文件失败：" + e.getMessage());
+        }
+    }
+
+    public StoredFile store(byte[] bytes, String originalName, String module, String bizType) {
+        String name = originalName == null || originalName.isBlank() ? "unnamed" : originalName;
+        String ext = extOf(name);
+        String md5 = DigestUtils.md5DigestAsHex(bytes);
+        String rel = Paths.get(module, bizType, YM.format(LocalDate.now()),
+                md5.substring(0, 2), UUID.randomUUID().toString().replace("-", "") + (ext.isEmpty() ? "" : "." + ext))
+                .toString().replace('\\', '/');
+        Path target = root().resolve(rel);
+        try {
+            Files.createDirectories(target.getParent());
+            Files.write(target, bytes);
+        } catch (IOException e) {
+            throw new BizException("文件写入失败：" + e.getMessage());
+        }
+        return new StoredFile(rel, name, ext, md5, bytes.length);
+    }
+
+    public Path resolve(String relPath) {
+        Path p = root().resolve(relPath).normalize();
+        if (!p.startsWith(root())) {
+            throw BizException.forbidden("非法文件路径");
+        }
+        return p;
+    }
+
+    public void delete(String relPath) {
+        try {
+            Files.deleteIfExists(resolve(relPath));
+        } catch (IOException e) {
+            log.warn("删除文件失败 {}: {}", relPath, e.getMessage());
+        }
+    }
+
+    /**
+     * 转 PDF，按文件 MD5 缓存。转换不可用或失败返回 null（前端提示“暂不支持预览，请下载查看”）。
+     */
+    public Path previewPdf(String relPath, String md5) {
+        Path src = resolve(relPath);
+        if (!Files.exists(src)) {
+            return null;
+        }
+        if ("pdf".equalsIgnoreCase(extOf(relPath))) {
+            return src;
+        }
+        if (!isSofficeAvailable()) {
+            return null;
+        }
+        Path cacheDir = Paths.get(props.getPreviewCache());
+        Path cached = cacheDir.resolve(md5 + ".pdf");
+        if (Files.exists(cached)) {
+            return cached;
+        }
+        Path tmp = null;
+        try {
+            Files.createDirectories(cacheDir);
+            // 临时目录必须建在缓存目录下（同一文件系统）。建到 /tmp 时与缓存目录跨挂载点，
+            // Files.move 会退化成跨设备搬运，在部分环境直接抛「不允许的操作」，预览静默失败。
+            tmp = Files.createTempDirectory(cacheDir, "tmp-");
+            Process p = new ProcessBuilder(props.getSoffice(), "--headless", "--norestore",
+                    "--convert-to", "pdf", "--outdir", tmp.toString(), src.toString())
+                    .redirectErrorStream(true).start();
+            boolean done = p.waitFor(120, TimeUnit.SECONDS);
+            if (!done || p.exitValue() != 0) {
+                log.warn("LibreOffice 转 PDF 失败，exit={}", done ? p.exitValue() : -1);
+                return null;
+            }
+            String base = src.getFileName().toString();
+            base = base.contains(".") ? base.substring(0, base.lastIndexOf('.')) : base;
+            Path out = tmp.resolve(base + ".pdf");
+            if (!Files.exists(out)) {
+                return null;
+            }
+            try {
+                Files.move(out, cached, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException moveError) {
+                // 同文件系统仍失败时退回「先复制再删」，比直接放弃预览强
+                Files.copy(out, cached, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return cached;
+        } catch (Exception e) {
+            log.warn("转 PDF 异常：{}", e.getMessage());
+            return null;
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    /** 递归删除临时转换目录，失败只记日志 */
+    private void deleteQuietly(Path dir) {
+        if (dir == null || !Files.exists(dir)) {
+            return;
+        }
+        try (var paths = Files.walk(dir)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // 临时文件删不掉不影响业务
+                }
+            });
+        } catch (IOException e) {
+            log.debug("清理临时目录失败 {}：{}", dir, e.getMessage());
+        }
+    }
+
+    public boolean isSofficeAvailable() {
+        if (sofficeAvailable == null) {
+            synchronized (this) {
+                if (sofficeAvailable == null) {
+                    try {
+                        Process p = new ProcessBuilder(props.getSoffice(), "--version").start();
+                        sofficeAvailable = p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0;
+                    } catch (Exception e) {
+                        sofficeAvailable = false;
+                    }
+                    if (!sofficeAvailable) {
+                        log.warn("未检测到 LibreOffice(soffice)，Office 附件将无法在线预览");
+                    }
+                }
+            }
+        }
+        return sofficeAvailable;
+    }
+
+    public static String extOf(String name) {
+        int i = name.lastIndexOf('.');
+        return i < 0 ? "" : name.substring(i + 1).toLowerCase();
+    }
+
+    public Path root() {
+        Path r = Paths.get(props.getAttachmentRoot()).toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(r);
+        } catch (IOException ignored) {
+        }
+        return r;
+    }
+}

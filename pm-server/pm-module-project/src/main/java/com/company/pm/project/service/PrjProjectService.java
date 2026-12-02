@@ -1,0 +1,825 @@
+package com.company.pm.project.service;
+
+import com.alibaba.excel.EasyExcel;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.company.pm.common.api.PageResult;
+import com.company.pm.common.archive.ArchiveCommand;
+import com.company.pm.common.archive.ArchiveService;
+import com.company.pm.common.audit.AuditContext;
+import com.company.pm.common.base.ModuleCode;
+import com.company.pm.common.exception.BizException;
+import com.company.pm.common.excel.ExcelHelper;
+import com.company.pm.common.seq.SeqService;
+import com.company.pm.common.storage.FileStorageService;
+import com.company.pm.common.storage.StoredFile;
+import com.company.pm.common.util.JsonUtils;
+import com.company.pm.project.constant.PrjConstants;
+import com.company.pm.project.dto.query.ProjectQuery;
+import com.company.pm.project.dto.request.ProgressAdjustRequest;
+import com.company.pm.project.dto.request.ProgressReportRequest;
+import com.company.pm.project.dto.request.ProjectSaveRequest;
+import com.company.pm.project.dto.vo.DashboardVo;
+import com.company.pm.project.dto.vo.DocVo;
+import com.company.pm.project.dto.vo.ProgressVo;
+import com.company.pm.project.dto.vo.ProjectVo;
+import com.company.pm.project.entity.PrjArchive;
+import com.company.pm.project.entity.PrjProgress;
+import com.company.pm.project.entity.PrjProject;
+import com.company.pm.project.excel.ProjectExportRow;
+import com.company.pm.project.mapper.PrjArchiveMapper;
+import com.company.pm.project.mapper.PrjProgressMapper;
+import com.company.pm.project.mapper.PrjProjectMapper;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 工程施工台账。
+ *
+ * 三张表的关系：prj_project（工程）1—N prj_progress（进度上报）、1—N prj_archive（施工资料）。
+ * - 进度只增不减：普通上报必须 >= 当前进度，回退走 adjustProgress（管理密码 + 原因留痕）。
+ * - 每次进度上报（含回退调整）生成一次版本归档，versionNo 取该工程的上报次数，保证版本号连续。
+ * - 逾期与「长期未更新」都是实时判定，不落库，避免忘记刷新就看不到。
+ */
+@Service
+public class PrjProjectService {
+
+    private static final Logger log = LoggerFactory.getLogger(PrjProjectService.class);
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+    private final PrjProjectMapper projectMapper;
+    private final PrjProgressMapper progressMapper;
+    private final PrjArchiveMapper archiveMapper;
+    private final SeqService seqService;
+    private final ArchiveService archiveService;
+    private final FileStorageService storageService;
+
+    public PrjProjectService(PrjProjectMapper projectMapper, PrjProgressMapper progressMapper,
+                             PrjArchiveMapper archiveMapper, SeqService seqService,
+                             ArchiveService archiveService, FileStorageService storageService) {
+        this.projectMapper = projectMapper;
+        this.progressMapper = progressMapper;
+        this.archiveMapper = archiveMapper;
+        this.seqService = seqService;
+        this.archiveService = archiveService;
+        this.storageService = storageService;
+    }
+
+    // ---------------------------------------------------------------- 查询
+
+    public PageResult<ProjectVo> page(ProjectQuery q) {
+        Page<PrjProject> p = projectMapper.selectPage(q.toPage(), wrapper(q));
+        return PageResult.of(toVos(p.getRecords()), p.getTotal(), p.getCurrent(), p.getSize());
+    }
+
+    /** 导出用：不分页，上限 2000 条 */
+    public List<PrjProject> listAll(ProjectQuery q) {
+        return projectMapper.selectPage(new Page<>(1, 2000, false), wrapper(q)).getRecords();
+    }
+
+    private LambdaQueryWrapper<PrjProject> wrapper(ProjectQuery q) {
+        LocalDate today = LocalDate.now();
+        LambdaQueryWrapper<PrjProject> w = new LambdaQueryWrapper<>();
+        if (StringUtils.hasText(q.getKeyword())) {
+            String kw = q.getKeyword().trim();
+            w.and(x -> x.like(PrjProject::getProjectNo, kw)
+                    .or().like(PrjProject::getName, kw)
+                    .or().like(PrjProject::getContractor, kw)
+                    .or().like(PrjProject::getOwner, kw));
+        }
+        w.eq(StringUtils.hasText(q.getType()), PrjProject::getType, q.getType());
+        w.eq(StringUtils.hasText(q.getStatus()), PrjProject::getStatus, q.getStatus());
+
+        // 逾期：计划完工日已过且未完工（等价于 PrjConstants.overdue 的 SQL 版）
+        if (Boolean.TRUE.equals(q.getOverdue())) {
+            w.ne(PrjProject::getStatus, PrjConstants.STATUS_DONE)
+                    .isNotNull(PrjProject::getPlanEndDate)
+                    .lt(PrjProject::getPlanEndDate, today);
+        }
+
+        // 资料不全：必备类别没凑齐（缺任意一类即算），与列表「缺 N 项」、概览「资料不全」同一口径。
+        // 用「已具备的必备类别数 < 必备类别总数」表达，比 NOT EXISTS 更准确（NOT EXISTS 只覆盖一份都没有的情况）。
+        if (Boolean.TRUE.equals(q.getDocGap())) {
+            w.apply("(SELECT COUNT(DISTINCT a.category) FROM prj_archive a WHERE a.project_id = prj_project.id "
+                    + "AND a.deleted = 0 AND a.category IN (" + requiredCategorySql() + ")) < "
+                    + PrjConstants.REQUIRED_CATEGORIES.size());
+        }
+
+        w.ge(q.getProgressFrom() != null, PrjProject::getProgress, q.getProgressFrom());
+        w.le(q.getProgressTo() != null, PrjProject::getProgress, q.getProgressTo());
+        w.ge(q.getPlanEndFrom() != null, PrjProject::getPlanEndDate, q.getPlanEndFrom());
+        w.le(q.getPlanEndTo() != null, PrjProject::getPlanEndDate, q.getPlanEndTo());
+        w.ge(q.getStartFrom() != null, PrjProject::getStartDate, q.getStartFrom());
+        w.le(q.getStartTo() != null, PrjProject::getStartDate, q.getStartTo());
+
+        // 未完工在前 → 计划完工日早的在前 → 同一天新项目在前。
+        // plan_end_date 为空的用 CASE 压到最后（H2/MySQL 的 ASC 都会把 NULL 排最前）。
+        w.last("ORDER BY CASE WHEN status = 'DONE' THEN 1 ELSE 0 END, "
+                + "CASE WHEN plan_end_date IS NULL THEN 1 ELSE 0 END, plan_end_date ASC, id DESC");
+        return w;
+    }
+
+    public PrjProject getEntity(Long id) {
+        PrjProject p = projectMapper.selectById(id);
+        if (p == null) {
+            throw BizException.notFound("工程不存在或已删除");
+        }
+        return p;
+    }
+
+    public ProjectVo get(Long id) {
+        return toVos(List.of(getEntity(id))).get(0);
+    }
+
+    /** 编号：GC-2026-001，按年递增、不跨日重置 */
+    public String nextProjectNo() {
+        int year = LocalDate.now().getYear();
+        long seq = seqService.next("prj_project_no:" + year, LocalDate.of(year, 1, 1));
+        return String.format("GC-%d-%03d", year, seq);
+    }
+
+    // ---------------------------------------------------------------- 写操作
+
+    @Transactional
+    public Long create(ProjectSaveRequest req) {
+        String no = StringUtils.hasText(req.getProjectNo()) ? req.getProjectNo().trim() : nextProjectNo();
+        checkNoUnique(no, null);
+        validate(req);
+        PrjProject p = new PrjProject();
+        apply(p, req);
+        p.setProjectNo(no);
+        int progress = req.getProgress() == null ? 0 : req.getProgress();
+        p.setProgress(progress);
+        p.setStatus(resolveStatus(req.getStatus(), progress, null));
+        if (PrjConstants.STATUS_DONE.equals(p.getStatus())) {
+            p.setActualEndDate(req.getPlanEndDate() == null ? LocalDate.now() : p.getActualEndDate());
+        }
+        projectMapper.insert(p);
+        AuditContext.setTargetId(p.getId());
+        archiveQuietly(p.getId(), "create");
+        return p.getId();
+    }
+
+    @Transactional
+    public void update(Long id, ProjectSaveRequest req) {
+        PrjProject p = getEntity(id);
+        String no = StringUtils.hasText(req.getProjectNo()) ? req.getProjectNo().trim() : p.getProjectNo();
+        checkNoUnique(no, id);
+        validate(req);
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(p)).get(0), 4000));
+        AuditContext.setTargetId(id);
+
+        // 已完工的工程不能直接把状态改回进行中：必须先回退进度，保证 progress 与 status 一致
+        String wanted = req.getStatus();
+        if (PrjConstants.STATUS_DONE.equals(p.getStatus())
+                && StringUtils.hasText(wanted) && !PrjConstants.STATUS_DONE.equals(wanted)) {
+            throw BizException.conflict("工程已完工，如需回到施工中请先做进度回退（需管理密码）");
+        }
+        apply(p, req);
+        p.setProjectNo(no);
+        if (StringUtils.hasText(wanted) && !PrjConstants.STATUS_DONE.equals(wanted)) {
+            if (!PrjConstants.MANUAL_STATUSES.contains(wanted)) {
+                throw BizException.param("状态不合法：" + wanted);
+            }
+            p.setStatus(wanted);
+        }
+        projectMapper.updateById(p);
+        archiveQuietly(id, "update");
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        PrjProject p = getEntity(id);
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(p)).get(0), 4000));
+        AuditContext.setTargetId(id);
+        for (PrjArchive d : docsOf(id)) {
+            storageService.delete(d.getFilePath());
+        }
+        for (PrjProgress r : progressOf(id)) {
+            for (String path : splitPaths(r.getPhotoPaths())) {
+                storageService.delete(path);
+            }
+        }
+        archiveMapper.deleteByProject(id);
+        progressMapper.deleteByProject(id);
+        projectMapper.deleteById(id);
+    }
+
+    // ---------------------------------------------------------------- 进度上报
+
+    /**
+     * 上报进度：只能递增。写完回写项目的 progress / lastReportDate / status / actualEndDate，
+     * 并生成一次版本归档（versionNo = 该工程上报次数）。
+     */
+    @Transactional
+    public Map<String, Object> reportProgress(Long id, ProgressReportRequest req) {
+        PrjProject p = getEntity(id);
+        int cur = p.getProgress() == null ? 0 : p.getProgress();
+        int next = req.getProgress();
+        if (next < cur) {
+            throw BizException.conflict("进度不能回退（当前 " + cur + "% → 上报 " + next
+                    + "%）；如确需回退请使用「进度调整」（需管理密码）");
+        }
+        AuditContext.setBefore("{\"progress\":" + cur + "}");
+        AuditContext.setTargetId(id);
+
+        PrjProgress r = new PrjProgress();
+        r.setProjectId(id);
+        r.setReportDate(req.getReportDate());
+        r.setProgress(next);
+        r.setNote(req.getNote());
+        r.setPhotoPaths(joinPaths(req.getPhotoPaths()));
+        r.setSubmittedBy(StringUtils.hasText(req.getSubmittedBy()) ? req.getSubmittedBy() : p.getOwner());
+        r.setRollbackFlag(0);
+        progressMapper.insert(r);
+
+        applyProgress(p, next, req.getReportDate(), false);
+        projectMapper.updateById(p);
+
+        int versionNo = (int) progressCount(id);
+        String archived = archiveQuietly(id, "progress", versionNo);
+
+        Map<String, Object> ret = new LinkedHashMap<>();
+        ret.put("reportId", r.getId());
+        ret.put("progress", p.getProgress());
+        ret.put("status", p.getStatus());
+        ret.put("statusLabel", PrjConstants.statusLabel(p.getStatus()));
+        ret.put("lastReportDate", p.getLastReportDate());
+        ret.put("versionNo", versionNo);
+        ret.put("archived", archived);
+        ret.put("message", "进度已更新到 " + p.getProgress() + "%");
+        return ret;
+    }
+
+    /**
+     * 进度回退 / 修正：必须过管理密码（接口注解），原因必填，落库 rollbackFlag=1 留痕。
+     * 回退到 100 以下时，已完工的工程会退回「施工中」并清空实际完工日。
+     */
+    @Transactional
+    public Map<String, Object> adjustProgress(Long id, ProgressAdjustRequest req) {
+        PrjProject p = getEntity(id);
+        int cur = p.getProgress() == null ? 0 : p.getProgress();
+        int next = req.getProgress();
+        AuditContext.setBefore("{\"progress\":" + cur + "}");
+        AuditContext.setTargetId(id);
+
+        LocalDate date = req.getReportDate() == null ? LocalDate.now() : req.getReportDate();
+        PrjProgress r = new PrjProgress();
+        r.setProjectId(id);
+        r.setReportDate(date);
+        r.setProgress(next);
+        r.setNote("进度调整：" + cur + "% → " + next + "%");
+        r.setSubmittedBy(p.getOwner());
+        r.setRollbackFlag(1);
+        r.setRollbackReason(req.getReason().trim());
+        progressMapper.insert(r);
+
+        applyProgress(p, next, date, true);
+        projectMapper.updateById(p);
+        // updateById 默认忽略 null 字段，回退清空实际完工日必须显式 set null
+        if (p.getActualEndDate() == null) {
+            projectMapper.update(null, new LambdaUpdateWrapper<PrjProject>()
+                    .eq(PrjProject::getId, id)
+                    .set(PrjProject::getActualEndDate, null));
+        }
+
+        int versionNo = (int) progressCount(id);
+        String archived = archiveQuietly(id, "adjust", versionNo);
+
+        Map<String, Object> ret = new LinkedHashMap<>();
+        ret.put("reportId", r.getId());
+        ret.put("progress", p.getProgress());
+        ret.put("status", p.getStatus());
+        ret.put("statusLabel", PrjConstants.statusLabel(p.getStatus()));
+        ret.put("versionNo", versionNo);
+        ret.put("archived", archived);
+        ret.put("message", "进度已回退到 " + p.getProgress() + "%");
+        return ret;
+    }
+
+    /** 进度历史（按上报日期倒序，同日按 id 倒序） */
+    public List<ProgressVo> progresses(Long projectId) {
+        getEntity(projectId);
+        return progressOf(projectId).stream()
+                .sorted(Comparator.comparing(PrjProgress::getReportDate).reversed()
+                        .thenComparing(PrjProgress::getId, Comparator.reverseOrder()))
+                .map(this::toProgressVo)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 回写项目的派生字段。
+     *
+     * @param rollback true = 管理密码调整（允许把 DONE 退回 DOING）；false = 普通上报（只前进）
+     */
+    private void applyProgress(PrjProject p, int progress, LocalDate reportDate, boolean rollback) {
+        p.setProgress(progress);
+        LocalDate cur = p.getLastReportDate();
+        if (cur == null || reportDate.isAfter(cur)) {
+            p.setLastReportDate(reportDate);
+        }
+        if (progress >= 100) {
+            p.setStatus(PrjConstants.STATUS_DONE);
+            if (p.getActualEndDate() == null) {
+                p.setActualEndDate(reportDate);
+            }
+            return;
+        }
+        // 进度不足 100：已完工的要退回施工中（只有回退操作会走到这里）
+        if (PrjConstants.STATUS_DONE.equals(p.getStatus())) {
+            if (!rollback) {
+                throw BizException.conflict("工程已完工，进度只能保持 100%");
+            }
+            p.setStatus(PrjConstants.STATUS_DOING);
+            p.setActualEndDate(null);
+            return;
+        }
+        if (PrjConstants.STATUS_PLANNING.equals(p.getStatus()) && progress > 0) {
+            p.setStatus(PrjConstants.STATUS_DOING);
+        }
+        if (p.getStartDate() == null && progress > 0) {
+            p.setStartDate(reportDate);
+        }
+    }
+
+    // ---------------------------------------------------------------- 现场照片
+
+    /** 上传现场照片：只落存储并返回相对路径，等上报时再随 photoPaths 落库（避免半成品数据） */
+    public Map<String, Object> uploadPhoto(Long projectId, MultipartFile file) {
+        getEntity(projectId);
+        StoredFile stored = storageService.store(file, PrjConstants.MODULE, "photo");
+        Map<String, Object> ret = new LinkedHashMap<>();
+        ret.put("path", stored.getRelPath());
+        ret.put("name", stored.getOriginalName());
+        ret.put("size", stored.getSize());
+        return ret;
+    }
+
+    /**
+     * 读取现场照片。必须校验该路径确实挂在本工程的某次上报里，
+     * 避免拿着任意相对路径读到别的工程或别的模块的文件。
+     */
+    public PrjProject photoOwner(Long projectId, String path) {
+        PrjProject p = getEntity(projectId);
+        if (!StringUtils.hasText(path)) {
+            throw BizException.param("缺少照片路径");
+        }
+        boolean owned = progressOf(projectId).stream()
+                .anyMatch(r -> splitPaths(r.getPhotoPaths()).contains(path));
+        if (!owned) {
+            throw BizException.forbidden("该照片不属于此工程");
+        }
+        return p;
+    }
+
+    // ---------------------------------------------------------------- 施工资料
+
+    public List<DocVo> docs(Long projectId) {
+        getEntity(projectId);
+        return docsOf(projectId).stream().map(this::toDocVo).collect(Collectors.toList());
+    }
+
+    /** 资料缺口：必备类别里没有任何资料文件的那些（返回类别编码） */
+    public List<String> missingCategories(Long projectId) {
+        Set<String> present = docsOf(projectId).stream()
+                .map(PrjArchive::getCategory).collect(Collectors.toSet());
+        return PrjConstants.REQUIRED_CATEGORIES.stream()
+                .filter(c -> !present.contains(c)).collect(Collectors.toList());
+    }
+
+    @Transactional
+    public DocVo uploadDoc(Long projectId, String category, MultipartFile file, String remark) {
+        PrjProject p = getEntity(projectId);
+        if (!PrjConstants.isDocCategory(category)) {
+            throw BizException.param("资料类别不合法：" + category);
+        }
+        AuditContext.setTargetId(projectId);
+        StoredFile stored = storageService.store(file, PrjConstants.MODULE, "doc");
+        PrjArchive d = new PrjArchive();
+        d.setProjectId(projectId);
+        d.setCategory(category);
+        d.setFileName(stored.getOriginalName());
+        d.setFilePath(stored.getRelPath());
+        d.setFileSize(stored.getSize());
+        d.setRequiredFlag(PrjConstants.isRequiredCategory(category) ? 1 : 0);
+        d.setRemark(remark);
+        archiveMapper.insert(d);
+        log.info("工程 {} 上传资料 {}/{}", p.getProjectNo(), category, stored.getOriginalName());
+        return toDocVo(d);
+    }
+
+    public PrjArchive docEntity(Long projectId, Long docId) {
+        getEntity(projectId);
+        PrjArchive d = archiveMapper.selectById(docId);
+        if (d == null || !Objects.equals(d.getProjectId(), projectId)) {
+            throw BizException.notFound("资料不存在或不属于该工程");
+        }
+        return d;
+    }
+
+    @Transactional
+    public void deleteDoc(Long projectId, Long docId) {
+        PrjArchive d = docEntity(projectId, docId);
+        AuditContext.setBefore("{\"fileName\":\"" + d.getFileName() + "\"}");
+        AuditContext.setTargetId(projectId);
+        storageService.delete(d.getFilePath());
+        archiveMapper.deleteById(docId);
+    }
+
+    // ---------------------------------------------------------------- 概览
+
+    public DashboardVo dashboard() {
+        LocalDate today = LocalDate.now();
+        List<PrjProject> all = projectMapper.selectList(new LambdaQueryWrapper<>());
+        DashboardVo vo = new DashboardVo();
+        vo.setTotal(all.size());
+
+        long planning = 0, doing = 0, paused = 0, done = 0, overdue = 0, stale = 0, docGap = 0;
+        int progressSum = 0, openCount = 0;
+        BigDecimal amountTotal = BigDecimal.ZERO, amountOpen = BigDecimal.ZERO;
+        Map<String, DashboardVo.TypeStat> typeMap = new LinkedHashMap<>();
+        Map<Long, Set<String>> catMap = docCategoriesOf(all.stream().map(PrjProject::getId).collect(Collectors.toList()));
+
+        for (PrjProject p : all) {
+            BigDecimal amt = p.getAmount() == null ? BigDecimal.ZERO : p.getAmount();
+            amountTotal = amountTotal.add(amt);
+            switch (p.getStatus() == null ? "" : p.getStatus()) {
+                case PrjConstants.STATUS_PLANNING -> planning++;
+                case PrjConstants.STATUS_PAUSED -> paused++;
+                case PrjConstants.STATUS_DONE -> done++;
+                default -> doing++;
+            }
+            boolean isDone = PrjConstants.STATUS_DONE.equals(p.getStatus());
+            if (!isDone) {
+                openCount++;
+                progressSum += p.getProgress() == null ? 0 : p.getProgress();
+                amountOpen = amountOpen.add(amt);
+                if (PrjConstants.overdue(p.getStatus(), p.getPlanEndDate(), today)) {
+                    overdue++;
+                }
+                if (PrjConstants.stale(p.getStatus(), p.getLastReportDate(), p.getStartDate(),
+                        p.getCreatedAt() == null ? null : p.getCreatedAt().toLocalDate(), today)) {
+                    stale++;
+                }
+            }
+            // 资料完整性对所有工程都算（已完工的缺竣工资料同样是缺口），口径与列表「资料不全」筛选一致
+            Set<String> present = catMap.getOrDefault(p.getId(), Set.of());
+            if (PrjConstants.REQUIRED_CATEGORIES.stream().anyMatch(c -> !present.contains(c))) {
+                docGap++;
+            }
+            DashboardVo.TypeStat ts = typeMap.computeIfAbsent(p.getType() == null ? "" : p.getType(),
+                    k -> new DashboardVo.TypeStat(k, PrjConstants.typeLabel(k), 0, BigDecimal.ZERO));
+            ts.setCount(ts.getCount() + 1);
+            ts.setAmount(ts.getAmount().add(amt));
+        }
+
+        vo.setPlanning(planning);
+        vo.setDoing(doing);
+        vo.setPaused(paused);
+        vo.setDone(done);
+        vo.setOverdue(overdue);
+        vo.setStale(stale);
+        vo.setDocGap(docGap);
+        vo.setAmountTotal(amountTotal);
+        vo.setAmountOpen(amountOpen);
+        vo.setAvgProgress(openCount == 0 ? 0 : Math.round((float) progressSum / openCount));
+        vo.setByType(new ArrayList<>(typeMap.values()));
+
+        List<ProjectVo> vos = toVos(all, catMap);
+        vo.setOverdueList(vos.stream()
+                .filter(v -> Boolean.TRUE.equals(v.getOverdue()))
+                .sorted(Comparator.comparing(ProjectVo::getOverdueDays).reversed())
+                .limit(20).collect(Collectors.toList()));
+        vo.setStaleList(vos.stream()
+                .filter(v -> Boolean.TRUE.equals(v.getStale()))
+                .sorted(Comparator.comparing(v -> v.getDaysSinceReport() == null ? Integer.MAX_VALUE : -v.getDaysSinceReport()))
+                .limit(20).collect(Collectors.toList()));
+        return vo;
+    }
+
+    // ---------------------------------------------------------------- 导出 / 归档
+
+    public void export(ProjectQuery q, HttpServletResponse response) {
+        List<ProjectExportRow> rows = buildRows(listAll(q));
+        ExcelHelper.write(response, "工程台账", "工程台账", ProjectExportRow.class, rows);
+        try {
+            archive(rows, "export", 1, 0L);
+        } catch (Exception e) {
+            log.warn("工程导出台账归档失败：{}", e.getMessage());
+        }
+    }
+
+    public List<ProjectExportRow> buildRows(List<PrjProject> list) {
+        Map<Long, Set<String>> catMap = docCategoriesOf(list.stream().map(PrjProject::getId).collect(Collectors.toList()));
+        LocalDate today = LocalDate.now();
+        List<ProjectExportRow> rows = new ArrayList<>();
+        int no = 0;
+        for (PrjProject p : list) {
+            ProjectExportRow r = new ProjectExportRow();
+            r.setNo(++no);
+            r.setProjectNo(p.getProjectNo());
+            r.setName(p.getName());
+            r.setType(PrjConstants.typeLabel(p.getType()));
+            r.setContractor(nvl(p.getContractor()));
+            r.setOwner(nvl(p.getOwner()));
+            r.setOwnerPhone(nvl(p.getOwnerPhone()));
+            r.setAmount(p.getAmount() == null ? "0.00" : p.getAmount().toPlainString());
+            r.setStartDate(p.getStartDate() == null ? "/" : p.getStartDate().format(DAY));
+            r.setPlanEndDate(p.getPlanEndDate() == null ? "/" : p.getPlanEndDate().format(DAY));
+            r.setActualEndDate(p.getActualEndDate() == null ? "/" : p.getActualEndDate().format(DAY));
+            int prog = p.getProgress() == null ? 0 : p.getProgress();
+            r.setProgress(prog + "%");
+            r.setStatus(PrjConstants.statusLabel(p.getStatus()));
+            int od = PrjConstants.overdueDays(p.getStatus(), p.getPlanEndDate(), today);
+            r.setOverdueDays(od > 0 ? od + " 天" : "/");
+            Set<String> present = catMap.getOrDefault(p.getId(), Set.of());
+            List<String> miss = PrjConstants.REQUIRED_CATEGORIES.stream()
+                    .filter(c -> !present.contains(c)).map(PrjConstants::docCategoryLabel).collect(Collectors.toList());
+            r.setDocStatus(miss.isEmpty() ? "资料齐全" : "缺 " + miss.size() + " 项：" + String.join("、", miss));
+            r.setRemark(StringUtils.hasText(p.getRemark()) ? p.getRemark() : "/");
+            rows.add(r);
+        }
+        return rows;
+    }
+
+    /** 单工程归档（create / update / progress / adjust / export） */
+    private String archiveQuietly(Long projectId, String trigger) {
+        return archiveQuietly(projectId, trigger, 1);
+    }
+
+    private String archiveQuietly(Long projectId, String trigger, int versionNo) {
+        try {
+            PrjProject p = projectMapper.selectById(projectId);
+            if (p == null) {
+                return null;
+            }
+            return archive(buildRows(List.of(p)), trigger, versionNo, projectId);
+        } catch (Exception e) {
+            log.warn("工程归档失败 id={} trigger={}：{}", projectId, trigger, e.getMessage());
+            return null;
+        }
+    }
+
+    private String archive(List<ProjectExportRow> rows, String trigger, int versionNo, Long objectId) {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        EasyExcel.write(bos, ProjectExportRow.class).sheet("工程台账").doWrite(rows);
+        String name = rows.isEmpty() ? "工程台账"
+                : safe(rows.get(0).getProjectNo()) + "_" + safe(rows.get(0).getName());
+        var result = archiveService.archive(new ArchiveCommand()
+                .setModuleCode(ModuleCode.PROJECT.getCode())
+                .setObjectType("prj_project")
+                .setObjectId(objectId == null ? 0L : objectId)
+                .setVersionNo(Math.max(1, versionNo))
+                .setFileName(name)
+                .setExt("xlsx")
+                .setContent(bos.toByteArray())
+                .setTriggerType(trigger));
+        return result == null ? null : result.getFileName();
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    private void validate(ProjectSaveRequest req) {
+        if (!StringUtils.hasText(req.getName())) {
+            throw BizException.param("工程名称不能为空");
+        }
+        if (req.getStartDate() != null && req.getPlanEndDate() != null
+                && req.getStartDate().isAfter(req.getPlanEndDate())) {
+            throw BizException.param("开工日期不能晚于计划完工日期");
+        }
+        if (req.getAmount() != null && req.getAmount().compareTo(BigDecimal.ZERO) < 0) {
+            throw BizException.param("工程金额不能为负数");
+        }
+        if (StringUtils.hasText(req.getType()) && !PrjConstants.isType(req.getType())) {
+            throw BizException.param("工程类型不合法：" + req.getType());
+        }
+        if (StringUtils.hasText(req.getStatus()) && !PrjConstants.isStatus(req.getStatus())) {
+            throw BizException.param("状态不合法：" + req.getStatus());
+        }
+    }
+
+    private void apply(PrjProject p, ProjectSaveRequest req) {
+        p.setName(req.getName().trim());
+        p.setType(PrjConstants.isType(req.getType()) ? req.getType() : PrjConstants.TYPE_RENOVATE);
+        p.setContractor(req.getContractor());
+        p.setOwner(req.getOwner());
+        p.setOwnerPhone(req.getOwnerPhone());
+        p.setAmount(req.getAmount() == null ? BigDecimal.ZERO : req.getAmount());
+        p.setStartDate(req.getStartDate());
+        p.setPlanEndDate(req.getPlanEndDate());
+        p.setRemark(req.getRemark());
+    }
+
+    /** 新增时的状态推导：没指定就按进度判断 */
+    private String resolveStatus(String wanted, int progress, String fallback) {
+        if (StringUtils.hasText(wanted) && PrjConstants.MANUAL_STATUSES.contains(wanted)) {
+            return wanted;
+        }
+        if (progress >= 100) {
+            return PrjConstants.STATUS_DONE;
+        }
+        if (progress > 0) {
+            return PrjConstants.STATUS_DOING;
+        }
+        return fallback == null ? PrjConstants.STATUS_PLANNING : fallback;
+    }
+
+    /** 编号唯一性：含已删除工程（软删行仍占唯一键，编号不可复用） */
+    private void checkNoUnique(String no, Long excludeId) {
+        long cnt = projectMapper.countByNo(no, excludeId == null ? -1L : excludeId);
+        if (cnt > 0) {
+            throw BizException.conflict("工程编号 " + no + " 已存在（含已删除工程，编号不可复用）");
+        }
+    }
+
+    private List<PrjProgress> progressOf(Long projectId) {
+        return progressMapper.selectList(new LambdaQueryWrapper<PrjProgress>()
+                .eq(PrjProgress::getProjectId, projectId)
+                .orderByAsc(PrjProgress::getReportDate));
+    }
+
+    private long progressCount(Long projectId) {
+        Long c = progressMapper.selectCount(new LambdaQueryWrapper<PrjProgress>()
+                .eq(PrjProgress::getProjectId, projectId));
+        return c == null ? 0 : c;
+    }
+
+    private List<PrjArchive> docsOf(Long projectId) {
+        return archiveMapper.selectList(new LambdaQueryWrapper<PrjArchive>()
+                .eq(PrjArchive::getProjectId, projectId)
+                .orderByAsc(PrjArchive::getCategory)
+                .orderByDesc(PrjArchive::getId));
+    }
+
+    /** 批量取「工程 → 已上传的资料类别集合」，避免列表 N+1 */
+    private Map<Long, Set<String>> docCategoriesOf(List<Long> projectIds) {
+        Map<Long, Set<String>> map = new HashMap<>();
+        if (projectIds == null || projectIds.isEmpty()) {
+            return map;
+        }
+        for (PrjArchive d : archiveMapper.selectList(new LambdaQueryWrapper<PrjArchive>()
+                .select(PrjArchive::getProjectId, PrjArchive::getCategory)
+                .in(PrjArchive::getProjectId, projectIds))) {
+            map.computeIfAbsent(d.getProjectId(), k -> new HashSet<>()).add(d.getCategory());
+        }
+        return map;
+    }
+
+    private Map<Long, Long> reportCountsOf(List<Long> projectIds) {
+        Map<Long, Long> map = new HashMap<>();
+        if (projectIds == null || projectIds.isEmpty()) {
+            return map;
+        }
+        for (PrjProgress r : progressMapper.selectList(new LambdaQueryWrapper<PrjProgress>()
+                .select(PrjProgress::getProjectId)
+                .in(PrjProgress::getProjectId, projectIds))) {
+            map.merge(r.getProjectId(), 1L, Long::sum);
+        }
+        return map;
+    }
+
+    public List<ProjectVo> toVos(List<PrjProject> list) {
+        return toVos(list, docCategoriesOf(list.stream().map(PrjProject::getId).collect(Collectors.toList())));
+    }
+
+    private List<ProjectVo> toVos(List<PrjProject> list, Map<Long, Set<String>> catMap) {
+        if (list == null || list.isEmpty()) {
+            return List.of();
+        }
+        LocalDate today = LocalDate.now();
+        List<Long> ids = list.stream().map(PrjProject::getId).collect(Collectors.toList());
+        Map<Long, Long> reportCounts = reportCountsOf(ids);
+        List<ProjectVo> vos = new ArrayList<>();
+        for (PrjProject p : list) {
+            ProjectVo vo = new ProjectVo();
+            vo.setId(p.getId());
+            vo.setProjectNo(p.getProjectNo());
+            vo.setName(p.getName());
+            vo.setType(p.getType());
+            vo.setTypeLabel(PrjConstants.typeLabel(p.getType()));
+            vo.setContractor(p.getContractor());
+            vo.setOwner(p.getOwner());
+            vo.setOwnerPhone(p.getOwnerPhone());
+            vo.setAmount(p.getAmount());
+            vo.setStartDate(p.getStartDate());
+            vo.setPlanEndDate(p.getPlanEndDate());
+            vo.setActualEndDate(p.getActualEndDate());
+            vo.setRangeLabel(PrjConstants.rangeLabel(p.getStartDate(), p.getPlanEndDate()));
+            vo.setProgress(p.getProgress() == null ? 0 : p.getProgress());
+            vo.setStatus(p.getStatus());
+            vo.setStatusLabel(PrjConstants.statusLabel(p.getStatus()));
+
+            boolean overdue = PrjConstants.overdue(p.getStatus(), p.getPlanEndDate(), today);
+            vo.setOverdue(overdue);
+            vo.setOverdueDays(PrjConstants.overdueDays(p.getStatus(), p.getPlanEndDate(), today));
+            if (p.getActualEndDate() != null && p.getPlanEndDate() != null
+                    && p.getActualEndDate().isAfter(p.getPlanEndDate())) {
+                vo.setDelayDays((int) java.time.temporal.ChronoUnit.DAYS
+                        .between(p.getPlanEndDate(), p.getActualEndDate()));
+            }
+            vo.setLastReportDate(p.getLastReportDate());
+            vo.setDaysSinceReport(PrjConstants.daysSinceReport(p.getLastReportDate(), today));
+            vo.setStale(PrjConstants.stale(p.getStatus(), p.getLastReportDate(), p.getStartDate(),
+                    p.getCreatedAt() == null ? null : p.getCreatedAt().toLocalDate(), today));
+
+            Set<String> present = catMap.getOrDefault(p.getId(), Set.of());
+            List<String> missing = PrjConstants.REQUIRED_CATEGORIES.stream()
+                    .filter(c -> !present.contains(c)).collect(Collectors.toList());
+            vo.setDocCount(present.size());
+            vo.setMissingCount(missing.size());
+            vo.setMissingDocs(missing.stream().map(PrjConstants::docCategoryLabel).collect(Collectors.toList()));
+            vo.setDocComplete(missing.isEmpty());
+            vo.setReportCount(reportCounts.getOrDefault(p.getId(), 0L).intValue());
+
+            vo.setRemark(p.getRemark());
+            vo.setCreatedAt(p.getCreatedAt());
+            vos.add(vo);
+        }
+        return vos;
+    }
+
+    private ProgressVo toProgressVo(PrjProgress r) {
+        ProgressVo vo = new ProgressVo();
+        vo.setId(r.getId());
+        vo.setProjectId(r.getProjectId());
+        vo.setReportDate(r.getReportDate());
+        vo.setProgress(r.getProgress());
+        vo.setNote(r.getNote());
+        vo.setSubmittedBy(r.getSubmittedBy());
+        vo.setRollbackFlag(r.getRollbackFlag());
+        vo.setRollbackReason(r.getRollbackReason());
+        vo.setCreatedAt(r.getCreatedAt() == null ? null : r.getCreatedAt().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        vo.setPhotos(splitPaths(r.getPhotoPaths()));
+        return vo;
+    }
+
+    private DocVo toDocVo(PrjArchive d) {
+        DocVo vo = new DocVo();
+        vo.setId(d.getId());
+        vo.setProjectId(d.getProjectId());
+        vo.setCategory(d.getCategory());
+        vo.setCategoryLabel(PrjConstants.docCategoryLabel(d.getCategory()));
+        vo.setFileName(d.getFileName());
+        vo.setFilePath(d.getFilePath());
+        vo.setFileSize(d.getFileSize());
+        vo.setRequiredFlag(d.getRequiredFlag());
+        vo.setRemark(d.getRemark());
+        vo.setCreatedAt(d.getCreatedAt());
+        return vo;
+    }
+
+    /** 必备资料类别的 SQL IN 列表（值来自常量，不含外部输入） */
+    private static String requiredCategorySql() {
+        return PrjConstants.REQUIRED_CATEGORIES.stream()
+                .map(c -> "'" + c + "'")
+                .collect(Collectors.joining(","));
+    }
+
+    private static String joinPaths(List<String> paths) {
+        if (paths == null || paths.isEmpty()) {
+            return null;
+        }
+        return paths.stream().filter(StringUtils::hasText).distinct()
+                .collect(Collectors.joining(","));
+    }
+
+    private static List<String> splitPaths(String joined) {
+        if (!StringUtils.hasText(joined)) {
+            return new ArrayList<>();
+        }
+        return new ArrayList<>(new LinkedHashSet<>(List.of(joined.split(","))));
+    }
+
+    private static String nvl(String s) {
+        return StringUtils.hasText(s) ? s : "/";
+    }
+
+    private static String safe(String s) {
+        if (!StringUtils.hasText(s)) {
+            return "未命名";
+        }
+        return s.replaceAll("[\\\\/:*?\"<>|]", "_");
+    }
+}
