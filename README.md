@@ -220,8 +220,24 @@ npm config set registry https://registry.npmmirror.com
 
 **演示数据怎么办（两条路，二选一）**
 
-1. **从老机器整库拷**（最省事，推荐）：停掉服务后把 `~/pm-data/db/pmdb.mv.db`（约 11 MB，H2 单文件库，运行中拷会不一致）拷到新机器同一路径 `~/pm-data/db/`，启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目。
+1. **直接用仓库里的演示包**（推荐）：`deploy/demo-data/pm-data-demo.tar.gz`（1.2 MB，含 H2 库 + 归档文件 + 附件，2026-12-03 打包）
+   ```bash
+   tar xzf deploy/demo-data/pm-data-demo.tar.gz
+   mkdir -p ~/pm-data && cp -r pm-data-demo/db pm-data-demo/archive pm-data-demo/attachment ~/pm-data/
+   ```
+   启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目；账号 `admin / Admin@123`。详见 `deploy/demo-data/README.md`。
 2. **从空库开始**：直接启动即可，`schema-h2.sql` 会自动建表并写入 `admin / Admin@123`（管理密码 `Manage@123`），只是没有演示数据，页面是空的。
+
+> 覆盖前务必先停服（H2 是单文件库）；只拷 `db` 不拷 `archive`/`attachment` 的话，页面能打开但下载与预览会 404。
+
+**环境变量（这次已入库）**：仓库根有 `.env`（本地开发默认值：`BACK_PORT` / `WEB_PORT` / `JAVA_OPTS`，**不含任何密钥**）与 `.env.example`（完整模板，含直跑 jar 与生产部署用到的 `PM_*` 变量说明），前端另有 `pm-web/.env.example`。`deploy/dev/start-dev.sh` 会自动加载 `.env`，所以改端口不用改代码：
+
+```bash
+cp .env.example .env      # 首次；改 BACK_PORT=8081 之类
+./deploy/dev/start-dev.sh # 会打印「已加载 .env」
+```
+
+真实口令一律写 `.env.local`（已被 `.gitignore` 忽略），不要写进 `.env`。
 
 **克隆后自检（3 条命令）**
 
