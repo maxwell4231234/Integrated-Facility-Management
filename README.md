@@ -38,7 +38,7 @@
 │       ├── contract/                 合同台账（到期提醒、终止、关联项目、扫描件）
 │       ├── project/                  工程台账（进度上报与历史、施工资料、逾期提醒）
 │       ├── doc/                      作业文件（台账 + 版本 + 发布归档 + 在线预览）
-│       └── equipment/assets/         设备台账（位置/分类树 + 一物一码建档 + 技术参数 + 履历 + 状态调拨 + 反推）
+│       └── equipment/assets/         设备台账（位置/分类管理 + 一物一码建档 + 技术参数 + 履历 + 状态调拨）
 ├── sql/01-schema-mysql.sql           生产建库脚本（MySQL 8）
 ├── deploy/                           部署套件（详见 deploy/README-Win10部署.md）
 │   ├── windows/                      .wslconfig / 环境体检 / 端口转发 / 开机任务 / 压缩磁盘
@@ -122,18 +122,19 @@
 
 | 表 | 说明 | 关键字段 |
 | --- | --- | --- |
-| `prj_project` | 工程台账 | `project_no`(`GC-2026-001`，唯一且**不可复用**)、`name`、`project_type`(`RENOVATE`/`REPAIR`/`NEWBUILD`/`SUPPORT`)、`contractor`、`owner`/`owner_phone`、`amount`、`start_date`/`plan_end_date`/`actual_end_date`、`progress`(0-100)、`status`(`PLANNING`/`DOING`/`PAUSED`/`DONE`)、`last_report_date`、`remark` |
+| `prj_project` | 工程台账 | `project_no`(`GC-2026-001`，唯一且**不可复用**)、`name`、`project_type`(`RENOVATE`/`REPAIR`/`NEWBUILD`/`SUPPORT`)、`contractor`、`owner`/`owner_phone`、`amount`、`start_date`/`plan_end_date`/`actual_end_date`、`progress`(0-100)、`status`(`PLANNING`/`BIDDING`/`PREPARING`/`DOING`/`DONE`/`ACCEPTED`)、`last_report_date`、`remark` |
 | `prj_progress` | 进度上报流水 | `project_id`、`report_date`、`progress`、`note`、`photo_paths`(逗号分隔)、`submitted_by`、`rollback_flag`/`rollback_reason` |
-| `prj_archive` | 施工资料 | `project_id`、`category`(`SCHEME`/`HIDDEN`/`COMPLETION`/`DRAWING`/`OTHER`)、`file_name`/`file_path`/`file_size`、`required_flag`、`remark` |
+| `prj_archive` | 施工资料 | `project_id`、`category`(`SCHEME`/`HIDDEN`/`COMPLETION`/`DRAWING`/`OTHER`/`BOQ`)、`file_name`/`file_path`/`file_size`、`required_flag`、`remark` |
 
-- **`DONE` 只能由进度 100 触发**：手工只能切「待开工 / 施工中 / 暂停」；已完工要退回必须走「进度回退（管理密码 + 原因）」，回退时自动回「施工中」并清空实际完工日。
+- **状态六态**：规划中 / 招标中 / 准备中 / 施工中 / 已完工 / 已验收，终态 = `CLOSED_STATUSES`(`DONE`+`ACCEPTED`)。进度到 100% 自动置「已完工」，回退到 100% 以下自动回「施工中」并清空实际完工日；手工改成终态时**自动补一条 100% 进度记录**，不会出现「已验收 20%」；终态不能直接改回前置态，提示走「进度回退（管理密码）」。（旧 `PAUSED` 已取消，存量归到 `DOING`，见 `sql/04-project-status-and-boq.sql`）
 - **进度只能递增**：小于当前值返回 `1009` 并提示改走「进度调整」；调整落 `rollback_flag=1` 与原因，历史时间线标黄。
 - **每次上报都归档，`version_no` = 上报次数**，天然连续 1..N；归档 `object_id` 用工程 id，可按工程回看历史版本（`/api/system/archives?module=project&objectType=prj_project&objectId=<id>`）。
-- **逾期 / 超期未上报都是实时算的派生字段**：`plan_end_date` 已过且未完工 = 逾期；距上次上报（从未上报按开工日 / 创建日）超过 15 天 = 超期未上报。两者进概览与门户工程预警。
+- **逾期 / 超期未上报都是实时算的派生字段**：`plan_end_date` 已过且未结项 = 逾期；距上次上报（从未上报按开工日 / 创建日）超过 15 天 = 超期未上报。两者进概览与门户工程预警。
 - **资料完整性四处同源**：列表「缺 N 项」、缺口清单、概览 `docGap`、列表 `docGap=1` 筛选，全部按「已具备的必备类别数 < 4」计算。
+- **工程清单（`BOQ`）单独一档**：不参与资料完整性判定，在工程详情里可多选上传、预览、下载、删除。
 - **照片挂进度、资料挂工程**：照片读取校验归属（跨工程 `1006`），资料跨工程读取 `1008`。
 - 归档五个触发点：新建 / 变更 / 进度上报 / 进度回退 / 导出，文件名 `工程施工_<编号>_<名称>_<日期>_<序号>.xlsx`。
-- 回归脚本：`PM_API=http://127.0.0.1:18183/api node deploy/dev/smoke-project.mjs`（**108 项断言**；自建自清，脚本自带极简 docx 生成器用于验证 Office 预览链路）。
+- 回归脚本：`PM_API=http://127.0.0.1:18183/api node deploy/dev/smoke-project.mjs`（**114 项断言**，含六状态流转与工程清单上传下载；自建自清，脚本自带极简 docx 生成器用于验证 Office 预览链路）。
 
 ## 四、本地运行
 
@@ -236,11 +237,12 @@ docker compose up -d
 
 | 能力 | 说明 |
 | --- | --- |
-| 工程台账 | 5 张统计卡（工程总数 / 施工中 / 已完工 / 逾期未完工 / 资料不全）；筛选（关键字、类型、状态、计划完工区间、只看逾期、只看资料不全）；行内显示施工区间 + 逾期或剩余天数、进度条、资料「齐全 / 缺 N 项」、最近上报距今天数；新增 / 编辑 / 删除 |
+| 工程台账 | 5 张统计卡（工程总数 / 施工中 / 已完工·已验收 / 逾期未完工 / 资料不全）+ 状态分布条（六态计数，点一下按该状态筛选）；筛选（关键字、类型、状态、计划完工区间、只看逾期、只看资料不全）；行内显示施工区间 + 逾期或剩余天数、进度条、资料「齐全 / 缺 N 项」、最近上报距今天数；新增 / 编辑 / 删除 |
 | 进度上报 | 日期 + 进度 + 说明 + 多张现场照片；进度只能递增，100% 自动结项并写实际完工日；提交即刷新台账与概览 |
 | 进度回退 | 管理密码 + 原因必填；已完工回退自动回到「施工中」并清空完工日；历史时间线标黄并展示原因 |
 | 进度历史 | 时间线按上报日倒序，带照片缩略图与上报人，点图可放大预览 |
 | 施工资料 | 按 5 类归档上传（其中 4 类必备），缺口提示可定位到具体类别；图片 / PDF 内联预览，Office 走 soffice 转 PDF；下载、删除 |
+| 工程清单 | 工程详情底部独立区块，可一次选多个文件上传（Excel / PDF / Word / 压缩包）、预览、下载、删除；不参与资料完整性判定 |
 | 逾期提醒 | 逾期与超期未上报实时算，进概览计数与「工程预警」清单，门户可直接「去处理」 |
 | 归档与导出 | 新建 / 变更 / 每次上报 / 回退 / 导出五类归档，版本号连续；台账导出 16 列 xlsx |
 
@@ -264,7 +266,7 @@ docker compose up -d
 | 技术参数 | 分类配置参数模板（JSON），建档自动展开空行，录入后存 `eqp_param` |
 | 状态机 | 库存 / 在用 / 维修中 / 闲置 / 停用 / 报废；报废需管理密码 + 原因，自动停用关联维保项目 |
 | 维保履历 | 建档 / 编辑 / 状态变更 / 调拨 / 报废 / 删除写履历，字段级快照 + 人读摘要 |
-| 维保联动 | 设备详情反查关联维保项目与实施情况；「从维保项目反推」批量建档（dryRun 预演 + 确认落库） |
+| 维保联动 | 设备详情反查关联维保项目与实施情况（后端保留 `POST /assets/derive` 反推接口，页面入口已按需求移除） |
 | 导入导出 | 模板带示例行，按编号判重可覆盖，分类 / 位置不存在自动创建；台账导出 xlsx |
 | 二维码标签 | 打印标签（名称+编号+二维码+位置），打印后回写时间（仅身份标签，不做扫码巡检） |
 
@@ -301,12 +303,12 @@ docker compose up -d
 | 合同 · 终止（原因必填） | `docs/screenshot-contract-terminate.png` |
 | 合同 · 关联维保项目抽屉 | `docs/screenshot-contract-relate.png` |
 | 合同 · 详情抽屉 | `docs/screenshot-contract-detail.png` |
-| 工程台账 | `docs/screenshot-project-list.png` |
+| 工程台账（六状态 + 状态分布条） | `docs/screenshot-project-list.png` |
 | 工程 · 新增弹窗 | `docs/screenshot-project-form.png` |
 | 工程 · 上报进度（含现场照片） | `docs/screenshot-project-progress.png` |
 | 工程 · 进度历史时间线 | `docs/screenshot-project-history.png` |
 | 工程 · 施工资料抽屉 | `docs/screenshot-project-docs.png` |
-| 工程 · 详情抽屉 | `docs/screenshot-project-detail.png` |
+| 工程 · 详情抽屉（含工程清单上传下载） | `docs/screenshot-project-detail.png` |
 | 门户 · 工程预警（逾期 / 长期未上报） | `docs/screenshot-project-portal.png` |
 | 作业文件台账 | `docs/screenshot-doc-list.png` |
 | 作业文件 · 新增弹窗 | `docs/screenshot-doc-form.png` |
@@ -317,7 +319,8 @@ docker compose up -d
 | 设备台账 | `docs/screenshot-equipment-assets.png` |
 | 设备 · 详情抽屉 | `docs/screenshot-equipment-detail.png` |
 | 设备 · 新增 / 编辑弹窗 | `docs/screenshot-equipment-form.png` |
-| 设备 · 从维保项目反推（预演） | `docs/screenshot-equipment-derive.png` |
+| 设备 · 位置管理（增删改） | `docs/screenshot-equipment-location.png` |
+| 设备 · 分类管理（增删改） | `docs/screenshot-equipment-category.png` |
 | 总门户 | `docs/screenshot-portal.png` |
 
 ## 八、与实施文档的偏差说明（均为有意决策）

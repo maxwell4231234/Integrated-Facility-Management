@@ -114,7 +114,7 @@ public class PrjProjectService {
 
         // 逾期：计划完工日已过且未完工（等价于 PrjConstants.overdue 的 SQL 版）
         if (Boolean.TRUE.equals(q.getOverdue())) {
-            w.ne(PrjProject::getStatus, PrjConstants.STATUS_DONE)
+            w.notIn(PrjProject::getStatus, PrjConstants.CLOSED_STATUSES)
                     .isNotNull(PrjProject::getPlanEndDate)
                     .lt(PrjProject::getPlanEndDate, today);
         }
@@ -173,7 +173,9 @@ public class PrjProjectService {
         int progress = req.getProgress() == null ? 0 : req.getProgress();
         p.setProgress(progress);
         p.setStatus(resolveStatus(req.getStatus(), progress, null));
-        if (PrjConstants.STATUS_DONE.equals(p.getStatus())) {
+        if (PrjConstants.isClosed(p.getStatus())) {
+            // 建档即为已完工 / 已验收：进度按 100% 落，避免「已验收 0%」
+            p.setProgress(100);
             p.setActualEndDate(req.getPlanEndDate() == null ? LocalDate.now() : p.getActualEndDate());
         }
         projectMapper.insert(p);
@@ -191,22 +193,50 @@ public class PrjProjectService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(p)).get(0), 4000));
         AuditContext.setTargetId(id);
 
-        // 已完工的工程不能直接把状态改回进行中：必须先回退进度，保证 progress 与 status 一致
+        // 已完工 / 已验收的工程不能直接把状态改回进行中：必须先回退进度，保证 progress 与 status 一致
         String wanted = req.getStatus();
-        if (PrjConstants.STATUS_DONE.equals(p.getStatus())
-                && StringUtils.hasText(wanted) && !PrjConstants.STATUS_DONE.equals(wanted)) {
-            throw BizException.conflict("工程已完工，如需回到施工中请先做进度回退（需管理密码）");
+        if (PrjConstants.isClosed(p.getStatus()) && StringUtils.hasText(wanted) && !PrjConstants.isClosed(wanted)) {
+            throw BizException.conflict("工程已完工或已验收，如需回到施工中请先做进度回退（需管理密码）");
         }
         apply(p, req);
         p.setProjectNo(no);
-        if (StringUtils.hasText(wanted) && !PrjConstants.STATUS_DONE.equals(wanted)) {
+        if (StringUtils.hasText(wanted)) {
             if (!PrjConstants.MANUAL_STATUSES.contains(wanted)) {
                 throw BizException.param("状态不合法：" + wanted);
             }
+            // 手工标记已完工 / 已验收：进度必须同步到 100%，否则台账会出现「已验收 20%」的矛盾数据
+            int cur = p.getProgress() == null ? 0 : p.getProgress();
+            if (PrjConstants.isClosed(wanted) && cur < 100) {
+                closeByHand(p, id, wanted);
+            }
             p.setStatus(wanted);
+            if (PrjConstants.isClosed(wanted) && p.getActualEndDate() == null) {
+                p.setActualEndDate(LocalDate.now());
+            }
         }
         projectMapper.updateById(p);
         archiveQuietly(id, "update");
+    }
+
+    /** 手工结项：补一条 100% 的进度记录，保持「progress = 最近一次上报进度」的口径 */
+    private void closeByHand(PrjProject p, Long id, String wanted) {
+        LocalDate date = LocalDate.now();
+        PrjProgress r = new PrjProgress();
+        r.setProjectId(id);
+        r.setReportDate(date);
+        r.setProgress(100);
+        r.setNote("状态手工改为「" + PrjConstants.statusLabel(wanted) + "」，进度自动置 100%");
+        r.setSubmittedBy(p.getOwner());
+        r.setRollbackFlag(0);
+        progressMapper.insert(r);
+        p.setProgress(100);
+        if (p.getStartDate() == null) {
+            p.setStartDate(date);
+        }
+        if (p.getActualEndDate() == null) {
+            p.setActualEndDate(date);
+        }
+        p.setLastReportDate(date);
     }
 
     @Transactional
@@ -347,16 +377,17 @@ public class PrjProjectService {
             }
             return;
         }
-        // 进度不足 100：已完工的要退回施工中（只有回退操作会走到这里）
-        if (PrjConstants.STATUS_DONE.equals(p.getStatus())) {
+        // 进度不足 100：已完工 / 已验收的要退回施工中（只有回退操作会走到这里）
+        if (PrjConstants.isClosed(p.getStatus())) {
             if (!rollback) {
-                throw BizException.conflict("工程已完工，进度只能保持 100%");
+                throw BizException.conflict("工程已完工或已验收，进度只能保持 100%");
             }
             p.setStatus(PrjConstants.STATUS_DOING);
             p.setActualEndDate(null);
             return;
         }
-        if (PrjConstants.STATUS_PLANNING.equals(p.getStatus()) && progress > 0) {
+        // 规划中 / 招标中 / 准备中，一旦有进度就进入施工中
+        if (PrjConstants.isPreStart(p.getStatus()) && progress > 0) {
             p.setStatus(PrjConstants.STATUS_DOING);
         }
         if (p.getStartDate() == null && progress > 0) {
@@ -456,7 +487,8 @@ public class PrjProjectService {
         DashboardVo vo = new DashboardVo();
         vo.setTotal(all.size());
 
-        long planning = 0, doing = 0, paused = 0, done = 0, overdue = 0, stale = 0, docGap = 0;
+        long planning = 0, bidding = 0, preparing = 0, doing = 0, done = 0, accepted = 0,
+                overdue = 0, stale = 0, docGap = 0;
         int progressSum = 0, openCount = 0;
         BigDecimal amountTotal = BigDecimal.ZERO, amountOpen = BigDecimal.ZERO;
         Map<String, DashboardVo.TypeStat> typeMap = new LinkedHashMap<>();
@@ -467,11 +499,13 @@ public class PrjProjectService {
             amountTotal = amountTotal.add(amt);
             switch (p.getStatus() == null ? "" : p.getStatus()) {
                 case PrjConstants.STATUS_PLANNING -> planning++;
-                case PrjConstants.STATUS_PAUSED -> paused++;
+                case PrjConstants.STATUS_BIDDING -> bidding++;
+                case PrjConstants.STATUS_PREPARING -> preparing++;
                 case PrjConstants.STATUS_DONE -> done++;
+                case PrjConstants.STATUS_ACCEPTED -> accepted++;
                 default -> doing++;
             }
-            boolean isDone = PrjConstants.STATUS_DONE.equals(p.getStatus());
+            boolean isDone = PrjConstants.isClosed(p.getStatus());
             if (!isDone) {
                 openCount++;
                 progressSum += p.getProgress() == null ? 0 : p.getProgress();
@@ -496,9 +530,11 @@ public class PrjProjectService {
         }
 
         vo.setPlanning(planning);
+        vo.setBidding(bidding);
+        vo.setPreparing(preparing);
         vo.setDoing(doing);
-        vo.setPaused(paused);
         vo.setDone(done);
+        vo.setAccepted(accepted);
         vo.setOverdue(overdue);
         vo.setStale(stale);
         vo.setDocGap(docGap);

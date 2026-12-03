@@ -6,7 +6,8 @@
         <span class="sub">位置 / 分类树 → 一物一码建档 → 技术参数 → 维保履历 → 状态与调拨</span>
       </div>
       <div class="head-right">
-        <el-button @click="openDerive" v-if="canManage">从维保项目反推</el-button>
+        <el-button v-if="canManage" @click="locDrawerVisible = true">位置管理</el-button>
+        <el-button v-if="canManage" @click="catDrawerVisible = true">分类管理</el-button>
         <el-button @click="openImport" v-if="canImport">导入</el-button>
         <el-button @click="downloadTemplate" v-if="canImport">模板</el-button>
         <el-button @click="onExport" v-if="canExport">导出</el-button>
@@ -44,19 +45,13 @@
     </div>
 
     <div class="body">
-      <!-- 左侧树 -->
+      <!-- 左侧树（浏览筛选） -->
       <div class="side">
         <el-radio-group v-model="treeMode" size="small" class="tree-mode" @change="onTreeModeChange">
-          <el-radio-button value="location">位置</el-radio-button>
-          <el-radio-button value="category">分类</el-radio-button>
+          <el-radio-button value="location">按位置</el-radio-button>
+          <el-radio-button value="category">按分类</el-radio-button>
         </el-radio-group>
-        <div class="side-tools">
-          <el-input v-model="treeKeyword" placeholder="过滤节点" clearable size="small" style="margin-bottom: 6px" />
-          <div class="tree-ops" v-if="canManage">
-            <el-button link size="small" type="primary" @click="openLocForm(null)">+ 位置</el-button>
-            <el-button link size="small" type="primary" @click="openCatForm(null)">+ 分类</el-button>
-          </div>
-        </div>
+        <el-input v-model="treeKeyword" placeholder="过滤节点" clearable size="small" style="margin-bottom: 6px" />
         <el-tree
           ref="treeRef"
           :data="treeData"
@@ -100,49 +95,42 @@
         </div>
 
         <el-table :data="rows" v-loading="loading" size="small" border class="tbl"
-                  :row-class-name="rowClass" empty-text="暂无设备，点右上角新增或从维保项目反推">
-          <el-table-column prop="eqpNo" label="设备编号" width="132" show-overflow-tooltip />
-          <el-table-column label="设备名称" min-width="172">
+                  :row-class-name="rowClass" empty-text="暂无设备，点右上角「新增设备」">
+          <el-table-column prop="eqpNo" label="设备编号" width="136" show-overflow-tooltip />
+          <el-table-column label="设备名称" min-width="156">
             <template #default="{ row }">
-              <div class="nm">{{ row.name }}</div>
-              <div class="ct">{{ row.brand || '' }} {{ row.model || '' }}</div>
+              <div class="nm">
+                <el-tag v-if="row.critical === 'A'" size="small" type="danger" effect="dark" class="lv">A</el-tag>
+                <el-tag v-else-if="row.critical === 'B'" size="small" type="warning" effect="plain" class="lv">B</el-tag>
+                <el-tag v-else size="small" type="info" effect="plain" class="lv">C</el-tag>
+                <span>{{ row.name }}</span>
+              </div>
+              <div v-if="row.assetNo" class="ct">资产号 {{ row.assetNo }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="categoryName" label="分类" width="130" show-overflow-tooltip />
-          <el-table-column label="所属系统" width="108">
+          <el-table-column label="分类 / 系统" width="124">
             <template #default="{ row }">
-              <el-tag size="small" effect="plain">{{ row.systemLabel }}</el-tag>
+              <div class="nm">{{ row.categoryName }}</div>
+              <div class="ct">{{ row.systemLabel }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="位置" min-width="176">
+          <el-table-column prop="brand" label="品牌" width="86" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.brand || '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="model" label="规格型号" width="106" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.model || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="位置" min-width="126">
             <template #default="{ row }">
               <div class="loc">{{ row.locationPath || row.locationName }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="82" align="center">
+          <el-table-column label="状态" width="76" align="center">
             <template #default="{ row }">
               <el-tag size="small" :type="statusTag(row.status)" effect="plain">{{ row.statusLabel }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="等级" width="66" align="center">
-            <template #default="{ row }">
-              <el-tag v-if="row.critical === 'A'" size="small" type="danger" effect="dark">A</el-tag>
-              <el-tag v-else-if="row.critical === 'B'" size="small" type="warning" effect="plain">B</el-tag>
-              <el-tag v-else size="small" type="info" effect="plain">C</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="维保" width="76" align="center">
-            <template #default="{ row }">
-              <span class="mnt-num" :class="{ over: row.overdueMaint }">{{ row.mntCount || 0 }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="质保" width="92" align="center">
-            <template #default="{ row }">
-              <span v-if="row.warrantyDays === null || row.warrantyDays === undefined" class="muted">—</span>
-              <span v-else :class="warrantyClass(row.warrantyDays)">{{ warrantyText(row.warrantyDays) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="196" fixed="right">
+          <el-table-column label="操作" width="166" fixed="right">
             <template #default="{ row }">
               <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
@@ -358,37 +346,6 @@
       </div>
     </el-dialog>
 
-    <!-- 反推 -->
-    <el-dialog v-model="deriveVisible" title="从维保项目反推设备" width="680px" destroy-on-close>
-      <el-alert type="info" :closable="false" show-icon
-                title="从维保项目名称解析出设备：同「系统 + 设备名」复用同一台，未关联项目的优先。先预演看清单，再确认落库。"
-                style="margin-bottom: 10px" />
-      <div class="derive-opts">
-        <el-checkbox v-model="deriveOnlyUnlinked">仅处理未关联设备的维保项目</el-checkbox>
-      </div>
-      <div v-if="deriveResult" class="derive-result">
-        <el-divider content-position="left">{{ deriveResult.dryRun ? '预演结果（未落库）' : '落库结果' }}</el-divider>
-        <div class="result-line">识别 {{ deriveResult.total }} · 新建 {{ deriveResult.created }} · 关联 {{ deriveResult.linked }} · 跳过 {{ deriveResult.skipped }} · 失败 {{ deriveResult.failed }}</div>
-        <el-table v-if="deriveResult.rows?.length" :data="deriveResult.rows" size="small" border style="margin-top: 8px" max-height="320">
-          <el-table-column prop="parsedName" label="识别设备" min-width="120" />
-          <el-table-column prop="parsedSystem" label="系统" width="90" />
-          <el-table-column prop="itemName" label="来源维保项目" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="statusLabel" label="动作" width="86" align="center">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 'MATCH' ? 'success' : (row.status === 'SKIPPED' || row.status === 'FAIL' ? 'danger' : 'info')">
-                {{ row.statusLabel }}
-              </el-tag>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-      <template #footer>
-        <el-button @click="deriveVisible = false">关闭</el-button>
-        <el-button :loading="deriving" @click="onDerive(true)">预演</el-button>
-        <el-button v-if="deriveResult && deriveResult.total" type="primary" :loading="deriving" @click="onDerive(false)">确认落库</el-button>
-      </template>
-    </el-dialog>
-
     <!-- 二维码标签打印 -->
     <el-dialog v-model="qrVisible" title="二维码标签" width="720px" destroy-on-close>
       <div class="qr-grid">
@@ -493,84 +450,11 @@
       </div>
     </el-drawer>
 
-    <!-- 位置 / 分类 树管理抽屉 -->
-    <el-drawer v-model="treeManageVisible" :title="treeManageTitle" size="560px" destroy-on-close>
-      <div class="tm-tools">
-        <el-input v-model="tmKeyword" placeholder="过滤节点" clearable size="small" style="width: 180px" />
-      </div>
-      <el-tree :data="tmTreeData" :props="treeProps" node-key="id" default-expand-all highlight-current
-               :filter-node-method="filterNode" @node-click="onTmNodeClick" class="tm-tree">
-        <template #default="{ data }">
-          <span class="tree-node">
-            <span class="node-name">{{ data.name }}</span>
-            <span class="node-count">{{ data.assetCount || 0 }}</span>
-            <span class="node-ops" @click.stop>
-              <el-button link size="small" type="primary" @click="openTmForm('child', data)">+子</el-button>
-              <el-button link size="small" @click="openTmForm('edit', data)">编辑</el-button>
-              <el-button link size="small" type="danger" @click="deleteTmNode(data)">删除</el-button>
-            </span>
-          </span>
-        </template>
-      </el-tree>
-      <template #footer>
-        <el-button @click="treeManageVisible = false">关闭</el-button>
-        <el-button type="primary" @click="openTmForm('root', null)">新增根节点</el-button>
-      </template>
-    </el-drawer>
+    <!-- 位置管理（独立抽屉，增删改） -->
+    <TreeManageDrawer v-model="locDrawerVisible" type="location" :dict="dict" @changed="onTreeDataChanged" />
 
-    <!-- 位置 / 分类 表单 -->
-    <el-dialog v-model="tmFormVisible" :title="tmFormTitle" width="520px" destroy-on-close>
-      <el-form ref="tmFormRef" :model="tmForm" :rules="tmRules" label-width="92px">
-        <el-form-item label="编码" prop="code">
-          <el-input v-model="tmForm.code" placeholder="如 CHILL / A-B1" clearable />
-        </el-form-item>
-        <el-form-item label="名称" prop="name">
-          <el-input v-model="tmForm.name" clearable />
-        </el-form-item>
-        <el-form-item v-if="treeMode === 'location'" label="层级">
-          <el-select v-model="tmForm.level" style="width: 100%">
-            <el-option v-for="l in dict.levels" :key="l.value" :label="l.label" :value="l.value" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="treeMode === 'category'" label="所属系统">
-          <el-select v-model="tmForm.system" clearable style="width: 100%">
-            <el-option v-for="s in dict.systems" :key="s.value" :label="s.label" :value="s.value" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="treeMode === 'category'" label="编号前缀">
-          <el-input v-model="tmForm.abbr" placeholder="留空按系统缩写" clearable />
-        </el-form-item>
-        <div class="grid2" v-if="treeMode === 'category'">
-          <el-form-item label="建议周期">
-            <el-select v-model="tmForm.defaultCycle" clearable style="width: 100%">
-              <el-option v-for="c in dict.cycles" :key="c.value" :label="c.label" :value="c.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="执行方式">
-            <el-select v-model="tmForm.defaultMode" clearable style="width: 100%">
-              <el-option v-for="m in dict.modes" :key="m.value" :label="m.label" :value="m.value" />
-            </el-select>
-          </el-form-item>
-        </div>
-        <el-form-item v-if="treeMode === 'location'" label="负责人">
-          <el-input v-model="tmForm.manager" clearable />
-        </el-form-item>
-        <el-form-item label="排序">
-          <el-input-number v-model="tmForm.sort" :min="0" controls-position="right" style="width: 140px" />
-        </el-form-item>
-        <el-form-item v-if="treeMode === 'category'" label="参数模板">
-          <el-input v-model="tmForm.paramTemplate" type="textarea" :rows="3"
-                    placeholder='JSON 数组，如 [{"code":"cooling","name":"制冷量","unit":"kW"}]' />
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="tmForm.remark" type="textarea" :rows="2" maxlength="500" show-word-limit />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="tmFormVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="onSaveTm">保存</el-button>
-      </template>
-    </el-dialog>
+    <!-- 分类管理（独立抽屉，增删改） -->
+    <TreeManageDrawer v-model="catDrawerVisible" type="category" :dict="dict" @changed="onTreeDataChanged" />
 
     <!-- 附件预览 -->
     <el-dialog v-model="previewVisible" :title="previewTitle" width="920px" destroy-on-close @closed="closePreview">
@@ -586,6 +470,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Plus, Search, UploadFilled } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import * as api from '@/api/equipment'
+import TreeManageDrawer from './TreeManageDrawer.vue'
 
 const userStore = useUserStore()
 const canManage = computed(() => userStore.hasPerm('equipment', 'manage'))
@@ -661,17 +546,6 @@ function statusTag(s) {
 function rowClass({ row }) {
   if (row.active === 0) return 'row-scrapped'
   if (row.status === 'REPAIR') return 'row-repair'
-  return ''
-}
-
-function warrantyText(d) {
-  if (d < 0) return `过期 ${-d} 天`
-  if (d === 0) return '今天到期'
-  return `剩 ${d} 天`
-}
-function warrantyClass(d) {
-  if (d < 0) return 'red'
-  if (d <= 30) return 'orange'
   return ''
 }
 
@@ -925,33 +799,6 @@ async function onImportUpload({ file }) {
   }
 }
 
-// ---------------------------------------------------------------- 反推
-const deriveVisible = ref(false)
-const deriving = ref(false)
-const deriveOnlyUnlinked = ref(true)
-const deriveResult = ref(null)
-const deriveDryRun = ref(true)
-
-function openDerive() {
-  deriveResult.value = null
-  deriveDryRun.value = true
-  deriveVisible.value = true
-}
-
-async function onDerive(dryRun) {
-  deriving.value = true
-  try {
-    deriveResult.value = await api.assetDerive({ dryRun, onlyUnlinked: deriveOnlyUnlinked.value })
-    deriveDryRun.value = dryRun
-    if (!dryRun) {
-      ElMessage.success(`反推完成：新建 ${deriveResult.value.created}，关联 ${deriveResult.value.linked}`)
-      await Promise.all([load(), loadStats(), loadTree()])
-    }
-  } finally {
-    deriving.value = false
-  }
-}
-
 // ---------------------------------------------------------------- 二维码
 const qrVisible = ref(false)
 const qrRows = ref([])
@@ -1040,105 +887,15 @@ async function onAttachUpload({ file }) {
   } catch (e) { /* 错误已在 request 层提示 */ }
 }
 
-// ---------------------------------------------------------------- 树管理
-const treeManageVisible = ref(false)
-const treeManageTitle = ref('')
-const tmKeyword = ref('')
-const tmTreeData = ref([])
-const tmFormVisible = ref(false)
-const tmFormRef = ref()
-const tmFormTitle = ref('')
-const tmForm = reactive({
-  id: null, code: '', name: '', parentId: null, level: 'ROOM', manager: '',
-  sort: 100, active: 1, remark: '', system: null, abbr: '', defaultCycle: null,
-  defaultMode: null, paramTemplate: ''
-})
-const tmRules = {
-  code: [{ required: true, message: '请填写编码', trigger: 'blur' }],
-  name: [{ required: true, message: '请填写名称', trigger: 'blur' }]
-}
+// ---------------------------------------------------------------- 位置 / 分类管理抽屉
+const locDrawerVisible = ref(false)
+const catDrawerVisible = ref(false)
 
-async function openLocForm(node) {
-  await switchTreeManage('location')
-  openTmForm(node ? 'edit' : 'root', node)
-}
-
-async function openCatForm(node) {
-  await switchTreeManage('category')
-  openTmForm(node ? 'edit' : 'root', node)
-}
-
-async function switchTreeManage(mode) {
-  const prev = treeMode.value
-  treeMode.value = mode
+/** 抽屉里增删改后：刷新左侧浏览树 + 列表（设备的位置/分类名可能变） */
+async function onTreeDataChanged() {
   await loadTree()
-  tmTreeData.value = treeData.value
-  treeMode.value = prev
+  await Promise.all([load(), loadStats()])
 }
-
-function openTmForm(mode, node) {
-  tmFormTitle.value = mode === 'root' ? `新增${treeMode.value === 'location' ? '位置' : '分类'}` : `编辑${treeMode.value === 'location' ? '位置' : '分类'}`
-  if (mode === 'edit' && node) {
-    Object.assign(tmForm, {
-      id: node.id, code: node.code || '', name: node.name,
-      parentId: node.parentId || null,
-      level: node.level || 'ROOM', manager: node.manager || '',
-      sort: node.sort ?? 100, active: node.active ?? 1, remark: node.remark || '',
-      system: node.system || null, abbr: node.abbr || '',
-      defaultCycle: node.defaultCycle || null, defaultMode: node.defaultMode || null,
-      paramTemplate: node.paramTemplate || ''
-    })
-  } else {
-    Object.assign(tmForm, {
-      id: null, code: '', name: '',
-      parentId: mode === 'child' ? node.id : null,
-      level: 'ROOM', manager: '', sort: 100, active: 1, remark: '',
-      system: null, abbr: '', defaultCycle: null, defaultMode: null, paramTemplate: ''
-    })
-  }
-  tmFormVisible.value = true
-}
-
-async function onSaveTm() {
-  await tmFormRef.value.validate()
-  saving.value = true
-  try {
-    const isLoc = treeMode.value === 'location'
-    const payload = isLoc
-      ? { code: tmForm.code, name: tmForm.name, parentId: tmForm.parentId, level: tmForm.level, manager: tmForm.manager, sort: tmForm.sort, active: tmForm.active, remark: tmForm.remark }
-      : { code: tmForm.code, name: tmForm.name, parentId: tmForm.parentId, system: tmForm.system, abbr: tmForm.abbr, defaultCycle: tmForm.defaultCycle, defaultMode: tmForm.defaultMode, paramTemplate: tmForm.paramTemplate, sort: tmForm.sort, active: tmForm.active, remark: tmForm.remark }
-    if (tmForm.id) {
-      await (isLoc ? api.locationUpdate(tmForm.id, payload) : api.categoryUpdate(tmForm.id, payload))
-      ElMessage.success('已更新')
-    } else {
-      await (isLoc ? api.locationCreate(payload) : api.categoryCreate(payload))
-      ElMessage.success('已创建')
-    }
-    tmFormVisible.value = false
-    await loadTree()
-    tmTreeData.value = treeData.value
-  } finally {
-    saving.value = false
-  }
-}
-
-async function deleteTmNode(node) {
-  const isLoc = treeMode.value === 'location'
-  await ElMessageBox.confirm(
-    `确定删除${isLoc ? '位置' : '分类'}「${node.name}」？${node.assetCount ? `其下挂有 ${node.assetCount} 台设备，请先处理。` : ''}`,
-    '删除节点', { type: 'warning', confirmButtonText: '删除' })
-  await (isLoc ? api.locationDelete(node.id) : api.categoryDelete(node.id))
-  ElMessage.success('已删除')
-  await loadTree()
-  tmTreeData.value = treeData.value
-}
-
-watch(tmKeyword, (v) => {
-  // 简单过滤：重建树用前端过滤，这里借助 el-tree 的 filter 需 ref，简化处理为不实时过滤
-})
-
-function onTmNodeClick() { /* 树管理里点击不跳转 */ }
-
 async function ensureOptions() {
   if (!locOptions.value.length) locOptions.value = await api.locationTree()
   if (!catOptions.value.length) catOptions.value = await api.categoryTree()
@@ -1175,11 +932,9 @@ onMounted(async () => {
 .stat-foot { font-size: 12px; color: #a8abb2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .body { display: flex; gap: 12px; align-items: flex-start; }
-.side { width: 240px; flex: none; background: #fff; border: 1px solid #ebeef5; border-radius: 8px; padding: 10px; }
+.side { width: 212px; flex: none; background: #fff; border: 1px solid #ebeef5; border-radius: 8px; padding: 10px; }
 .tree-mode { display: flex; width: 100%; margin-bottom: 8px; }
 .tree-mode :deep(.el-radio-button__inner) { flex: 1; padding: 8px 0; }
-.side-tools { margin-bottom: 4px; }
-.tree-ops { display: flex; gap: 4px; margin-bottom: 4px; }
 .side-tree { max-height: calc(100vh - 320px); overflow: auto; }
 .tree-node { display: flex; align-items: center; flex: 1; min-width: 0; }
 .node-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1191,13 +946,10 @@ onMounted(async () => {
 .filter-bar { display: flex; gap: 8px; align-items: center; background: #fff; border: 1px solid #ebeef5; border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; flex-wrap: wrap; }
 .tbl :deep(.row-scrapped) { color: #a8abb2; background: #fafafa; }
 .tbl :deep(.row-repair) { background: #fdf6ec; }
-.nm { font-weight: 500; line-height: 1.35; }
+.nm { font-weight: 500; line-height: 1.35; display: flex; align-items: center; gap: 4px; }
+.lv { flex: none; transform: scale(0.86); transform-origin: left center; }
 .ct { color: #909399; font-size: 12px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .loc { font-size: 12px; line-height: 1.3; }
-.mnt-num { font-weight: 600; color: #409eff; }
-.mnt-num.over { color: #f56c6c; }
-.red { color: #f56c6c; }
-.orange { color: #e6a23c; }
 .muted { color: #909399; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 
@@ -1215,8 +967,6 @@ onMounted(async () => {
 .import-result .result-line { font-size: 14px; font-weight: 600; }
 .import-result .result-errors { margin-top: 8px; max-height: 180px; overflow: auto; }
 .err-line { color: #f56c6c; font-size: 12px; line-height: 1.6; }
-.derive-opts { margin-bottom: 4px; }
-.derive-result .result-line { font-size: 14px; font-weight: 600; }
 
 .qr-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .qr-tag { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; text-align: center; }
@@ -1240,8 +990,6 @@ onMounted(async () => {
 .attach-meta { color: #909399; font-size: 12px; flex: none; }
 .attach-actions { flex: none; }
 
-.tm-tools { margin-bottom: 8px; }
-.tm-tree { max-height: calc(100vh - 200px); overflow: auto; }
 
 .preview-frame { width: 100%; height: 62vh; border: 1px solid #ebeef5; border-radius: 4px; }
 .preview-empty { color: #909399; padding: 40px 0; text-align: center; }

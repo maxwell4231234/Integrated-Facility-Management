@@ -749,7 +749,7 @@ ctr_contract（一份合同一行，编号 HT-2026-001）
 
 关键口径：
 
-1. **状态只存流程态，「逾期 / 超期未上报」实时算、不落库。** 库内 `status` 只有 `PLANNING`/`DOING`/`PAUSED`/`DONE`；`overdue` 由 `PrjConstants.overdue(status, plan_end_date, today)` 现算，`stale` 由 `PrjConstants.stale(...)` 现算（默认 15 天）。不点任何「刷新」按钮也能看到逾期。
+1. **状态只存流程态，「逾期 / 超期未上报」实时算、不落库。** 库内 `status` 只有 `PLANNING`/`BIDDING`/`PREPARING`/`DOING`/`DONE`/`ACCEPTED`（终态 = `DONE`+`ACCEPTED`）；`overdue` 由 `PrjConstants.overdue(status, plan_end_date, today)` 现算，`stale` 由 `PrjConstants.stale(...)` 现算（默认 15 天）。不点任何「刷新」按钮也能看到逾期。
 2. **`DONE` 只能由「进度到 100」触发**，不接受手工切换（`MANUAL_STATUSES` 只含前三个状态）。这样 `progress` 与 `status` 永远自洽，不会出现「已完工但进度 60%」。
 3. **进度只能递增**，回退必须走 `POST /progress/adjust`：`@RequireManagePassword` + 原因必填 + 落 `rollback_flag=1` 与 `rollback_reason`。已完工工程回退到 100% 以下会自动退回「施工中」并清空实际完工日。
 4. **每次进度提交都生成一份归档**，`versionNo` = 该工程的上报次数（`count(prj_progress)`），因此**版本号天然连续 1..N**，不需要单独维护版本计数器。
@@ -796,10 +796,10 @@ prj_project（一个工程一行，编号 GC-2026-001）
 | 键 | 取值 |
 | --- | --- |
 | `types` | `RENOVATE` 改造工程 / `REPAIR` 维修工程 / `NEWBUILD` 新建工程 / `SUPPORT` 配套工程 |
-| `statuses` | `PLANNING` 待开工 / `DOING` 施工中 / `PAUSED` 暂停 / `DONE` 已完工 |
+| `statuses` | `PLANNING` 规划中 / `BIDDING` 招标中 / `PREPARING` 准备中 / `DOING` 施工中 / `DONE` 已完工 / `ACCEPTED` 已验收 |
 | `docCategories` | `SCHEME` 施工方案 / `HIDDEN` 隐蔽验收记录 / `COMPLETION` 竣工资料 / `DRAWING` 施工图纸 / `OTHER` 其他资料 |
 | `requiredCategories` | 前四类（`SCHEME`/`HIDDEN`/`COMPLETION`/`DRAWING`） |
-| `manualStatuses` | `PLANNING`/`DOING`/`PAUSED`（**不含 `DONE`**） |
+| `manualStatuses` | 六个状态全部可手选（改成终态时进度自动置 100%） |
 | `defaults` | `type = RENOVATE`、`status = PLANNING`、`staleDays = 15` |
 | `projectNoRule` | 静态提示语「留空自动生成（GC-年-三位序号）」，**不是**真实编号——否则每打开一次弹窗都会消耗一个序列号 |
 
@@ -870,7 +870,7 @@ prj_project（一个工程一行，编号 GC-2026-001）
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
 | GET | `/api/project/meta` | 枚举字典（类型 / 状态 / 资料类别 / 必备类别 / 默认值 / 编号规则） | view |
-| GET | `/api/project/dashboard` | 概览：总数、待开工 / 施工中 / 暂停 / 已完工、逾期、超期未上报、资料不全、金额合计与在建金额、平均进度、类型分布、逾期与超期清单（各 ≤20 条） | view |
+| GET | `/api/project/dashboard` | 概览：总数、规划中 / 招标中 / 准备中 / 施工中 / 已完工 / 已验收、逾期、超期未上报、资料不全、金额合计与在建金额、平均进度、类型分布、逾期与超期清单（各 ≤20 条） | view |
 
 **工程台账** `/api/project/projects`
 
@@ -916,7 +916,7 @@ prj_project（一个工程一行，编号 GC-2026-001）
 ### 7.11 验收要点
 
 1. 编号留空 → 自动生成 `GC-<年>-<三位序号>`；重复编号被拒（`1009`），**已删除工程的编号同样不可复用**。
-2. 新建工程默认 0% / 待开工；第一次上报进度 > 0 时自动转「施工中」并补开工日。
+2. 新建工程默认 0% / 规划中；第一次上报进度 > 0 时自动转「施工中」并补开工日（招标中 / 准备中同样适用）。
 3. 上报进度小于当前值 → `1009` 并提示改走「进度调整」；同值补报允许（可补说明与照片）。
 4. 上报 100% → 自动结项，`actual_end_date` = 上报日；此后继续上报 90% 被拒，编辑里改状态回「施工中」也被拒（`1009`）。
 5. 回退未过管理密码 → `1002`；原因为空 → `1001`；回退后状态回「施工中」、实际完工日清空、历史里该条 `rollback_flag=1` 且有原因。

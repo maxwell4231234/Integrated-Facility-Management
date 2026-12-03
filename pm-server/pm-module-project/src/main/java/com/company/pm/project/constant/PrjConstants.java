@@ -11,7 +11,7 @@ import java.util.Map;
  *
  * 口径：
  * - 一条 prj_project = 一个工程项目；prj_progress = 一次进度上报；prj_archive = 一份施工资料文件。
- * - status 只存流程态（待开工 / 施工中 / 暂停 / 已完工），「逾期」由 plan_end_date 与今天实时算，不落库
+ * - status 只存流程态（规划中 / 招标中 / 准备中 / 施工中 / 已完工 / 已验收），「逾期」由 plan_end_date 与今天实时算，不落库
  *   （与合同模块同一思路：不点刷新也能看到逾期，refresh 只做落库）。
  * - progress 是冗余字段，永远等于最近一次 prj_progress.progress；上报只能递增，回退必须走管理密码并留痕。
  */
@@ -40,22 +40,40 @@ public final class PrjConstants {
 
     // ---------------------------------------------------------------- 状态
 
+    /** 规划中 */
     public static final String STATUS_PLANNING = "PLANNING";
+    /** 招标中 */
+    public static final String STATUS_BIDDING = "BIDDING";
+    /** 准备中 */
+    public static final String STATUS_PREPARING = "PREPARING";
+    /** 施工中 */
     public static final String STATUS_DOING = "DOING";
-    public static final String STATUS_PAUSED = "PAUSED";
+    /** 已完工 */
     public static final String STATUS_DONE = "DONE";
+    /** 已验收 */
+    public static final String STATUS_ACCEPTED = "ACCEPTED";
 
     public static final Map<String, String> STATUS_LABELS = new LinkedHashMap<>();
 
     static {
-        STATUS_LABELS.put(STATUS_PLANNING, "待开工");
+        STATUS_LABELS.put(STATUS_PLANNING, "规划中");
+        STATUS_LABELS.put(STATUS_BIDDING, "招标中");
+        STATUS_LABELS.put(STATUS_PREPARING, "准备中");
         STATUS_LABELS.put(STATUS_DOING, "施工中");
-        STATUS_LABELS.put(STATUS_PAUSED, "暂停");
         STATUS_LABELS.put(STATUS_DONE, "已完工");
+        STATUS_LABELS.put(STATUS_ACCEPTED, "已验收");
     }
 
-    /** 允许手工切换的状态（DONE 只能由进度到 100 触发，避免绕过进度直接结项） */
-    public static final List<String> MANUAL_STATUSES = List.of(STATUS_PLANNING, STATUS_DOING, STATUS_PAUSED);
+    /** 终态：已完工 / 已验收。不再参与逾期与停滞判定，也不计入「未完工」口径 */
+    public static final List<String> CLOSED_STATUSES = List.of(STATUS_DONE, STATUS_ACCEPTED);
+
+    /** 允许手工切换的状态（六个都能手选；进度上报到 100 仍会自动置「已完工」） */
+    public static final List<String> MANUAL_STATUSES =
+            List.of(STATUS_PLANNING, STATUS_BIDDING, STATUS_PREPARING, STATUS_DOING, STATUS_DONE, STATUS_ACCEPTED);
+
+    /** 施工前的三个前置状态，进度一旦大于 0 就自动进入施工中 */
+    public static final List<String> PRE_START_STATUSES =
+            List.of(STATUS_PLANNING, STATUS_BIDDING, STATUS_PREPARING);
 
     // ---------------------------------------------------------------- 施工资料
 
@@ -64,6 +82,8 @@ public final class PrjConstants {
     public static final String CAT_COMPLETION = "COMPLETION";
     public static final String CAT_DRAWING = "DRAWING";
     public static final String CAT_OTHER = "OTHER";
+    /** 工程清单（工程量清单 / 报价清单），单独一档，不参与「资料完整性」判定 */
+    public static final String CAT_BOQ = "BOQ";
 
     public static final Map<String, String> DOC_CATEGORIES = new LinkedHashMap<>();
 
@@ -73,6 +93,7 @@ public final class PrjConstants {
         DOC_CATEGORIES.put(CAT_COMPLETION, "竣工资料");
         DOC_CATEGORIES.put(CAT_DRAWING, "施工图纸");
         DOC_CATEGORIES.put(CAT_OTHER, "其他资料");
+        DOC_CATEGORIES.put(CAT_BOQ, "工程清单");
     }
 
     /** 必备资料类别：缺任意一类即「资料不全」，列表与门户都按这个清单算缺口 */
@@ -89,6 +110,16 @@ public final class PrjConstants {
 
     public static boolean isStatus(String code) {
         return code != null && STATUS_LABELS.containsKey(code);
+    }
+
+    /** 是否终态（已完工 / 已验收） */
+    public static boolean isClosed(String status) {
+        return status != null && CLOSED_STATUSES.contains(status);
+    }
+
+    /** 是否施工前状态（规划中 / 招标中 / 准备中） */
+    public static boolean isPreStart(String status) {
+        return status != null && PRE_START_STATUSES.contains(status);
     }
 
     public static boolean isDocCategory(String code) {
@@ -119,7 +150,7 @@ public final class PrjConstants {
      * 已完工的项目即使晚于计划也不算「逾期」——那是「延期完工」，由实际完工日与计划日比较体现。
      */
     public static boolean overdue(String status, LocalDate planEndDate, LocalDate today) {
-        if (STATUS_DONE.equals(status) || planEndDate == null) {
+        if (isClosed(status) || planEndDate == null) {
             return false;
         }
         LocalDate d = today == null ? LocalDate.now() : today;
@@ -141,7 +172,7 @@ public final class PrjConstants {
      */
     public static boolean stale(String status, LocalDate lastReportDate, LocalDate startDate,
                                 LocalDate fallback, LocalDate today) {
-        if (STATUS_DONE.equals(status)) {
+        if (isClosed(status)) {
             return false;
         }
         LocalDate base = lastReportDate != null ? lastReportDate : (startDate != null ? startDate : fallback);

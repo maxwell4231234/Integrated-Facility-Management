@@ -24,9 +24,11 @@
         <div class="stat-foot">在建金额 ¥{{ money(dash.amountOpen) }} · 平均进度 {{ dash.avgProgress }}%</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">已完工</div>
-        <div class="stat-value">{{ dash.done }}<span class="unit">个</span></div>
-        <div class="stat-foot">待开工 {{ dash.planning }} · 暂停 {{ dash.paused }}</div>
+        <div class="stat-label">已完工 / 已验收</div>
+        <div class="stat-value">{{ dash.done }}<span class="unit">个</span>
+          <span class="stat-extra">已验收 {{ dash.accepted }}</span>
+        </div>
+        <div class="stat-foot">施工前 {{ dash.planning + dash.bidding + dash.preparing }} 个待推进</div>
       </div>
       <div class="stat-card danger">
         <div class="stat-label">逾期未完工</div>
@@ -38,6 +40,19 @@
         <div class="stat-value">{{ dash.docGap }}<span class="unit">个</span></div>
         <div class="stat-foot">缺必备资料 · 超 {{ staleDays }} 天未上报 {{ dash.stale }} 个</div>
       </div>
+    </div>
+
+    <!-- 状态分布：点一下即按该状态筛选 -->
+    <div class="status-strip">
+      <span class="strip-label">状态分布</span>
+      <button v-for="s in meta.statuses" :key="s.value" type="button" class="chip"
+              :class="[`chip-${s.value.toLowerCase()}`, { on: query.status === s.value }]"
+              @click="filterByStatus(s.value)">
+        <span class="dot"></span>{{ s.label }}<b>{{ statusCount(s.value) }}</b>
+      </button>
+      <button v-if="query.status" type="button" class="chip chip-clear" @click="filterByStatus('')">
+        清空筛选
+      </button>
     </div>
 
     <!-- 筛选 -->
@@ -108,7 +123,7 @@
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
-          <el-button v-if="canManage && row.status !== 'DONE'" link type="success"
+          <el-button v-if="canManage && !isClosedStatus(row.status)" link type="success"
                      @click="openProgress(row)">上报</el-button>
           <el-button link type="primary" @click="openHistory(row)">进度</el-button>
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
@@ -167,7 +182,8 @@
                             style="width: 100%" />
           </el-form-item>
           <el-form-item label="状态" prop="status">
-            <el-select v-model="form.status" style="width: 100%" :disabled="form.id && form.status === 'DONE'">
+            <el-select v-model="form.status" style="width: 100%"
+                       :disabled="!!form.id && isClosedStatus(form.status)">
               <el-option v-for="s in (form.id ? meta.statuses : meta.manualStatuses || [])"
                          :key="s.value" :label="s.label" :value="s.value" />
             </el-select>
@@ -179,8 +195,8 @@
         <div v-if="!form.id" class="tip-line">
           提示：新建后进度为 0%，到「上报」里登记第一次进度；进度到 100% 自动结项并写实际完工日。
         </div>
-        <div v-else-if="form.status === 'DONE'" class="tip-line">
-          已完工工程不能直接改回施工中；如需退回，请在「进度」里做进度回退（需管理密码）。
+        <div v-else-if="isClosedStatus(form.status)" class="tip-line">
+          已完工 / 已验收：保存后进度自动置为 100%；状态不能再改回施工前或施工中，如需退回请到「进度」做进度回退（需管理密码）。
         </div>
       </el-form>
       <template #footer>
@@ -289,7 +305,7 @@
                 :title="`资料不齐，还缺 ${missingDocs.length} 项：${missingDocs.map((m) => m.label).join('、')}`" />
       <el-alert v-else type="success" :closable="false" show-icon title="必备资料齐全" />
       <div class="doc-groups">
-        <div v-for="c in meta.docCategories" :key="c.value" class="doc-group">
+        <div v-for="c in requiredDocCats" :key="c.value" class="doc-group">
           <div class="doc-cat">
             <span class="doc-cat-name">{{ c.label }}</span>
             <el-tag v-if="isRequired(c.value)" size="small" type="danger" effect="plain">必备</el-tag>
@@ -309,10 +325,13 @@
           </div>
         </div>
       </div>
+      <div class="doc-hint">
+        工程清单（工程量清单 / 报价清单）不参与资料完整性判定，请在「详情」里上传下载。
+      </div>
     </el-drawer>
 
     <!-- 详情 -->
-    <el-drawer v-model="detailVisible" title="工程详情" size="540px" destroy-on-close>
+    <el-drawer v-model="detailVisible" title="工程详情" size="580px" destroy-on-close>
       <el-descriptions :column="1" border size="small" class="detail">
         <el-descriptions-item label="工程编号">{{ cur?.projectNo }}</el-descriptions-item>
         <el-descriptions-item label="工程名称">{{ cur?.name }}</el-descriptions-item>
@@ -347,6 +366,29 @@
         </el-descriptions-item>
         <el-descriptions-item label="备注">{{ cur?.remark || '—' }}</el-descriptions-item>
       </el-descriptions>
+
+      <!-- 工程清单：工程量清单 / 报价清单，独立于必备资料 -->
+      <div class="boq-sec">
+        <div class="boq-head">
+          <span class="boq-title">工程清单</span>
+          <span class="boq-tag">工程量清单 / 报价清单</span>
+          <span class="boq-count">{{ boqDocs.length }} 份</span>
+          <label v-if="canManage" class="boq-upload" :class="{ busy: boqUploading }">
+            <input type="file" hidden multiple :disabled="boqUploading" @change="onBoqPick" />
+            <el-icon><Upload /></el-icon> {{ boqUploading ? '上传中…' : '上传清单' }}
+          </label>
+        </div>
+        <div class="boq-tip">支持 Excel / PDF / Word / 压缩包，可一次选多个文件；不参与「资料齐全」判定。</div>
+        <div v-if="!boqDocs.length" class="doc-empty">暂无工程清单</div>
+        <div v-for="d in boqDocs" :key="d.id" class="doc-row">
+          <span class="doc-name" :title="d.fileName">{{ d.fileName }}</span>
+          <span class="doc-size">{{ sizeText(d.fileSize) }}</span>
+          <span class="doc-time">{{ (d.createdAt || '').slice(0, 10) }}</span>
+          <el-button link type="primary" @click="previewDoc(d)">预览</el-button>
+          <el-button link type="primary" @click="downloadDoc(d)">下载</el-button>
+          <el-button v-if="canManage" link type="danger" @click="onDeleteDoc(d)">删除</el-button>
+        </div>
+      </div>
     </el-drawer>
 
     <!-- 预览（资料 / 照片） -->
@@ -374,9 +416,20 @@ const meta = reactive({
   requiredCategories: [], projectNoRule: ''
 })
 const dash = reactive({
-  total: 0, planning: 0, doing: 0, paused: 0, done: 0,
+  total: 0, planning: 0, bidding: 0, preparing: 0, doing: 0, done: 0, accepted: 0,
   overdue: 0, stale: 0, docGap: 0, amountTotal: 0, amountOpen: 0, avgProgress: 0
 })
+
+/** 状态 → 统计接口字段，用于顶部「状态分布」小标签 */
+const STATUS_DASH_KEY = {
+  PLANNING: 'planning', BIDDING: 'bidding', PREPARING: 'preparing',
+  DOING: 'doing', DONE: 'done', ACCEPTED: 'accepted'
+}
+const statusCount = (code) => Number(dash[STATUS_DASH_KEY[code]] || 0)
+function filterByStatus(code) {
+  query.status = query.status === code ? '' : code
+  onSearch()
+}
 
 const query = reactive({
   keyword: '', type: '', status: '', overdue: false, docGap: false,
@@ -402,19 +455,25 @@ function typeTag(type) {
   if (type === 'NEWBUILD') return 'success'
   return 'info'
 }
+/** 终态：已完工 / 已验收。与后端 PrjConstants.isClosed() 保持一致 */
+const CLOSED_STATUSES = ['DONE', 'ACCEPTED']
+const isClosedStatus = (status) => CLOSED_STATUSES.includes(status)
+
 function statusTag(status) {
+  if (status === 'ACCEPTED') return 'success'
   if (status === 'DONE') return 'success'
   if (status === 'DOING') return 'primary'
-  if (status === 'PAUSED') return 'warning'
-  return 'info'
+  if (status === 'PREPARING') return 'warning'
+  if (status === 'BIDDING') return 'warning'
+  return 'info' // PLANNING
 }
 function progressColor(row) {
-  if (row.status === 'DONE') return '#67c23a'
+  if (isClosedStatus(row.status)) return '#67c23a'
   if (row.overdue) return '#f56c6c'
   return '#409eff'
 }
 function leftText(row) {
-  if (row.status === 'DONE') {
+  if (isClosedStatus(row.status)) {
     return row.delayDays ? `延期完工 ${row.delayDays} 天` : '按期完工'
   }
   if (row.overdue) return `已逾期 ${row.overdueDays} 天`
@@ -428,12 +487,12 @@ function daysUntil(dateStr) {
   return Math.round((d - today) / 86400000)
 }
 function leftClass(row) {
-  if (row.status === 'DONE') return row.delayDays ? 'orange' : 'green'
+  if (isClosedStatus(row.status)) return row.delayDays ? 'orange' : 'green'
   return row.overdue ? 'red' : ''
 }
 function rowClass({ row }) {
   if (row.overdue) return 'row-overdue'
-  if (row.status === 'DONE') return 'row-done'
+  if (isClosedStatus(row.status)) return 'row-done'
   return ''
 }
 
@@ -446,7 +505,9 @@ async function loadMeta() {
 }
 
 async function loadDash() {
-  Object.assign(dash, await api.dashboard())
+  const data = await api.dashboard()
+  // 后端 Long 会序列化成字符串，统一转成数字，避免 "0" + "1" 变成 "01"
+  Object.keys(dash).forEach((k) => { dash[k] = Number(data[k] || 0) })
 }
 
 async function load() {
@@ -646,8 +707,14 @@ const docVisible = ref(false)
 const docs = ref([])
 const missingDocs = ref([])
 
+/** 工程清单类别：与后端 PrjConstants.CAT_BOQ 一致，不参与「资料齐全」判定 */
+const BOQ = 'BOQ'
+const boqUploading = ref(false)
 const docsOf = (cat) => docs.value.filter((d) => d.category === cat)
 const isRequired = (cat) => (meta.requiredCategories || []).includes(cat)
+/** 施工资料抽屉里不重复展示工程清单（它在「详情」里单独一档） */
+const requiredDocCats = computed(() => (meta.docCategories || []).filter((c) => c.value !== BOQ))
+const boqDocs = computed(() => docsOf(BOQ))
 
 async function openDocs(row) {
   cur.value = row
@@ -659,6 +726,29 @@ async function refreshDocs() {
   const [list, miss] = await Promise.all([api.docList(cur.value.id), api.missingDocs(cur.value.id)])
   docs.value = list || []
   missingDocs.value = miss.items || []
+}
+
+/** 工程清单支持一次选多个文件 */
+async function onBoqPick(e) {
+  const files = Array.from(e.target.files || [])
+  e.target.value = ''
+  if (!files.length) return
+  boqUploading.value = true
+  let ok = 0
+  try {
+    for (const f of files) {
+      try {
+        await api.uploadDoc(cur.value.id, { category: BOQ, file: f })
+        ok += 1
+      } catch (err) {
+        ElMessage.error(`「${f.name}」上传失败`)
+      }
+    }
+    if (ok) ElMessage.success(`已上传 ${ok} 份工程清单`)
+    await refreshDocs()
+  } finally {
+    boqUploading.value = false
+  }
 }
 
 async function onDocPick(e, category) {
@@ -702,8 +792,10 @@ async function downloadDoc(d) {
 // ---------------------------------------------------------------- 详情 / 预览
 
 const detailVisible = ref(false)
-function openDetail(row) {
+async function openDetail(row) {
   cur.value = row
+  // 详情里带「工程清单」区块，先取一次资料列表
+  await refreshDocs().catch(() => {})
   detailVisible.value = true
 }
 
@@ -750,7 +842,29 @@ onMounted(async () => {
 .stat-label { font-size: 12px; color: #909399; }
 .stat-value { margin-top: 2px; font-size: 22px; font-weight: 600; line-height: 1.2; }
 .stat-value .unit { margin-left: 2px; font-size: 12px; font-weight: 400; color: #909399; }
+.stat-extra { margin-left: 8px; font-size: 12px; font-weight: 400; color: #67c23a; }
 .stat-foot { margin-top: 2px; font-size: 12px; color: #909399; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 状态分布：点一下按该状态筛选 */
+.status-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 12px; }
+.strip-label { font-size: 12px; color: #909399; }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px;
+  font-size: 12px; line-height: 22px; color: #606266; background: #fff;
+  border: 1px solid #e4e7ed; border-radius: 12px; cursor: pointer; transition: all .15s;
+}
+.chip .dot { width: 6px; height: 6px; border-radius: 50%; background: #c0c4cc; }
+.chip b { font-weight: 600; color: #303133; }
+.chip:hover { border-color: #a0cfff; color: #409eff; }
+.chip.on { border-color: #409eff; background: #ecf5ff; color: #409eff; }
+.chip.on b { color: #409eff; }
+.chip-planning .dot { background: #909399; }
+.chip-bidding .dot { background: #e6a23c; }
+.chip-preparing .dot { background: #d48806; }
+.chip-doing .dot { background: #409eff; }
+.chip-done .dot { background: #67c23a; }
+.chip-accepted .dot { background: #1a7f37; }
+.chip-clear { color: #909399; border-style: dashed; }
 
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .tbl { font-size: 13px; }
@@ -813,6 +927,26 @@ onMounted(async () => {
 .doc-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12px; }
 .doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-size { color: #909399; width: 64px; text-align: right; }
+.doc-time { color: #909399; width: 78px; text-align: right; }
+.doc-hint { margin-top: 4px; font-size: 12px; color: #c0c4cc; }
+
+/* 工程清单（详情抽屉内） */
+.boq-sec { margin-top: 14px; padding-top: 10px; border-top: 1px solid #ebeef5; }
+.boq-head { display: flex; align-items: center; gap: 8px; }
+.boq-title { font-size: 14px; font-weight: 600; }
+.boq-tag {
+  padding: 0 6px; font-size: 11px; line-height: 18px; color: #909399;
+  background: #f4f4f5; border-radius: 3px;
+}
+.boq-count { font-size: 12px; color: #909399; }
+.boq-upload {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 10px; font-size: 12px; color: #409eff; cursor: pointer;
+  border: 1px solid #b3d8ff; border-radius: 4px; background: #ecf5ff;
+}
+.boq-upload:hover { background: #409eff; border-color: #409eff; color: #fff; }
+.boq-upload.busy { opacity: .7; cursor: not-allowed; }
+.boq-tip { margin: 4px 0 6px; font-size: 12px; color: #909399; }
 
 .detail :deep(.el-descriptions__label) { width: 96px; }
 .miss-list { margin-left: 6px; font-size: 12px; color: #e6a23c; }

@@ -44,7 +44,7 @@ public class ProjectSaveRequest {
     @Max(value = 100, message = "进度不能大于 100")
     private Integer progress;
 
-    /** 手工切换状态：PLANNING / DOING / PAUSED（DONE 只能由进度到 100 触发） */
+    /** 状态：PLANNING 规划中 / BIDDING 招标中 / PREPARING 准备中 / DOING 施工中 / DONE 已完工 / ACCEPTED 已验收 */
     private String status;
 
     @Size(max = 500)

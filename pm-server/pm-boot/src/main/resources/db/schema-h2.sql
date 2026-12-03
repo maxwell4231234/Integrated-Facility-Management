@@ -541,6 +541,10 @@ CREATE INDEX IF NOT EXISTS idx_prj_project_status ON prj_project (status);
 CREATE INDEX IF NOT EXISTS idx_prj_project_plan_end ON prj_project (plan_end_date);
 CREATE INDEX IF NOT EXISTS idx_prj_project_type ON prj_project (project_type);
 
+-- 状态口径调整（2026-12-03）：PLANNING 规划中 / BIDDING 招标中 / PREPARING 准备中 /
+-- DOING 施工中 / DONE 已完工 / ACCEPTED 已验收。旧的 PAUSED（暂停）已取消，存量归到施工中。
+UPDATE prj_project SET status = 'DOING' WHERE status = 'PAUSED';
+
 CREATE TABLE IF NOT EXISTS prj_progress (
     id              BIGINT AUTO_INCREMENT PRIMARY KEY,
     project_id      BIGINT        NOT NULL,

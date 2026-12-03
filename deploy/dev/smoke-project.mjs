@@ -173,15 +173,18 @@ try {
   const meta = (await api('GET', '/project/meta')).data || {}
   ok('meta.types 为 4 种工程类型', (meta.types || []).length === 4,
     (meta.types || []).map((t) => t.label).join('/'))
-  ok('meta.statuses 为 4 个状态', (meta.statuses || []).length === 4,
+  ok('meta.statuses 为 6 个状态（规划/招标/准备/施工/完工/验收）', (meta.statuses || []).length === 6,
     (meta.statuses || []).map((s) => s.label).join('/'))
-  ok('meta.docCategories 为 5 类施工资料', (meta.docCategories || []).length === 5)
+  ok('meta.docCategories 为 6 类资料（含工程清单 BOQ）',
+    (meta.docCategories || []).length === 6 && (meta.docCategories || []).some((c) => c.value === 'BOQ'))
   ok('meta.requiredCategories 为 4 类必备资料',
     (meta.requiredCategories || []).length === 4 && meta.requiredCategories.includes('SCHEME'),
     (meta.requiredCategories || []).join(','))
   ok('meta.defaults.staleDays = 15（长期未上报阈值）', num(meta.defaults?.staleDays) === 15)
-  ok('meta.manualStatuses 不含 DONE（结项只能由进度触发）',
-    (meta.manualStatuses || []).length === 3 && !meta.manualStatuses.includes('DONE'))
+  const manualVals = (meta.manualStatuses || []).map((x) => x.value)
+  ok('meta.manualStatuses 为 6 个状态（六个都可手选）',
+    manualVals.length === 6 && manualVals.includes('DONE') && manualVals.includes('ACCEPTED'),
+    manualVals.join(','))
   ok('meta 给出编号规则提示（GC-年-三位序号）',
     /GC-年-三位序号/.test(meta.projectNoRule || ''), meta.projectNoRule)
 
@@ -244,10 +247,12 @@ try {
   ok('未知工程类型被拒（1001）', badType.code === 1001, badType.message)
   const badStatus = await api('POST', '/project/projects', { name: NAME_C + '错状态', status: 'XX' })
   ok('未知状态被拒（1001）', badStatus.code === 1001, badStatus.message)
-  const manualDone = await api('POST', '/project/projects', { name: NAME_C + '手工结项', status: 'DONE' })
-  ok('新增时不允许直接置为已完工（进度才是结项开关）', manualDone.code === 0
-    ? (await api('GET', `/project/projects/${num(manualDone.data)}`)).data?.status !== 'DONE'
-    : true, `code=${manualDone.code}`)
+  const manualDone = await api('POST', '/project/projects', { name: NAME_C + '建档即已验收', status: 'ACCEPTED' })
+  const mDoneVo = manualDone.code === 0
+    ? (await api('GET', `/project/projects/${num(manualDone.data)}`)).data || {} : {}
+  ok('建档即已验收：状态接受且进度自动 100%',
+    manualDone.code === 0 && mDoneVo.status === 'ACCEPTED' && num(mDoneVo.progress) === 100,
+    `code=${manualDone.code} status=${mDoneVo.status} progress=${mDoneVo.progress}`)
   if (manualDone.code === 0 && manualDone.data) await api('DELETE', `/project/projects/${num(manualDone.data)}`)
 
   // ------------------------------------------------------------ 列表筛选
@@ -259,7 +264,7 @@ try {
   const f2 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&type=REPAIR`)
   ok('类型筛选只返回维修工程', num(f2.data?.total) === 1 && f2.data.list[0].type === 'REPAIR')
   const f3 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&status=PLANNING`)
-  ok('状态筛选只返回待开工', num(f3.data?.total) === 3, `total=${f3.data?.total}`)
+  ok('状态筛选只返回规划中', num(f3.data?.total) === 3, `total=${f3.data?.total}`)
   const f4 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&planEndTo=${d(-1)}`)
   ok('计划完工区间筛选命中逾期的 B', num(f4.data?.total) === 1 && num(f4.data.list[0].id) === B)
   const f5 = await api('GET', `/project/projects?page=1&size=50&keyword=${kw}&planEndFrom=${d(1)}`)
@@ -276,12 +281,18 @@ try {
   const gA2 = (await api('GET', `/project/projects/${A}`)).data || {}
   ok('编辑后名称与金额已更新',
     gA2.name === NAME_A + '（改）' && num(gA2.amount) === 200000, gA2.name)
-  const upPause = await api('PUT', `/project/projects/${A}`, {
+  const upPre = await api('PUT', `/project/projects/${A}`, {
     projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
-    startDate: d(-10), planEndDate: d(40), status: 'PAUSED'
+    startDate: d(-10), planEndDate: d(40), status: 'PREPARING'
   })
   const gA3 = (await api('GET', `/project/projects/${A}`)).data || {}
-  ok('可手工切换到暂停', upPause.code === 0 && gA3.status === 'PAUSED', gA3.statusLabel)
+  ok('可手工切成准备中（施工前状态）', upPre.code === 0 && gA3.status === 'PREPARING', gA3.statusLabel)
+  const upBid = await api('PUT', `/project/projects/${A}`, {
+    projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
+    startDate: d(-10), planEndDate: d(40), status: 'BIDDING'
+  })
+  const gA3b = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('可手工切成招标中', upBid.code === 0 && gA3b.status === 'BIDDING', gA3b.statusLabel)
   await api('PUT', `/project/projects/${A}`, {
     projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
     startDate: d(-10), planEndDate: d(40), status: 'DOING'
@@ -296,7 +307,7 @@ try {
   ok('上报返回归档文件名', !!r1.data?.archived, r1.data?.archived)
   const gA4 = (await api('GET', `/project/projects/${A}`)).data || {}
   ok('进度回写到工程（20%）', num(gA4.progress) === 20)
-  ok('待开工 + 有进度 → 自动转施工中', gA4.status === 'DOING', gA4.statusLabel)
+  ok('施工前（招标中）+ 有进度 → 自动转施工中', gA4.status === 'DOING', gA4.statusLabel)
   ok('最近上报日回写', gA4.lastReportDate === d(-6), gA4.lastReportDate)
 
   const back = await api('POST', `/project/projects/${A}/progress`, {
@@ -423,6 +434,19 @@ try {
   ok('详情显示资料齐全', gA7.docComplete === true && num(gA7.missingCount) === 0)
   const docsA = (await api('GET', `/project/projects/${A}/docs`)).data || []
   ok('资料列表 4 份且带文件大小', docsA.length === 4 && num(docsA[0].fileSize) > 0)
+
+  // 工程清单（BOQ）：一类独立资料，不参与完整性判定
+  const dBoq = await api('POST', `/project/projects/${A}/docs`, docForm('BOQ', '工程量清单.docx'))
+  ok('上传工程清单成功（BOQ 类别）', dBoq.code === 0 && dBoq.data?.category === 'BOQ', dBoq.message)
+  ok('工程清单类别标签为「工程清单」', dBoq.data?.categoryLabel === '工程清单', dBoq.data?.categoryLabel)
+  const missBoq = (await api('GET', `/project/projects/${A}/docs/missing`)).data || {}
+  ok('工程清单不算必备资料（缺口仍为 0）', num(missBoq.count) === 0, `count=${missBoq.count}`)
+  const gA8 = (await api('GET', `/project/projects/${A}`)).data || {}
+  ok('工程清单不影响「资料齐全」判定', gA8.docComplete === true, `docComplete=${gA8.docComplete}`)
+  const boqDl = await raw('GET', `/project/projects/${A}/docs/${num(dBoq.data.id)}/file`)
+  ok('工程清单可下载（附件流）',
+    boqDl.status === 200 && /attachment/.test(boqDl.headers.get('content-disposition') || ''), `${boqDl.status}`)
+  await api('DELETE', `/project/projects/${A}/docs/${num(dBoq.data.id)}`)
 
   const badCat = await api('POST', `/project/projects/${A}/docs`, docForm('XX', 'x.docx'))
   ok('未知资料类别被拒（1001）', badCat.code === 1001, badCat.message)

@@ -37,7 +37,7 @@ public class PrjProject extends BaseEntity {
     /** 0-100 */
     private Integer progress;
 
-    /** PLANNING / DOING / PAUSED / DONE */
+    /** PLANNING / BIDDING / PREPARING / DOING / DONE / ACCEPTED */
     private String status;
 
     /** 最近一次进度上报日期，列表与「长期未更新」提醒用 */

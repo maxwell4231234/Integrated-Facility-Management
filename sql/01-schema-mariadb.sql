@@ -520,7 +520,8 @@ CREATE TABLE IF NOT EXISTS ctr_item_rel (
 -- ---------------------------------------------------------------- 工程施工
 
 -- 工程台账。progress 是冗余的「当前进度」，由最近一次 prj_progress 回写；
--- 状态 PLANNING 待开工 / DOING 施工中 / PAUSED 暂停 / DONE 已完工，逾期由 plan_end_date 与 today 实时算，不落库
+-- 状态 PLANNING 规划中 / BIDDING 招标中 / PREPARING 准备中 / DOING 施工中 / DONE 已完工 / ACCEPTED 已验收，
+-- 终态 DONE+ACCEPTED；逾期由 plan_end_date 与 today 实时算，不落库（旧 PAUSED 已取消，见 04-*.sql）
 CREATE TABLE IF NOT EXISTS prj_project (
   id               BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
   project_no       VARCHAR(64)   NOT NULL COMMENT '工程编号，唯一',
@@ -534,7 +535,7 @@ CREATE TABLE IF NOT EXISTS prj_project (
   plan_end_date    DATE          DEFAULT NULL COMMENT '计划完工日期',
   actual_end_date  DATE          DEFAULT NULL COMMENT '实际完工日期',
   progress         INT           DEFAULT 0 COMMENT '当前进度 0-100（最近一次上报回写）',
-  status           VARCHAR(16)   DEFAULT 'PLANNING' COMMENT 'PLANNING 待开工 / DOING 施工中 / PAUSED 暂停 / DONE 已完工',
+  status           VARCHAR(16)   DEFAULT 'PLANNING' COMMENT 'PLANNING 规划中 / BIDDING 招标中 / PREPARING 准备中 / DOING 施工中 / DONE 已完工 / ACCEPTED 已验收',
   last_report_date DATE          DEFAULT NULL COMMENT '最近一次进度上报日期',
   remark           VARCHAR(500)  DEFAULT NULL COMMENT '备注',
   created_by BIGINT DEFAULT NULL,

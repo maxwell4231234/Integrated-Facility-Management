@@ -10,10 +10,18 @@ import java.util.List;
 public class DashboardVo {
 
     private long total;
+    /** 规划中 */
     private long planning;
+    /** 招标中 */
+    private long bidding;
+    /** 准备中 */
+    private long preparing;
+    /** 施工中 */
     private long doing;
-    private long paused;
+    /** 已完工 */
     private long done;
+    /** 已验收 */
+    private long accepted;
 
     /** 逾期未完工 */
     private long overdue;

@@ -15,7 +15,7 @@ public class ProjectQuery extends PageQuery {
     private String keyword;
     /** RENOVATE / REPAIR / NEWBUILD / SUPPORT */
     private String type;
-    /** PLANNING / DOING / PAUSED / DONE */
+    /** PLANNING / BIDDING / PREPARING / DOING / DONE / ACCEPTED */
     private String status;
     /** true 只看逾期（计划完工日已过且未完工） */
     private Boolean overdue;
