@@ -196,6 +196,43 @@ docker compose up -d
 - **环境变量优先级**：`docker -e` / compose `environment` > 镜像内 `pm.env`，调端口和内存不用重建镜像。
 - 两个形态的取舍：容器约 1 GB 镜像、需要宿主机有 docker；裸机省空间但每台要装依赖。
 
+## 四之四、换台电脑接手（clone 之后要补什么）
+
+代码本身 `git clone` 下来就能编译、能改，但有 **4 类东西不在仓库里**（`.gitignore` 排除），新机器要自己补：
+
+| 类别 | 是否在仓库 | 新机器怎么补 |
+| --- | --- | --- |
+| 后端构建产物 `pm-server/*/target` | ❌ | `cd pm-server && mvn -DskipTests package`（首次会从 Maven 中央仓/镜像下载约 100 MB 依赖） |
+| 前端依赖与产物 `pm-web/node_modules`、`pm-web/dist` | ❌ | `cd pm-web && npm install && npm run build`（`package-lock.json` 已入库，版本可复现） |
+| 发布包 `release/`（jar + `*.tar.gz`） | ❌ | 按上文「四之二」用 `mvn package` + `npm run build` 自己组装，详见 `deploy/debian/README-安装说明.md` |
+| **本地数据库 `pm-data/`（含演示数据）** | ❌ | 见下面「带演示数据」两条 |
+
+**环境要求**：JDK 17、Maven 3.9+、Node 18+（推荐 20 LTS）。国内网络建议先配镜像，否则首次构建会卡在下载：
+
+```bash
+# Maven：~/.m2/settings.xml 里加阿里云镜像
+<mirror><id>aliyun</id><mirrorOf>central</mirrorOf>
+  <url>https://maven.aliyun.com/repository/public</url></mirror>
+
+# npm
+npm config set registry https://registry.npmmirror.com
+```
+
+**演示数据怎么办（两条路，二选一）**
+
+1. **从老机器整库拷**（最省事，推荐）：停掉服务后把 `~/pm-data/db/pmdb.mv.db`（约 11 MB，H2 单文件库，运行中拷会不一致）拷到新机器同一路径 `~/pm-data/db/`，启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目。
+2. **从空库开始**：直接启动即可，`schema-h2.sql` 会自动建表并写入 `admin / Admin@123`（管理密码 `Manage@123`），只是没有演示数据，页面是空的。
+
+**克隆后自检（3 条命令）**
+
+```bash
+cd pm-server && mvn -q -DskipTests package && ls -l pm-boot/target/pm-server.jar   # ≈ 62 MB
+cd ../pm-web && npm install && npm run build && ls dist/index.html
+node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:18183/api
+```
+
+**权限与协作**：仓库是 public，`clone` / `pull` 不需要授权；**要 push 得先被加成 Collaborator**（Settings → Collaborators），并在自己机器上配 SSH key（`git remote set-url origin git@github.com:maxwell4231234/Integrated-Facility-Management.git`；凭据不对时 `ssh -T git@github.com` 会给出提示）。多人同时开发时注意：`pm-boot/src/main/resources/db/schema-h2.sql` 是所有模块的建表与增量脚本集合，改动前先 `git pull`，避免并行改同一段。
+
 ## 五、功能清单
 
 **框架与公共能力（P0/P1）**
