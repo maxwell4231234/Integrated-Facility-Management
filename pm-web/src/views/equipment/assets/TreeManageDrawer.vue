@@ -19,7 +19,7 @@
           <span class="node-ops" @click.stop>
             <el-button link size="small" type="primary" @click="openForm('child', data)">添加子级</el-button>
             <el-button link size="small" @click="openForm('edit', data)">编辑</el-button>
-            <el-button link size="small" type="danger" @click="onDelete(data)">删除</el-button>
+            <el-button v-if="canDelete" link size="small" type="danger" @click="onDelete(data)">删除</el-button>
           </span>
         </span>
       </template>
@@ -103,6 +103,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as api from '@/api/equipment'
+import { useUserStore } from '@/store/user'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -110,6 +111,10 @@ const props = defineProps({
   type: { type: String, default: 'location' },
   dict: { type: Object, default: () => ({}) }
 })
+
+const userStore = useUserStore()
+/** 删除分类/位置属高危动作，日常操作档只能加和改 */
+const canDelete = computed(() => userStore.hasPerm('equipment', 'delete'))
 const emit = defineEmits(['update:modelValue', 'changed'])
 
 const isLocation = computed(() => props.type === 'location')

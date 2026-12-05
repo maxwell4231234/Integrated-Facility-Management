@@ -11,9 +11,9 @@
         class="month-picker"
         @change="reload"
       />
-      <el-button v-if="canManage" type="primary" :icon="MagicStick" @click="openGenerate">自动排班</el-button>
-      <el-button v-if="canManage" :icon="Select" :disabled="!stats.cellCount" @click="onConfirm">确认排班</el-button>
-      <el-button v-if="canManage" :icon="Delete" :disabled="!stats.cellCount" @click="onReset">清空本月</el-button>
+      <el-button v-if="canWrite" type="primary" :icon="MagicStick" @click="openGenerate">自动排班</el-button>
+      <el-button v-if="canWrite" :icon="Select" :disabled="!stats.cellCount" @click="onConfirm">确认排班</el-button>
+      <el-button v-if="canDelete" :icon="Delete" :disabled="!stats.cellCount" @click="onReset">清空本月</el-button>
       <el-button :icon="Download" @click="onExport">导出排班表</el-button>
       <el-button :icon="Clock" @click="openVersions">版本记录</el-button>
       <el-button :icon="Setting" @click="$router.push('/schedule/base')">基础资料</el-button>
@@ -194,7 +194,7 @@
         </el-table-column>
         <el-table-column label="操作" width="110">
           <template #default="{ row }">
-            <el-button link type="primary" :disabled="!canManage" @click="openSubstitute(row)">安排替岗</el-button>
+            <el-button link type="primary" :disabled="!canWrite" @click="openSubstitute(row)">安排替岗</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -345,7 +345,7 @@
         <el-table-column label="操作" width="104" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="onCompare(row)">对比</el-button>
-            <el-button v-if="canManage" link type="warning" @click="onRollback(row)">回滚</el-button>
+            <el-button v-if="canDelete" link type="warning" @click="onRollback(row)">回滚</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -388,7 +388,8 @@ import {
 const userStore = useUserStore()
 const route = useRoute()
 const router = useRouter()
-const canManage = computed(() => userStore.hasPerm('schedule', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('schedule', 'write'))
+const canDelete = computed(() => userStore.hasPerm('schedule', 'delete'))
 
 const now = new Date()
 const initial = (() => {
@@ -530,7 +531,7 @@ function cellTitle(row, d) {
 }
 
 function onCellClick(row, d) {
-  if (!canManage.value) {
+  if (!canWrite.value) {
     ElMessage.info('当前账号只有查看权限，调整排班需要「排班管理」维护权限')
     return
   }
@@ -581,7 +582,7 @@ function openPending() {
 }
 
 function onGroupCellClick(g, d) {
-  if (!canManage.value) {
+  if (!canWrite.value) {
     ElMessage.info('当前账号只有查看权限')
     return
   }

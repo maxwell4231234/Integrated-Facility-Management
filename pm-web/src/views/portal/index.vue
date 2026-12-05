@@ -6,7 +6,7 @@
         <p>{{ today }} · {{ year }} 年度维保执行情况一览</p>
       </div>
       <div class="hero-actions">
-        <el-button v-if="canManage" type="primary" @click="$router.push('/maintenance/matrix')">
+        <el-button v-if="canWrite" type="primary" @click="$router.push('/maintenance/matrix')">
           管理年度排程
         </el-button>
         <el-button @click="$router.push('/maintenance/dispatch')">本月维保计划</el-button>
@@ -123,7 +123,8 @@ const today = computed(() => {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 星期${week}`
 })
 
-const canManage = computed(() => userStore.hasPerm('maintenance', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
+const canDelete = computed(() => userStore.hasPerm('maintenance', 'delete'))
 
 const stats = computed(() => [
   { key: 'total', label: '全年作业', value: num(data.value.total), color: '#303133', path: '/maintenance/matrix' },

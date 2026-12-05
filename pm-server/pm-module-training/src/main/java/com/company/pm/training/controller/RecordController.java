@@ -1,6 +1,7 @@
 package com.company.pm.training.controller;
 
 import com.company.pm.common.annotation.AuditLog;
+import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.training.constant.TrnConstants;
@@ -39,14 +40,14 @@ public class RecordController {
     }
 
     @PostMapping("/plans/{planId}/records")
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "record_create", target = "trn_record")
     public R<Long> create(@PathVariable Long planId, @Valid @RequestBody RecordSaveRequest req) {
         return R.ok(recordService.create(planId, req));
     }
 
     @PutMapping("/records/{id}")
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "record_update", target = "trn_record")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody RecordSaveRequest req) {
         recordService.update(id, req);
@@ -54,7 +55,8 @@ public class RecordController {
     }
 
     @DeleteMapping("/records/{id}")
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequireManagePassword
+    @RequirePermission(module = TrnConstants.MODULE, action = "delete")
     @AuditLog(module = TrnConstants.MODULE, action = "record_delete", target = "trn_record")
     public R<Void> delete(@PathVariable Long id) {
         recordService.delete(id);

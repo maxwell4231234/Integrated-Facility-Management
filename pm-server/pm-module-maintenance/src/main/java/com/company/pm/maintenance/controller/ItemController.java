@@ -64,8 +64,7 @@ public class ItemController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_item")
     public R<Long> create(@Valid @RequestBody ItemSaveRequest req) {
         req.setId(null);
@@ -73,8 +72,7 @@ public class ItemController {
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_item")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ItemSaveRequest req) {
         itemService.update(id, req);
@@ -83,7 +81,7 @@ public class ItemController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "delete", target = "mnt_item")
     public R<Void> delete(@PathVariable Long id) {
         itemService.delete(id);
@@ -91,8 +89,7 @@ public class ItemController {
     }
 
     @PostMapping("/{id}/toggle")
-    @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "toggle", target = "mnt_item")
     public R<Map<String, Object>> toggle(@PathVariable Long id) {
         return R.ok(Map.of("active", itemService.toggle(id)));

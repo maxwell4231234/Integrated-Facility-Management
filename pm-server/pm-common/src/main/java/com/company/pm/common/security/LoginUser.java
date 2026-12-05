@@ -1,11 +1,13 @@
 package com.company.pm.common.security;
 
+import com.company.pm.common.base.PermissionAction;
+
 import java.util.Collections;
 import java.util.Set;
 
 /**
  * 登录态用户（由 JWT 解析得到，随请求线程传递）。
- * perms 形如 "maintenance:view" / "maintenance:manage" / "system:audit"。
+ * perms 形如 "maintenance:view" / "maintenance:write" / "maintenance:manage" / "system:audit"。
  */
 public class LoginUser {
 
@@ -28,11 +30,32 @@ public class LoginUser {
         this.perms = perms == null ? Collections.emptySet() : perms;
     }
 
+    /**
+     * 权限判定。命中任一即通过：
+     * <pre>
+     *   *:*                      超级管理员
+     *   module:*                 模块全权
+     *   module:action            精确授权
+     *   module:manage            蕴含 module:write 与 module:delete（历史兼容）
+     * </pre>
+     * 判定规则见 {@link com.company.pm.common.base.PermissionAction}。
+     */
     public boolean hasPerm(String module, String action) {
-        if (perms == null) {
+        if (perms == null || module == null || action == null) {
             return false;
         }
-        return perms.contains("*:*") || perms.contains(module + ":" + action);
+        if (perms.contains("*:*") || perms.contains(module + ":*")) {
+            return true;
+        }
+        if (perms.contains(module + ":" + action)) {
+            return true;
+        }
+        // manage 是 write + delete 的并集：老数据只有 manage 的，照样能写能删
+        if (PermissionAction.MANAGE.equals(action)) {
+            return false;
+        }
+        return perms.contains(module + ":" + PermissionAction.MANAGE)
+                && PermissionAction.impliedBy(PermissionAction.MANAGE, action);
     }
 
     public Long getId() {

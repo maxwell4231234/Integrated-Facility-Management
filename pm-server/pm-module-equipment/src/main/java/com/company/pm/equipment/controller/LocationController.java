@@ -46,8 +46,7 @@ public class LocationController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "create", target = "eqp_location")
     public R<Long> create(@Valid @RequestBody LocationSaveRequest req) {
         req.setId(null);
@@ -55,8 +54,7 @@ public class LocationController {
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "update", target = "eqp_location")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody LocationSaveRequest req) {
         locationService.update(id, req);
@@ -65,7 +63,7 @@ public class LocationController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "delete")
     @AuditLog(module = EqpConstants.MODULE, action = "delete", target = "eqp_location")
     public R<Void> delete(@PathVariable Long id) {
         locationService.delete(id);

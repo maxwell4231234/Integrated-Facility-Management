@@ -51,7 +51,7 @@ public class AttachController {
     }
 
     @PostMapping
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "upload", target = "eqp_attach")
     public R<List<AttachVo>> upload(@RequestParam("files") MultipartFile[] files,
                                     @RequestParam Long assetId,
@@ -60,7 +60,7 @@ public class AttachController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "delete")
     @AuditLog(module = EqpConstants.MODULE, action = "delete_attach", target = "eqp_attach")
     public R<Void> delete(@PathVariable Long id) {
         attachService.delete(id);

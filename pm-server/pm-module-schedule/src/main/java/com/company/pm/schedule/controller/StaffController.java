@@ -43,8 +43,7 @@ public class StaffController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "manage")
+    @RequirePermission(module = SchConstants.MODULE, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "create", target = "sch_staff")
     public R<Long> create(@Valid @RequestBody StaffSaveRequest req) {
         req.setId(null);
@@ -52,8 +51,7 @@ public class StaffController {
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "manage")
+    @RequirePermission(module = SchConstants.MODULE, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "update", target = "sch_staff")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody StaffSaveRequest req) {
         staffService.update(id, req);
@@ -62,7 +60,7 @@ public class StaffController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "manage")
+    @RequirePermission(module = SchConstants.MODULE, action = "delete")
     @AuditLog(module = SchConstants.MODULE, action = "delete", target = "sch_staff")
     public R<Void> delete(@PathVariable Long id) {
         staffService.delete(id);

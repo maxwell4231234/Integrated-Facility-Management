@@ -6,12 +6,12 @@
         <span class="sub">位置 / 分类树 → 一物一码建档 → 技术参数 → 维保履历 → 状态与调拨</span>
       </div>
       <div class="head-right">
-        <el-button v-if="canManage" @click="locDrawerVisible = true">位置管理</el-button>
-        <el-button v-if="canManage" @click="catDrawerVisible = true">分类管理</el-button>
+        <el-button v-if="canWrite" @click="locDrawerVisible = true">位置管理</el-button>
+        <el-button v-if="canWrite" @click="catDrawerVisible = true">分类管理</el-button>
         <el-button @click="openImport" v-if="canImport">导入</el-button>
         <el-button @click="downloadTemplate" v-if="canImport">模板</el-button>
         <el-button @click="onExport" v-if="canExport">导出</el-button>
-        <el-button type="primary" :icon="Plus" @click="openForm(null)" v-if="canManage">新增设备</el-button>
+        <el-button type="primary" :icon="Plus" @click="openForm(null)" v-if="canWrite">新增设备</el-button>
       </div>
     </div>
 
@@ -132,16 +132,16 @@
           </el-table-column>
           <el-table-column label="操作" width="166" fixed="right">
             <template #default="{ row }">
-              <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
+              <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-dropdown v-if="canManage" trigger="click" @command="(cmd) => onRowCmd(cmd, row)">
+              <el-dropdown v-if="canWrite || canDelete" trigger="click" @command="(cmd) => onRowCmd(cmd, row)">
                 <el-button link type="primary">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="status">变更状态</el-dropdown-item>
                     <el-dropdown-item command="move">调拨位置</el-dropdown-item>
                     <el-dropdown-item command="qr">打印二维码</el-dropdown-item>
-                    <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                    <el-dropdown-item v-if="canDelete" command="delete" divided>删除</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -438,12 +438,12 @@
               <span class="attach-actions">
                 <el-button link size="small" type="primary" @click="previewAttach(a)">预览</el-button>
                 <el-button link size="small" @click="downloadAttach(a)">下载</el-button>
-                <el-button v-if="canManage" link size="small" type="danger" @click="removeAttach(a)">删除</el-button>
+                <el-button v-if="canDelete" link size="small" type="danger" @click="removeAttach(a)">删除</el-button>
               </span>
             </div>
           </div>
           <div v-else class="muted sec-empty">暂无附件</div>
-          <el-upload v-if="canManage" :show-file-list="false" multiple :http-request="onAttachUpload" style="margin-top: 8px">
+          <el-upload v-if="canWrite" :show-file-list="false" multiple :http-request="onAttachUpload" style="margin-top: 8px">
             <el-button size="small" type="primary" plain>上传附件（铭牌 / 合格证 / 说明书 / 验收单）</el-button>
           </el-upload>
         </div>
@@ -473,7 +473,8 @@ import * as api from '@/api/equipment'
 import TreeManageDrawer from './TreeManageDrawer.vue'
 
 const userStore = useUserStore()
-const canManage = computed(() => userStore.hasPerm('equipment', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('equipment', 'write'))
+const canDelete = computed(() => userStore.hasPerm('equipment', 'delete'))
 const canExport = computed(() => userStore.hasPerm('equipment', 'export'))
 const canImport = computed(() => userStore.hasPerm('equipment', 'import'))
 

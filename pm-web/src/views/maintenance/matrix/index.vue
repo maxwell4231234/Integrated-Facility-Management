@@ -18,7 +18,7 @@
         <el-input v-model="query.keyword" placeholder="项目名称 / 内容" clearable style="width: 180px"
                   @keyup.enter="load" @clear="load" />
         <el-button :icon="Search" @click="load">查询</el-button>
-        <el-button v-if="canManage" :icon="Refresh" @click="onAuto">重算排程</el-button>
+        <el-button v-if="canDelete" :icon="Refresh" @click="onAuto">重算排程</el-button>
         <el-button v-if="canImport" @click="importVisible = true">Excel 导入</el-button>
         <el-button v-if="canExport" @click="onExport">导出</el-button>
       </div>
@@ -197,7 +197,8 @@ const years = computed(() => {
   const y = new Date().getFullYear()
   return [y - 1, y, y + 1, y + 2]
 })
-const canManage = computed(() => userStore.hasPerm('maintenance', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
+const canDelete = computed(() => userStore.hasPerm('maintenance', 'delete'))
 const canImport = computed(() => userStore.hasPerm('maintenance', 'import'))
 const canExport = computed(() => userStore.hasPerm('maintenance', 'export'))
 
@@ -264,7 +265,7 @@ async function load() {
 }
 
 function openCell(row, m) {
-  if (!canManage.value) {
+  if (!canWrite.value) {
     ElMessage.info('当前账号无维保管理权限')
     return
   }

@@ -1,6 +1,7 @@
 package com.company.pm.system.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.pm.common.base.PermissionAction;
 import com.company.pm.system.entity.SysDict;
 import com.company.pm.system.entity.SysManagePwd;
 import com.company.pm.system.entity.SysPermission;
@@ -25,17 +26,35 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 初始化种子数据：角色、管理员账号、权限、字典、全局管理密码。
+ * 初始化种子数据：角色、演示账号、三档权限、字典、全局管理密码。
  * 幂等：已存在则跳过，可安全重复启动。
  *
- * 默认账号：admin / Admin@123
- * 默认管理密码：Manage@123（首次上线必须修改）
+ * <p><b>三档权限模型</b>（详见 docs/权限管控方案.md）：
+ * <ul>
+ *   <li>A 系统管理员 {@code ADMIN}：{@code *:*}，删除、导入、配置、账号全权</li>
+ *   <li>B 日常操作 {@code ENGINEER}：7 个业务模块的 view + write + export，
+ *       外加系统模块的归档与任务日志只读；<b>无 delete / import / template</b></li>
+ *   <li>C 仅查看 {@code OPERATOR}：7 个业务模块的 view，连导出都不给</li>
+ * </ul>
+ *
+ * <p>注意：本类只做「补齐」，不删除任何已有授权。老库里 {@code X:manage}、
+ * {@code X:import} 这类超配记录由 {@code sql/06-permission-3tier.sql} 一次性清理，
+ * 这样现场在界面上按需开的 {@code maintenance:template} 不会被重启冲掉。
+ *
+ * <p>演示账号：admin / Admin@123（A）、engineer / Test@123（B）、viewer / View@123（C）。
+ * 全局管理密码：Manage@123（首次上线必须修改）。
  */
 @Component
 @Order(1)
 public class DataSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
+
+    /** 七个业务模块，三档授权的授予维度 */
+    private static final String[] BIZ_MODULES = {
+            "maintenance", "training", "contract", "project",
+            "schedule", "doc", "equipment"
+    };
 
     private final SysUserMapper userMapper;
     private final SysRoleMapper roleMapper;
@@ -59,80 +78,33 @@ public class DataSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        // ---- 三个内置角色（编码固定不变，名称随三档语义） ----
         Long adminRoleId = ensureRole("ADMIN", "系统管理员");
-        Long engineerRoleId = ensureRole("ENGINEER", "工程主管");
-        Long operatorRoleId = ensureRole("OPERATOR", "维保执行人");
+        Long engineerRoleId = ensureRole("ENGINEER", "日常操作");
+        Long operatorRoleId = ensureRole("OPERATOR", "仅查看");
 
-        // 全模块权限骨架：后续模块接入时按同样粒度授予
+        // ---- A 系统管理员：全部放开 ----
         ensurePermission(adminRoleId, "*", "*");
-        ensurePermission(engineerRoleId, "maintenance", "view");
-        ensurePermission(engineerRoleId, "maintenance", "manage");
-        ensurePermission(engineerRoleId, "maintenance", "import");
-        ensurePermission(engineerRoleId, "maintenance", "export");
-        // 维保报告模板配置：与日常填报分开授权，只有工程主管能改模板，维保执行人只能按模板填
-        ensurePermission(engineerRoleId, "maintenance", "template");
-        ensurePermission(operatorRoleId, "maintenance", "view");
-        ensurePermission(operatorRoleId, "maintenance", "export");
 
-        // 培训管理：工程主管可维护与导入导出，维保执行人只读 + 导出
-        ensurePermission(engineerRoleId, "training", "view");
-        ensurePermission(engineerRoleId, "training", "manage");
-        ensurePermission(engineerRoleId, "training", "import");
-        ensurePermission(engineerRoleId, "training", "export");
-        ensurePermission(operatorRoleId, "training", "view");
-
-        // 排班管理：工程主管可维护/生成/导出，维保执行人只读 + 导出（看自己的班）
-        ensurePermission(engineerRoleId, "schedule", "view");
-        ensurePermission(engineerRoleId, "schedule", "manage");
-        ensurePermission(engineerRoleId, "schedule", "export");
-        ensurePermission(operatorRoleId, "schedule", "view");
-        ensurePermission(operatorRoleId, "schedule", "export");
-
-        // 合同管理：工程主管可维护/终止/导出，维保执行人只读 + 导出
-        ensurePermission(engineerRoleId, "contract", "view");
-        ensurePermission(engineerRoleId, "contract", "manage");
-        ensurePermission(engineerRoleId, "contract", "export");
-        ensurePermission(operatorRoleId, "contract", "view");
-        ensurePermission(operatorRoleId, "contract", "export");
-
-        // 工程施工：工程主管可维护/上报进度/导出，维保执行人只读 + 导出（现场可查资料）
-        ensurePermission(engineerRoleId, "project", "view");
-        ensurePermission(engineerRoleId, "project", "manage");
-        ensurePermission(engineerRoleId, "project", "export");
-        ensurePermission(operatorRoleId, "project", "view");
-        ensurePermission(operatorRoleId, "project", "export");
-
-        // 作业文件：工程主管可维护/发布/导出，维保执行人只读 + 导出（现场随时查指导书）
-        ensurePermission(engineerRoleId, "doc", "view");
-        ensurePermission(engineerRoleId, "doc", "manage");
-        ensurePermission(engineerRoleId, "doc", "export");
-        ensurePermission(operatorRoleId, "doc", "view");
-        ensurePermission(operatorRoleId, "doc", "export");
-
-        // 设备台账：工程主管可维护/导入/导出，维保执行人只读 + 导出（现场核对铭牌、扫码查设备）
-        ensurePermission(engineerRoleId, "equipment", "view");
-        ensurePermission(engineerRoleId, "equipment", "manage");
-        ensurePermission(engineerRoleId, "equipment", "import");
-        ensurePermission(engineerRoleId, "equipment", "export");
-        ensurePermission(operatorRoleId, "equipment", "view");
-        ensurePermission(operatorRoleId, "equipment", "export");
-
-        SysUser admin = userMapper.selectOne(new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, "admin"));
-        if (admin == null) {
-            admin = new SysUser();
-            admin.setUsername("admin");
-            admin.setPasswordHash(passwordEncoder.encode("Admin@123"));
-            admin.setRealName("系统管理员");
-            admin.setPost("工程管理");
-            admin.setStatus(1);
-            admin.setMustChangePwd(0);
-            userMapper.insert(admin);
-            SysUserRole ur = new SysUserRole();
-            ur.setUserId(admin.getId());
-            ur.setRoleId(adminRoleId);
-            userRoleMapper.insert(ur);
-            log.info("已初始化管理员账号 admin / Admin@123");
+        // ---- B 日常操作：能录、能改、能导出；不能删、不能批量导入、不能改配置 ----
+        for (String module : BIZ_MODULES) {
+            ensurePermission(engineerRoleId, module, PermissionAction.VIEW);
+            ensurePermission(engineerRoleId, module, PermissionAction.WRITE);
+            ensurePermission(engineerRoleId, module, PermissionAction.EXPORT);
         }
+        // 系统模块只给「版本归档」和「任务日志」；用户管理、审计日志不给
+        ensurePermission(engineerRoleId, "system", "archive");
+        ensurePermission(engineerRoleId, "system", "job");
+
+        // ---- C 仅查看：只看不改；导出默认不给，需要时在权限表里单独开 X:export ----
+        for (String module : BIZ_MODULES) {
+            ensurePermission(operatorRoleId, module, PermissionAction.VIEW);
+        }
+
+        // ---- 三档演示账号（已存在则不动，不覆盖现场改过的密码） ----
+        ensureUser("admin", "Admin@123", "系统管理员", "工程管理", adminRoleId);
+        ensureUser("engineer", "Test@123", "李工", "工程主管", engineerRoleId);
+        ensureUser("viewer", "View@123", "只读查看", "查看", operatorRoleId);
 
         SysManagePwd pwd = managePwdMapper.selectById(1L);
         if (pwd == null) {
@@ -222,6 +194,12 @@ public class DataSeeder implements ApplicationRunner {
     private Long ensureRole(String code, String name) {
         SysRole role = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>().eq(SysRole::getCode, code));
         if (role != null) {
+            // 角色名随三档语义同步（老库里 ENGINEER 叫「工程主管」、OPERATOR 叫「维保执行人」）
+            if (!name.equals(role.getName())) {
+                role.setName(name);
+                roleMapper.updateById(role);
+                log.info("角色 {} 名称更新为「{}」", code, name);
+            }
             return role.getId();
         }
         role = new SysRole();
@@ -229,6 +207,27 @@ public class DataSeeder implements ApplicationRunner {
         role.setName(name);
         roleMapper.insert(role);
         return role.getId();
+    }
+
+    /** 演示账号：只在不存在时创建，不覆盖现场已改过的密码 */
+    private void ensureUser(String username, String rawPassword, String realName, String post, Long roleId) {
+        SysUser exist = userMapper.selectOne(new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, username));
+        if (exist != null) {
+            return;
+        }
+        SysUser user = new SysUser();
+        user.setUsername(username);
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setRealName(realName);
+        user.setPost(post);
+        user.setStatus(1);
+        user.setMustChangePwd(0);
+        userMapper.insert(user);
+        SysUserRole ur = new SysUserRole();
+        ur.setUserId(user.getId());
+        ur.setRoleId(roleId);
+        userRoleMapper.insert(ur);
+        log.info("已初始化演示账号 {}（{}）", username, realName);
     }
 
     private void ensurePermission(Long roleId, String module, String action) {

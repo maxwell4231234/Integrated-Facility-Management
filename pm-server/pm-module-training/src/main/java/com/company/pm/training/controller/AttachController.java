@@ -55,7 +55,7 @@ public class AttachController {
      * 上传。ownerType=PLAN 传计划 id，ownerType=RECORD 传记录 id。
      */
     @PostMapping
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "upload", target = "trn_attach")
     public R<List<AttachVo>> upload(@RequestParam("files") MultipartFile[] files,
                                     @RequestParam(defaultValue = "PLAN") String ownerType,
@@ -121,7 +121,7 @@ public class AttachController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "delete")
     @AuditLog(module = TrnConstants.MODULE, action = "delete", target = "trn_attach")
     public R<Void> delete(@PathVariable Long id) {
         attachService.delete(id);

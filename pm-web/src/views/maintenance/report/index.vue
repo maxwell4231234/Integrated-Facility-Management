@@ -7,7 +7,7 @@
       </div>
       <div class="head-right">
         <el-button v-if="canTemplate" @click="$router.push('/maintenance/reports/templates')">模板配置</el-button>
-        <el-button type="primary" :icon="Plus" @click="openNew">新建报告</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openNew">新建报告</el-button>
       </div>
     </div>
 
@@ -62,11 +62,11 @@
       </el-table-column>
       <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="$router.push(`/maintenance/reports/${row.id}`)">编辑</el-button>
-          <el-button link type="primary" @click="onDuplicate(row)">复制</el-button>
-          <el-button v-if="row.status !== 'DONE'" link type="success" @click="onFinalize(row)">定稿</el-button>
-          <el-button v-else link @click="onReopen(row)">撤回</el-button>
-          <el-button link type="danger" @click="onDelete(row)">删除</el-button>
+          <el-button v-if="canWrite" link type="primary" @click="$router.push(`/maintenance/reports/${row.id}`)">编辑</el-button>
+          <el-button v-if="canWrite" link type="primary" @click="onDuplicate(row)">复制</el-button>
+          <el-button v-if="canWrite && row.status !== 'DONE'" link type="success" @click="onFinalize(row)">定稿</el-button>
+          <el-button v-else-if="canDelete" link @click="onReopen(row)">撤回</el-button>
+          <el-button v-if="canDelete" link type="danger" @click="onDelete(row)">删除</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -108,6 +108,8 @@ const userStore = useUserStore()
 
 /** 模板配置独立授权：没有 maintenance:template 的人看不到入口，也进不去页面 */
 const canTemplate = computed(() => userStore.hasPerm('maintenance', 'template'))
+const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
+const canDelete = computed(() => userStore.hasPerm('maintenance', 'delete'))
 
 const loading = ref(false)
 const rows = ref([])

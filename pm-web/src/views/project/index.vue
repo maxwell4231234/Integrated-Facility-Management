@@ -7,7 +7,7 @@
       </div>
       <div class="head-right">
         <el-button :icon="Download" @click="onExport">导出</el-button>
-        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openForm()">新增工程</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm()">新增工程</el-button>
       </div>
     </div>
 
@@ -122,12 +122,12 @@
       </el-table-column>
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
-          <el-button v-if="canManage && !isClosedStatus(row.status)" link type="success"
+          <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
+          <el-button v-if="canWrite && !isClosedStatus(row.status)" link type="success"
                      @click="openProgress(row)">上报</el-button>
           <el-button link type="primary" @click="openHistory(row)">进度</el-button>
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-          <el-button v-if="canManage" link type="danger" @click="onDelete(row)">删除</el-button>
+          <el-button v-if="canDelete" link type="danger" @click="onDelete(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -310,7 +310,7 @@
             <span class="doc-cat-name">{{ c.label }}</span>
             <el-tag v-if="isRequired(c.value)" size="small" type="danger" effect="plain">必备</el-tag>
             <span class="doc-count">{{ docsOf(c.value).length }} 份</span>
-            <label class="doc-upload" v-if="canManage">
+            <label class="doc-upload" v-if="canWrite">
               <input type="file" hidden @change="(e) => onDocPick(e, c.value)" />
               <el-icon><Upload /></el-icon> 上传
             </label>
@@ -321,7 +321,7 @@
             <span class="doc-size">{{ sizeText(d.fileSize) }}</span>
             <el-button link type="primary" @click="previewDoc(d)">预览</el-button>
             <el-button link type="primary" @click="downloadDoc(d)">下载</el-button>
-            <el-button v-if="canManage" link type="danger" @click="onDeleteDoc(d)">删除</el-button>
+            <el-button v-if="canDelete" link type="danger" @click="onDeleteDoc(d)">删除</el-button>
           </div>
         </div>
       </div>
@@ -373,7 +373,7 @@
           <span class="boq-title">工程清单</span>
           <span class="boq-tag">工程量清单 / 报价清单</span>
           <span class="boq-count">{{ boqDocs.length }} 份</span>
-          <label v-if="canManage" class="boq-upload" :class="{ busy: boqUploading }">
+          <label v-if="canWrite" class="boq-upload" :class="{ busy: boqUploading }">
             <input type="file" hidden multiple :disabled="boqUploading" @change="onBoqPick" />
             <el-icon><Upload /></el-icon> {{ boqUploading ? '上传中…' : '上传清单' }}
           </label>
@@ -386,7 +386,7 @@
           <span class="doc-time">{{ (d.createdAt || '').slice(0, 10) }}</span>
           <el-button link type="primary" @click="previewDoc(d)">预览</el-button>
           <el-button link type="primary" @click="downloadDoc(d)">下载</el-button>
-          <el-button v-if="canManage" link type="danger" @click="onDeleteDoc(d)">删除</el-button>
+          <el-button v-if="canDelete" link type="danger" @click="onDeleteDoc(d)">删除</el-button>
         </div>
       </div>
     </el-drawer>
@@ -408,7 +408,8 @@ import * as api from '@/api/project'
 import { useUserStore } from '@/store/user'
 
 const userStore = useUserStore()
-const canManage = computed(() => userStore.hasPerm('project', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('project', 'write'))
+const canDelete = computed(() => userStore.hasPerm('project', 'delete'))
 const staleDays = ref(15)
 
 const meta = reactive({

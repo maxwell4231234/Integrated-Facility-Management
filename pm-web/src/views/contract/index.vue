@@ -6,9 +6,9 @@
         <span class="sub">合同台账 → 到期提醒 → 维保项目关联 → 扫描件与版本归档</span>
       </div>
       <div class="head-right">
-        <el-button :icon="Refresh" @click="onRefreshStatus">刷新到期状态</el-button>
+        <el-button v-if="canWrite" :icon="Refresh" @click="onRefreshStatus">刷新到期状态</el-button>
         <el-button v-if="canExport" @click="onExport">导出</el-button>
-        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openForm(null)">新增合同</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm(null)">新增合同</el-button>
       </div>
     </div>
 
@@ -103,18 +103,18 @@
       </el-table-column>
       <el-table-column label="扫描件" width="66" align="center">
         <template #default="{ row }">
-          <el-button link :type="row.hasFile ? 'success' : 'info'" @click="openFile(row)">
+          <el-button link :type="row.hasFile ? 'success' : 'info'" :disabled="!canWrite" @click="openFile(row)">
             {{ row.hasFile ? '已上传' : '上传' }}
           </el-button>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="196" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
-          <el-button v-if="canManage && row.status !== 'TERMINATED'" link type="warning"
+          <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
+          <el-button v-if="canDelete && row.status !== 'TERMINATED'" link type="warning"
                      @click="openTerminate(row)">终止</el-button>
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-          <el-button v-if="canManage" link type="danger" @click="onDelete(row)">删除</el-button>
+          <el-button v-if="canDelete" link type="danger" @click="onDelete(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -236,15 +236,15 @@
     <el-dialog v-model="fileVisible" title="合同扫描件" width="520px" destroy-on-close>
       <div class="file-row">
         <span class="file-name">{{ fileRow?.fileName || '尚未上传' }}</span>
-        <el-upload :show-file-list="false" :http-request="onUpload" :disabled="!canManage">
-          <el-button v-if="canManage" size="small" type="primary">{{ fileRow?.hasFile ? '重新上传' : '上传' }}</el-button>
+        <el-upload :show-file-list="false" :http-request="onUpload" :disabled="!canWrite">
+          <el-button v-if="canWrite" size="small" type="primary">{{ fileRow?.hasFile ? '重新上传' : '上传' }}</el-button>
         </el-upload>
       </div>
       <div class="file-tip">支持 PDF / 图片 / Office（Office 预览依赖本机 soffice，转换失败时请下载查看）。</div>
       <div class="file-actions">
         <el-button size="small" :disabled="!fileRow?.hasFile" @click="onPreview(fileRow)">预览</el-button>
         <el-button size="small" :disabled="!fileRow?.hasFile" @click="onDownload(fileRow)">下载</el-button>
-        <el-button size="small" type="danger" plain :disabled="!fileRow?.hasFile || !canManage"
+        <el-button size="small" type="danger" plain :disabled="!fileRow?.hasFile || !canDelete"
                    @click="onDeleteFile(fileRow)">删除</el-button>
       </div>
     </el-dialog>
@@ -294,7 +294,8 @@ import * as api from '@/api/contract'
 import { itemOptions } from '@/api/maintenance'
 
 const userStore = useUserStore()
-const canManage = computed(() => userStore.hasPerm('contract', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('contract', 'write'))
+const canDelete = computed(() => userStore.hasPerm('contract', 'delete'))
 const canExport = computed(() => userStore.hasPerm('contract', 'export'))
 
 const loading = ref(false)
@@ -620,7 +621,7 @@ function onExport() {
 onMounted(async () => {
   await loadMeta()
   await loadDash()
-  if (canManage.value) {
+  if (canWrite.value) {
     try {
       await api.refreshStatus()
       await loadDash()

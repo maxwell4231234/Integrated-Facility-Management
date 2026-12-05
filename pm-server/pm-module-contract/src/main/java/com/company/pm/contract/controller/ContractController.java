@@ -64,7 +64,7 @@ public class ContractController {
 
     /** 批量刷新到期状态（幂等）。前端进入列表页时调用一次，把跨过到期日的合同置为「已到期」 */
     @PostMapping("/refresh-status")
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "write")
     @AuditLog(module = CtrConstants.MODULE, action = "refresh_status", target = "ctr_contract")
     public R<Map<String, Object>> refreshStatus() {
         return R.ok(contractService.refreshStatus());
@@ -91,16 +91,14 @@ public class ContractController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "write")
     @AuditLog(module = CtrConstants.MODULE, action = "create", target = "ctr_contract")
     public R<Long> create(@Valid @RequestBody ContractSaveRequest req) {
         return R.ok(contractService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "write")
     @AuditLog(module = CtrConstants.MODULE, action = "update", target = "ctr_contract")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ContractSaveRequest req) {
         contractService.update(id, req);
@@ -109,7 +107,7 @@ public class ContractController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "delete")
     @AuditLog(module = CtrConstants.MODULE, action = "delete", target = "ctr_contract")
     public R<Void> delete(@PathVariable Long id) {
         contractService.delete(id);
@@ -119,7 +117,7 @@ public class ContractController {
     /** 终止：原因必填，记录终止日期 */
     @PostMapping("/{id}/terminate")
     @RequireManagePassword
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "delete")
     @AuditLog(module = CtrConstants.MODULE, action = "terminate", target = "ctr_contract")
     public R<Map<String, Object>> terminate(@PathVariable Long id, @Valid @RequestBody TerminateRequest req) {
         return R.ok(contractService.terminate(id, req));
@@ -134,8 +132,7 @@ public class ContractController {
     }
 
     @PutMapping("/{id}/items")
-    @RequireManagePassword
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "write")
     @AuditLog(module = CtrConstants.MODULE, action = "relate_items", target = "ctr_item_rel")
     public R<Map<String, Object>> saveItems(@PathVariable Long id, @RequestBody ItemRelRequest req) {
         return R.ok(contractService.saveItems(id, req.getItemIds()));
@@ -144,8 +141,7 @@ public class ContractController {
     // ---------------------------------------------------------------- 扫描件
 
     @PostMapping("/{id}/file")
-    @RequireManagePassword
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "write")
     @AuditLog(module = CtrConstants.MODULE, action = "upload", target = "ctr_contract")
     public R<ContractVo> upload(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
         return R.ok(contractService.uploadFile(id, file));
@@ -213,7 +209,7 @@ public class ContractController {
 
     @DeleteMapping("/{id}/file")
     @RequireManagePassword
-    @RequirePermission(module = CtrConstants.MODULE, action = "manage")
+    @RequirePermission(module = CtrConstants.MODULE, action = "delete")
     @AuditLog(module = CtrConstants.MODULE, action = "delete_file", target = "ctr_contract")
     public R<Void> deleteFile(@PathVariable Long id) {
         contractService.deleteFile(id);

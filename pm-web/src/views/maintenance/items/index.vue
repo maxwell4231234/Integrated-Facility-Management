@@ -12,7 +12,7 @@
         <el-button v-if="canImport" @click="importVisible = true">Excel 导入</el-button>
         <el-button v-if="canImport" @click="onTemplate">下载模板</el-button>
         <el-button v-if="canExport" @click="onExport">导出</el-button>
-        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openForm(null)">新增项目</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm(null)">新增项目</el-button>
       </div>
     </div>
 
@@ -87,11 +87,11 @@
       </el-table-column>
       <el-table-column label="操作" width="176" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
+          <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
           <el-button link type="primary" @click="$router.push(`/maintenance/matrix`)">看排程</el-button>
-          <el-button v-if="canManage" link :type="row.active === 1 ? 'warning' : 'success'"
+          <el-button v-if="canWrite" link :type="row.active === 1 ? 'warning' : 'success'"
                      @click="onToggle(row)">{{ row.active === 1 ? '停用' : '启用' }}</el-button>
-          <el-button v-if="canManage" link type="danger" @click="onDelete(row)">删除</el-button>
+          <el-button v-if="canDelete" link type="danger" @click="onDelete(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -142,7 +142,8 @@ const years = computed(() => {
   const y = new Date().getFullYear()
   return [y - 1, y, y + 1, y + 2]
 })
-const canManage = computed(() => userStore.hasPerm('maintenance', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
+const canDelete = computed(() => userStore.hasPerm('maintenance', 'delete'))
 const canImport = computed(() => userStore.hasPerm('maintenance', 'import'))
 const canExport = computed(() => userStore.hasPerm('maintenance', 'export'))
 

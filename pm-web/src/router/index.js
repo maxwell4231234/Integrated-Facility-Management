@@ -113,7 +113,7 @@ const routes = [
         path: 'system/users',
         name: 'users',
         component: () => import('@/views/system/user/index.vue'),
-        meta: { title: '用户与权限', module: 'system', action: 'view' }
+        meta: { title: '用户与权限', module: 'system', action: 'user' }
       },
       {
         path: 'system/audit',
@@ -125,13 +125,13 @@ const routes = [
         path: 'system/archives',
         name: 'archives',
         component: () => import('@/views/system/archive/index.vue'),
-        meta: { title: '版本归档', module: 'system', action: 'view' }
+        meta: { title: '版本归档', module: 'system', action: 'archive' }
       },
       {
         path: 'system/job-logs',
         name: 'job-logs',
         component: () => import('@/views/system/job-log/index.vue'),
-        meta: { title: '任务日志', module: 'system', action: 'view' }
+        meta: { title: '任务日志', module: 'system', action: 'job' }
       },
       { path: 'placeholder/:module', name: 'placeholder', component: () => import('@/views/placeholder/index.vue') }
     ]

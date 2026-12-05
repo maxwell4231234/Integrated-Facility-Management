@@ -49,11 +49,22 @@ export const useUserStore = defineStore('user', {
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem('pm_profile')
     },
-    /** 是否具备某模块某动作权限（superAdmin 全通过） */
+    /**
+     * 是否具备某模块某动作权限（superAdmin 全通过）。
+     *
+     * 判定顺序与后端 LoginUser.hasPerm 保持一致：
+     *   *:*  >  module:*  >  module:action  >  module:manage（蕴含 write 与 delete）
+     * 最后一条是为了兼容老库里只有 manage 的授权记录。
+     */
     hasPerm(module, action) {
       if (!this.profile) return false
       const perms = this.profile.perms || []
-      return perms.includes('*:*') || perms.includes(`${module}:${action}`)
+      if (perms.includes('*:*') || perms.includes(`${module}:*`)) return true
+      if (perms.includes(`${module}:${action}`)) return true
+      if (action !== 'manage' && perms.includes(`${module}:manage`)) {
+        return action === 'write' || action === 'delete'
+      }
+      return false
     }
   }
 })

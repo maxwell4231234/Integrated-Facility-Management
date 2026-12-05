@@ -21,7 +21,7 @@ public class JobLogController {
     }
 
     @GetMapping
-    @RequirePermission(module = "system", action = "view")
+    @RequirePermission(module = "system", action = "job")
     public R<PageResult<SysJobLog>> page(@RequestParam(required = false) String jobName,
                                          @RequestParam(defaultValue = "1") long page,
                                          @RequestParam(defaultValue = "20") long size) {

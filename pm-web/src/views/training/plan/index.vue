@@ -12,7 +12,7 @@
         <el-button v-if="canImport" @click="openImport">Excel 导入</el-button>
         <el-button v-if="canImport" @click="onTemplate">下载模板</el-button>
         <el-button v-if="canExport" @click="onExport">导出</el-button>
-        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openForm(null)">新增计划</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm(null)">新增计划</el-button>
       </div>
     </div>
 
@@ -93,16 +93,16 @@
       <el-table-column label="操作" width="136" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openRecords(row)">记录</el-button>
-          <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
-          <el-dropdown v-if="canManage" trigger="click" style="margin-left: 6px"
+          <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
+          <el-dropdown v-if="canWrite || canDelete" trigger="click" style="margin-left: 6px"
                        @command="(c) => onAction(c, row)">
             <el-button link type="primary">更多</el-button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item v-if="row.status === 'DRAFT'" command="publish">发布</el-dropdown-item>
                 <el-dropdown-item v-if="row.status === 'PUBLISHED'" command="close">关闭</el-dropdown-item>
-                <el-dropdown-item v-if="row.status === 'PUBLISHED'" command="unpublish">撤回草稿</el-dropdown-item>
-                <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                <el-dropdown-item v-if="canDelete && row.status === 'PUBLISHED'" command="unpublish">撤回草稿</el-dropdown-item>
+                <el-dropdown-item v-if="canDelete" command="delete" divided>删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -207,7 +207,8 @@ const years = computed(() => {
   const y = new Date().getFullYear()
   return [y - 1, y, y + 1, y + 2]
 })
-const canManage = computed(() => userStore.hasPerm('training', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('training', 'write'))
+const canDelete = computed(() => userStore.hasPerm('training', 'delete'))
 const canImport = computed(() => userStore.hasPerm('training', 'import'))
 const canExport = computed(() => userStore.hasPerm('training', 'export'))
 
@@ -326,7 +327,7 @@ function labelOf(v) {
 }
 
 function openPick(e, row, m) {
-  if (!canManage.value) {
+  if (!canWrite.value) {
     ElMessage.info('当前账号无培训管理权限')
     return
   }

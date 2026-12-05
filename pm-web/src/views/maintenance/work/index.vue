@@ -9,10 +9,10 @@
       </div>
       <div class="head-right">
         <el-button :icon="Document" @click="openReport">维保报告</el-button>
-        <el-button v-if="canManage && work.status !== 'DONE'" type="success" @click="onComplete">标记完成</el-button>
-        <el-button v-if="canManage && work.status !== 'DONE'" type="warning" @click="onDelay">标记延期</el-button>
-        <el-button v-if="canManage && work.status === 'DONE'" type="info" @click="onUndo">撤销完成</el-button>
-        <el-button v-if="canManage" type="primary" :loading="saving" @click="save">保存登记</el-button>
+        <el-button v-if="canWrite && work.status !== 'DONE'" type="success" @click="onComplete">标记完成</el-button>
+        <el-button v-if="canWrite && work.status !== 'DONE'" type="warning" @click="onDelay">标记延期</el-button>
+        <el-button v-if="canDelete && work.status === 'DONE'" type="info" @click="onUndo">撤销完成</el-button>
+        <el-button v-if="canWrite" type="primary" :loading="saving" @click="save">保存登记</el-button>
       </div>
     </div>
 
@@ -41,23 +41,23 @@
         <template #header><span class="card-title">现场登记</span></template>
         <el-form label-width="86px">
           <el-form-item label="作业状态">
-            <el-radio-group v-model="form.status" :disabled="!canManage">
+            <el-radio-group v-model="form.status" :disabled="!canWrite">
               <el-radio v-for="s in metaStore.statuses" :key="s.value" :value="s.value">{{ s.label }}</el-radio>
             </el-radio-group>
           </el-form-item>
           <el-form-item label="完成日期">
             <el-date-picker v-model="form.doneDate" type="date" value-format="YYYY-MM-DD"
-                            style="width: 100%" :disabled="!canManage" />
+                            style="width: 100%" :disabled="!canWrite" />
           </el-form-item>
           <el-form-item label="维保人">
-            <el-input v-model="form.inspector" maxlength="32" :disabled="!canManage" placeholder="实际作业人" />
+            <el-input v-model="form.inspector" maxlength="32" :disabled="!canWrite" placeholder="实际作业人" />
           </el-form-item>
           <el-form-item label="工单号">
-            <el-input v-model="form.workOrder" maxlength="32" :disabled="!canManage" placeholder="选填" />
+            <el-input v-model="form.workOrder" maxlength="32" :disabled="!canWrite" placeholder="选填" />
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="form.note" type="textarea" :rows="3" maxlength="500" show-word-limit
-                      :disabled="!canManage" placeholder="异常情况、更换备件等" />
+                      :disabled="!canWrite" placeholder="异常情况、更换备件等" />
           </el-form-item>
         </el-form>
       </el-card>
@@ -67,7 +67,7 @@
       <template #header>
         <div class="attach-head">
           <span class="card-title">现场照片与报告</span>
-          <div v-if="canManage" class="upload-actions">
+          <div v-if="canWrite" class="upload-actions">
             <el-radio-group v-model="kind" size="small">
               <el-radio-button v-for="k in metaStore.attachKinds" :key="k.value" :value="k.value">{{ k.label }}</el-radio-button>
             </el-radio-group>
@@ -98,7 +98,7 @@
           </div>
           <div class="attach-ops">
             <el-button link type="primary" @click="download(a)">下载</el-button>
-            <el-button v-if="canManage" link type="danger" @click="removeAttach(a)">删除</el-button>
+            <el-button v-if="canDelete" link type="danger" @click="removeAttach(a)">删除</el-button>
           </div>
         </div>
       </div>
@@ -144,7 +144,8 @@ const previewSrc = ref('')
 
 const form = reactive({ status: 'PENDING', doneDate: null, inspector: '', workOrder: '', note: '' })
 
-const canManage = computed(() => userStore.hasPerm('maintenance', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
+const canDelete = computed(() => userStore.hasPerm('maintenance', 'delete'))
 const statusType = computed(() => {
   if (work.value.status === 'DONE') return 'success'
   if (work.value.status === 'DELAY') return 'warning'

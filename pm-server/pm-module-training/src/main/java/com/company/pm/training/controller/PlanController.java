@@ -75,8 +75,7 @@ public class PlanController {
      * 点格改状态（完成 / 待开始 / 逾期）；status 传空表示恢复按实施记录自动推导。
      */
     @PutMapping("/{id}/month-status")
-    @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "update_month_status", target = "trn_plan_status")
     public R<Map<String, Object>> updateMonthStatus(@PathVariable Long id,
                                                     @Valid @RequestBody PlanMonthStatusRequest req) {
@@ -88,7 +87,7 @@ public class PlanController {
      */
     @DeleteMapping("/{id}/months/{month}")
     @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "delete")
     @AuditLog(module = TrnConstants.MODULE, action = "remove_month", target = "trn_plan")
     public R<Void> removeMonth(@PathVariable Long id, @PathVariable Integer month) {
         matrixService.removeMonth(id, month);
@@ -96,8 +95,7 @@ public class PlanController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "create", target = "trn_plan")
     public R<Long> create(@Valid @RequestBody PlanSaveRequest req) {
         req.setId(null);
@@ -105,8 +103,7 @@ public class PlanController {
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "update", target = "trn_plan")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody PlanSaveRequest req) {
         planService.update(id, req);
@@ -115,7 +112,7 @@ public class PlanController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "delete")
     @AuditLog(module = TrnConstants.MODULE, action = "delete", target = "trn_plan")
     public R<Void> delete(@PathVariable Long id) {
         planService.delete(id);
@@ -124,16 +121,14 @@ public class PlanController {
 
     /** 发布：置「已发布」并归档当年计划 */
     @PostMapping("/{id}/publish")
-    @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "publish", target = "trn_plan")
     public R<Map<String, Object>> publish(@PathVariable Long id) {
         return R.ok(planService.publish(id));
     }
 
     @PostMapping("/{id}/close")
-    @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "close", target = "trn_plan")
     public R<Void> close(@PathVariable Long id) {
         planService.close(id);
@@ -142,7 +137,7 @@ public class PlanController {
 
     @PostMapping("/{id}/unpublish")
     @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "manage")
+    @RequirePermission(module = TrnConstants.MODULE, action = "delete")
     @AuditLog(module = TrnConstants.MODULE, action = "unpublish", target = "trn_plan")
     public R<Void> unpublish(@PathVariable Long id) {
         planService.unpublish(id);

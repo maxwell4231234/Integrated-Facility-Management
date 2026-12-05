@@ -36,7 +36,7 @@ public class UserController {
     }
 
     @GetMapping
-    @RequirePermission(module = "system", action = "view")
+    @RequirePermission(module = "system", action = "user")
     public R<PageResult<UserVo>> page(@RequestParam(required = false) String keyword,
                                      @RequestParam(required = false) Integer status,
                                      @RequestParam(defaultValue = "1") long page,
@@ -57,7 +57,7 @@ public class UserController {
 
     @PostMapping
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "manage")
+    @RequirePermission(module = "system", action = "user")
     @AuditLog(module = "system", action = "create", target = "user")
     public R<Long> create(@Valid @RequestBody UserSaveRequest req) {
         req.setId(null);
@@ -66,7 +66,7 @@ public class UserController {
 
     @PutMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "manage")
+    @RequirePermission(module = "system", action = "user")
     @AuditLog(module = "system", action = "update", target = "user")
     public R<Long> update(@PathVariable Long id, @Valid @RequestBody UserSaveRequest req) {
         req.setId(id);
@@ -75,7 +75,7 @@ public class UserController {
 
     @PutMapping("/{id}/password")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "manage")
+    @RequirePermission(module = "system", action = "user")
     @AuditLog(module = "system", action = "reset_password", target = "user")
     public R<Void> resetPassword(@PathVariable Long id, @RequestBody Map<String, String> body) {
         userService.resetPassword(id, body.get("password"));
@@ -84,7 +84,7 @@ public class UserController {
 
     @PutMapping("/{id}/status")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "manage")
+    @RequirePermission(module = "system", action = "user")
     @AuditLog(module = "system", action = "toggle_status", target = "user")
     public R<Void> toggleStatus(@PathVariable Long id, @RequestBody Map<String, Integer> body) {
         userService.toggleStatus(id, body.get("status"));

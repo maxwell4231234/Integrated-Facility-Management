@@ -39,6 +39,7 @@ public class ArchiveController {
     }
 
     @GetMapping
+    @RequirePermission(module = "system", action = "archive")
     public R<PageResult<SysArchiveRecord>> page(@RequestParam(required = false) String module,
                                                 @RequestParam(required = false) String objectType,
                                                 @RequestParam(required = false) Long objectId,
@@ -53,7 +54,7 @@ public class ArchiveController {
     }
 
     @GetMapping("/{id}/download")
-    @RequirePermission(module = "system", action = "view")
+    @RequirePermission(module = "system", action = "archive")
     public ResponseEntity<Resource> download(@PathVariable Long id) {
         SysArchiveRecord rec = mapper.selectById(id);
         if (rec == null) {

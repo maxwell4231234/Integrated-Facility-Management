@@ -39,8 +39,7 @@ public class CategoryController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "create", target = "eqp_category")
     public R<Long> create(@Valid @RequestBody CategorySaveRequest req) {
         req.setId(null);
@@ -48,8 +47,7 @@ public class CategoryController {
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "update", target = "eqp_category")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody CategorySaveRequest req) {
         categoryService.update(id, req);
@@ -58,7 +56,7 @@ public class CategoryController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "delete")
     @AuditLog(module = EqpConstants.MODULE, action = "delete", target = "eqp_category")
     public R<Void> delete(@PathVariable Long id) {
         categoryService.delete(id);

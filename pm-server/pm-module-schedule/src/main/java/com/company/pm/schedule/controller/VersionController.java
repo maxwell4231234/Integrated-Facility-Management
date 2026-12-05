@@ -46,7 +46,7 @@ public class VersionController {
 
     @PostMapping("/{id}/rollback")
     @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "manage")
+    @RequirePermission(module = SchConstants.MODULE, action = "delete")
     @AuditLog(module = SchConstants.MODULE, action = "rollback", target = "sch_version")
     public R<Map<String, Object>> rollback(@PathVariable Long id) {
         return R.ok(versionService.rollback(id));

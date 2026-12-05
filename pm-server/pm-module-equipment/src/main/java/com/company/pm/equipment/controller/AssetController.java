@@ -97,8 +97,7 @@ public class AssetController {
 
     /** 从现有维保项目反推设备；dryRun=true 只出清单不落库 */
     @PostMapping("/derive")
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "derive", target = "eqp_asset")
     public R<DeriveResultVo> derive(@RequestBody(required = false) DeriveRequest req) {
         DeriveRequest r = req == null ? new DeriveRequest() : req;
@@ -109,7 +108,7 @@ public class AssetController {
 
     /** 二维码标签打印后回写打印时间 */
     @PostMapping("/qr-printed")
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     public R<Void> qrPrinted(@RequestBody List<Long> ids) {
         assetService.markQrPrinted(ids);
         return R.ok();
@@ -122,8 +121,7 @@ public class AssetController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "create", target = "eqp_asset")
     public R<Long> create(@Valid @RequestBody AssetSaveRequest req) {
         req.setId(null);
@@ -131,8 +129,7 @@ public class AssetController {
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "update", target = "eqp_asset")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody AssetSaveRequest req) {
         assetService.update(id, req);
@@ -142,7 +139,7 @@ public class AssetController {
     /** 状态变更：维修中 / 停用 / 闲置 / 在用 / 报废，原因必填 */
     @PutMapping("/{id}/status")
     @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "change_status", target = "eqp_asset")
     public R<Map<String, Object>> changeStatus(@PathVariable Long id,
                                                @Valid @RequestBody StatusChangeRequest req) {
@@ -151,8 +148,7 @@ public class AssetController {
 
     /** 位置调拨：换位置但编号不变 */
     @PutMapping("/{id}/move")
-    @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "move", target = "eqp_asset")
     public R<Void> move(@PathVariable Long id, @Valid @RequestBody MoveRequest req) {
         assetService.move(id, req);
@@ -161,7 +157,7 @@ public class AssetController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "manage")
+    @RequirePermission(module = EqpConstants.MODULE, action = "delete")
     @AuditLog(module = EqpConstants.MODULE, action = "delete", target = "eqp_asset")
     public R<Void> delete(@PathVariable Long id) {
         assetService.delete(id);

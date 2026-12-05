@@ -56,8 +56,7 @@ public class ScheduleController {
 
     /** 点格改周期：code 传空即该月不排 */
     @PostMapping("/cell")
-    @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update_cell", target = "mnt_work")
     public R<Map<String, Object>> updateCell(@Valid @RequestBody CellUpdateRequest req) {
         int n = workService.updateCell(req.getYear(), req.getItemId(), req.getMonth(),
@@ -68,7 +67,7 @@ public class ScheduleController {
     /** 一键重算排程：不传 itemIds 表示全部启用项目 */
     @PostMapping("/auto")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "auto_schedule", target = "mnt_work")
     public R<Map<String, Object>> auto(@Valid @RequestBody AutoScheduleRequest req) {
         List<MntItem> items;

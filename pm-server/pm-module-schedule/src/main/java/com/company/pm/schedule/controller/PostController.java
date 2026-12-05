@@ -41,8 +41,7 @@ public class PostController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "manage")
+    @RequirePermission(module = SchConstants.MODULE, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "create", target = "sch_post")
     public R<Long> create(@Valid @RequestBody PostSaveRequest req) {
         req.setId(null);
@@ -50,8 +49,7 @@ public class PostController {
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "manage")
+    @RequirePermission(module = SchConstants.MODULE, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "update", target = "sch_post")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody PostSaveRequest req) {
         postService.update(id, req);
@@ -60,7 +58,7 @@ public class PostController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "manage")
+    @RequirePermission(module = SchConstants.MODULE, action = "delete")
     @AuditLog(module = SchConstants.MODULE, action = "delete", target = "sch_post")
     public R<Void> delete(@PathVariable Long id) {
         postService.delete(id);

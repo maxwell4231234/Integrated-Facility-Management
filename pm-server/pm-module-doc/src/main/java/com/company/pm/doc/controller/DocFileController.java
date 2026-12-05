@@ -77,16 +77,14 @@ public class DocFileController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "manage")
+    @RequirePermission(module = DocConstants.MODULE, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "create", target = "doc_file")
     public R<Long> create(@Valid @RequestBody DocSaveRequest req) {
         return R.ok(docService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "manage")
+    @RequirePermission(module = DocConstants.MODULE, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "update", target = "doc_file")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody DocSaveRequest req) {
         docService.update(id, req);
@@ -95,7 +93,7 @@ public class DocFileController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "manage")
+    @RequirePermission(module = DocConstants.MODULE, action = "delete")
     @AuditLog(module = DocConstants.MODULE, action = "delete", target = "doc_file")
     public R<Void> delete(@PathVariable Long id) {
         docService.delete(id);
@@ -112,8 +110,7 @@ public class DocFileController {
 
     /** 上传新版本：版本号自动递增；已发布文件上传后会退回「待发布」，需重新发布 */
     @PostMapping("/{id}/versions")
-    @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "manage")
+    @RequirePermission(module = DocConstants.MODULE, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "version_upload", target = "doc_version")
     public R<DocVersionVo> uploadVersion(@PathVariable Long id,
                                          @RequestParam(value = "changeNote", required = false) String changeNote,
@@ -184,8 +181,7 @@ public class DocFileController {
     // ---------------------------------------------------------------- 发布 / 作废
 
     @PostMapping("/{id}/publish")
-    @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "manage")
+    @RequirePermission(module = DocConstants.MODULE, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "publish", target = "doc_file")
     public R<Map<String, Object>> publish(@PathVariable Long id,
                                           @RequestBody(required = false) PublishRequest req) {
@@ -194,7 +190,7 @@ public class DocFileController {
 
     @PostMapping("/{id}/obsolete")
     @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "manage")
+    @RequirePermission(module = DocConstants.MODULE, action = "delete")
     @AuditLog(module = DocConstants.MODULE, action = "obsolete", target = "doc_file")
     public R<Map<String, Object>> obsolete(@PathVariable Long id, @Valid @RequestBody ObsoleteRequest req) {
         docService.obsolete(id, req.getReason());

@@ -21,7 +21,7 @@
       <div class="block">
         <div class="block-title">
           <span>培训课件</span>
-          <el-upload v-if="canManage" :show-file-list="false" :http-request="uploadMaterial">
+          <el-upload v-if="canWrite" :show-file-list="false" :http-request="uploadMaterial">
             <el-button size="small" :icon="Upload">上传课件</el-button>
           </el-upload>
         </div>
@@ -32,7 +32,7 @@
             <span class="fsize">{{ a.sizeLabel }}</span>
             <el-button link type="primary" :disabled="!a.previewable" @click="preview(a)">预览</el-button>
             <el-button link type="primary" @click="download(a)">下载</el-button>
-            <el-button v-if="canManage" link type="danger" @click="removeAttach(a, loadMaterials)">删除</el-button>
+            <el-button v-if="canDelete" link type="danger" @click="removeAttach(a, loadMaterials)">删除</el-button>
           </div>
         </div>
         <div v-else class="muted">还没有上传课件</div>
@@ -45,7 +45,7 @@
             实施记录
             <span class="hint">一个计划可以登记多次（分批培训、补训）</span>
           </span>
-          <el-button v-if="canManage" type="primary" size="small" :icon="Plus"
+          <el-button v-if="canWrite" type="primary" size="small" :icon="Plus"
                      :disabled="plan.status === 'CLOSED'" @click="openRecordForm(null)">登记实施</el-button>
         </div>
 
@@ -56,7 +56,7 @@
                 <div class="exp-title">
                   材料
                   <span class="hint">签到表、现场照片</span>
-                  <template v-if="canManage">
+                  <template v-if="canWrite">
                     <el-upload :show-file-list="false" :http-request="(o) => uploadRecordFile(o, row, 'sign')">
                       <el-button link type="primary">上传签到表</el-button>
                     </el-upload>
@@ -72,7 +72,7 @@
                     <span class="fsize">{{ a.sizeLabel }}</span>
                     <el-button link type="primary" :disabled="!a.previewable" @click="preview(a)">预览</el-button>
                     <el-button link type="primary" @click="download(a)">下载</el-button>
-                    <el-button v-if="canManage" link type="danger" @click="removeAttach(a, loadAll)">删除</el-button>
+                    <el-button v-if="canDelete" link type="danger" @click="removeAttach(a, loadAll)">删除</el-button>
                   </div>
                 </div>
                 <div v-else class="muted">这条记录还没有材料</div>
@@ -103,10 +103,10 @@
               </span>
             </template>
           </el-table-column>
-          <el-table-column v-if="canManage" label="操作" width="120">
+          <el-table-column v-if="canWrite || canDelete" label="操作" width="120">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openRecordForm(row)">编辑</el-button>
-              <el-button link type="danger" @click="onDeleteRecord(row)">删除</el-button>
+              <el-button v-if="canWrite" link type="primary" @click="openRecordForm(row)">编辑</el-button>
+              <el-button v-if="canDelete" link type="danger" @click="onDeleteRecord(row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -201,7 +201,8 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'changed'])
 
 const userStore = useUserStore()
-const canManage = computed(() => userStore.hasPerm('training', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('training', 'write'))
+const canDelete = computed(() => userStore.hasPerm('training', 'delete'))
 
 const loading = ref(false)
 const records = ref([])

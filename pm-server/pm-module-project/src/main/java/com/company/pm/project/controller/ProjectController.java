@@ -78,16 +78,14 @@ public class ProjectController {
     }
 
     @PostMapping
-    @RequireManagePassword
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "create", target = "prj_project")
     public R<Long> create(@Valid @RequestBody ProjectSaveRequest req) {
         return R.ok(projectService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "update", target = "prj_project")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ProjectSaveRequest req) {
         projectService.update(id, req);
@@ -96,7 +94,7 @@ public class ProjectController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "delete")
     @AuditLog(module = PrjConstants.MODULE, action = "delete", target = "prj_project")
     public R<Void> delete(@PathVariable Long id) {
         projectService.delete(id);
@@ -107,7 +105,7 @@ public class ProjectController {
 
     /** 进度上报：只能递增，日常操作不需要管理密码（与维保「完成登记」同强度） */
     @PostMapping("/{id}/progress")
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "progress", target = "prj_progress")
     public R<Map<String, Object>> reportProgress(@PathVariable Long id,
                                                 @Valid @RequestBody ProgressReportRequest req) {
@@ -116,8 +114,7 @@ public class ProjectController {
 
     /** 进度回退 / 修正：需管理密码 + 原因必填，落库留痕 */
     @PostMapping("/{id}/progress/adjust")
-    @RequireManagePassword
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "progress_adjust", target = "prj_progress")
     public R<Map<String, Object>> adjustProgress(@PathVariable Long id,
                                                 @Valid @RequestBody ProgressAdjustRequest req) {
@@ -133,7 +130,7 @@ public class ProjectController {
     // ---------------------------------------------------------------- 现场照片
 
     @PostMapping("/{id}/photos")
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "write")
     public R<Map<String, Object>> uploadPhoto(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
         return R.ok(projectService.uploadPhoto(id, file));
     }
@@ -175,7 +172,7 @@ public class ProjectController {
     }
 
     @PostMapping("/{id}/docs")
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "doc_upload", target = "prj_archive")
     public R<DocVo> uploadDoc(@PathVariable Long id,
                               @RequestParam("category") String category,
@@ -242,7 +239,7 @@ public class ProjectController {
     }
 
     @DeleteMapping("/{id}/docs/{docId}")
-    @RequirePermission(module = PrjConstants.MODULE, action = "manage")
+    @RequirePermission(module = PrjConstants.MODULE, action = "delete")
     @AuditLog(module = PrjConstants.MODULE, action = "doc_delete", target = "prj_archive")
     public R<Void> deleteDoc(@PathVariable Long id, @PathVariable Long docId) {
         projectService.deleteDoc(id, docId);

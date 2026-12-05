@@ -1,6 +1,7 @@
 package com.company.pm.maintenance.controller;
 
 import com.company.pm.common.annotation.AuditLog;
+import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.PageResult;
 import com.company.pm.common.api.R;
@@ -54,14 +55,14 @@ public class ReportController {
     }
 
     @PostMapping
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_report")
     public R<Long> create(@Valid @RequestBody ReportSaveRequest req) {
         return R.ok(reportService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ReportSaveRequest req) {
         reportService.update(id, req);
@@ -69,7 +70,8 @@ public class ReportController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequireManagePassword
+    @RequirePermission(module = MntConstants.MODULE, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "delete", target = "mnt_report")
     public R<Void> delete(@PathVariable Long id) {
         reportService.delete(id);
@@ -77,7 +79,7 @@ public class ReportController {
     }
 
     @PostMapping("/{id}/status")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report")
     public R<Void> changeStatus(@PathVariable Long id, @RequestParam String status) {
         reportService.changeStatus(id, status);
@@ -85,7 +87,7 @@ public class ReportController {
     }
 
     @PostMapping("/{id}/duplicate")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_report")
     public R<Long> duplicate(@PathVariable Long id) {
         return R.ok(reportService.duplicate(id));

@@ -7,7 +7,7 @@
       </div>
       <div class="head-right">
         <el-button v-if="canExport" :icon="Download" @click="onExport">导出</el-button>
-        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openForm()">新增文件</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm()">新增文件</el-button>
       </div>
     </div>
 
@@ -103,19 +103,19 @@
       </el-table-column>
       <el-table-column label="操作" width="196" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="canManage" link type="primary" @click="openForm(row)">编辑</el-button>
+          <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
           <el-button link type="primary" @click="openVersions(row)">版本</el-button>
           <el-button link type="primary" :disabled="!row.hasFile" @click="previewCurrent(row)">预览</el-button>
-          <el-button v-if="canManage && row.status !== 'OBSOLETE' && row.hasFile" link type="success"
+          <el-button v-if="canWrite && row.status !== 'OBSOLETE' && row.hasFile" link type="success"
                      @click="openPublish(row)">{{ row.status === 'ACTIVE' ? '重发' : '发布' }}</el-button>
-          <el-dropdown v-if="canManage" trigger="click" class="more" @command="onMore($event, row)">
+          <el-dropdown v-if="canWrite || canDelete" trigger="click" class="more" @command="onMore($event, row)">
             <el-button link type="primary">更多</el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="obsolete" :disabled="row.status === 'OBSOLETE'">
+                <el-dropdown-item v-if="canDelete" command="obsolete" :disabled="row.status === 'OBSOLETE'">
                   作废
                 </el-dropdown-item>
-                <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                <el-dropdown-item v-if="canDelete" command="delete" divided>删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -182,7 +182,7 @@
         </span>
       </div>
 
-      <div v-if="canManage && cur?.status !== 'OBSOLETE'" class="upload-box">
+      <div v-if="canWrite && cur?.status !== 'OBSOLETE'" class="upload-box">
         <el-upload drag :auto-upload="false" :show-file-list="false" :on-change="onVersionFile"
                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg">
           <div class="up-inner">
@@ -289,7 +289,8 @@ import * as api from '@/api/doc'
 import { useUserStore } from '@/store/user'
 
 const userStore = useUserStore()
-const canManage = computed(() => userStore.hasPerm('doc', 'manage'))
+const canWrite = computed(() => userStore.hasPerm('doc', 'write'))
+const canDelete = computed(() => userStore.hasPerm('doc', 'delete'))
 const canExport = computed(() => userStore.hasPerm('doc', 'export'))
 
 const num = (v) => Number(v || 0)

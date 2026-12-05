@@ -88,7 +88,7 @@ public class WorkAttachController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "delete", target = "mnt_work_attach")
     public R<Void> delete(@PathVariable Long id) {
         workService.deleteAttachment(id);

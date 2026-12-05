@@ -82,15 +82,15 @@
           <el-tag size="small" class="planned-tag" type="info">规划中</el-tag>
         </el-menu-item>
 
-        <el-sub-menu index="system">
+        <el-sub-menu v-if="canSystem" index="system">
           <template #title>
             <el-icon><Setting /></el-icon>
             <span>系统管理</span>
           </template>
-          <el-menu-item v-if="can('system', 'view')" index="/system/users">用户与权限</el-menu-item>
+          <el-menu-item v-if="can('system', 'user')" index="/system/users">用户与权限</el-menu-item>
           <el-menu-item v-if="can('system', 'audit')" index="/system/audit">审计日志</el-menu-item>
-          <el-menu-item v-if="can('system', 'view')" index="/system/archives">版本归档</el-menu-item>
-          <el-menu-item v-if="can('system', 'view')" index="/system/job-logs">任务日志</el-menu-item>
+          <el-menu-item v-if="can('system', 'archive')" index="/system/archives">版本归档</el-menu-item>
+          <el-menu-item v-if="can('system', 'job')" index="/system/job-logs">任务日志</el-menu-item>
         </el-sub-menu>
       </el-menu>
     </el-aside>
@@ -138,6 +138,11 @@ const openeds = route.path.startsWith('/system')
           : route.path.startsWith('/project') ? ['project'] : []
 
 const can = (module, action) => userStore.hasPerm(module, action)
+
+/** 系统管理下四个页面一个都看不到时，整个二级菜单不显示 */
+const canSystem = computed(() =>
+  ['user', 'audit', 'archive', 'job'].some((a) => userStore.hasPerm('system', a))
+)
 
 async function onLogout() {
   await ElMessageBox.confirm('确定退出登录吗？', '提示', { type: 'warning' })

@@ -74,7 +74,7 @@ public class WorkController {
 
     /** 现场登记：状态、完成日期、维保人、工单号、备注 */
     @PutMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_work")
     public R<Void> save(@PathVariable Long id, @Valid @RequestBody WorkSaveRequest req) {
         workService.save(id, req);
@@ -82,7 +82,7 @@ public class WorkController {
     }
 
     @PostMapping("/{id}/complete")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "complete", target = "mnt_work")
     public R<Void> complete(@PathVariable Long id, @RequestBody(required = false) WorkSaveRequest req) {
         workService.complete(id, req);
@@ -91,14 +91,14 @@ public class WorkController {
 
     /** 月度计划：把作业改到该月第 N 周 */
     @PostMapping("/{id}/week")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "move_week", target = "mnt_work")
     public R<Map<String, Object>> moveWeek(@PathVariable Long id, @RequestParam int week) {
         return R.ok(workService.moveToWeek(id, week));
     }
 
     @PostMapping("/{id}/delay")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "delay", target = "mnt_work")
     public R<Void> delay(@PathVariable Long id, @RequestBody(required = false) WorkSaveRequest req) {
         workService.delay(id, req);
@@ -106,7 +106,7 @@ public class WorkController {
     }
 
     @PostMapping("/{id}/undo")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "undo", target = "mnt_work")
     public R<Void> undo(@PathVariable Long id) {
         workService.undo(id);
@@ -120,7 +120,7 @@ public class WorkController {
     }
 
     @PostMapping("/{id}/attachments")
-    @RequirePermission(module = MntConstants.MODULE, action = "manage")
+    @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "upload", target = "mnt_work")
     public R<List<AttachVo>> upload(@PathVariable Long id,
                                     @RequestParam("files") MultipartFile[] files,
