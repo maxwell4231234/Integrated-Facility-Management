@@ -116,6 +116,12 @@ const routes = [
         meta: { title: '用户与权限', module: 'system', action: 'user' }
       },
       {
+        path: 'system/roles',
+        name: 'roles',
+        component: () => import('@/views/system/role/index.vue'),
+        meta: { title: '角色与权限', module: 'system', action: 'user' }
+      },
+      {
         path: 'system/audit',
         name: 'audit',
         component: () => import('@/views/system/audit/index.vue'),

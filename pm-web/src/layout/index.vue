@@ -88,6 +88,7 @@
             <span>系统管理</span>
           </template>
           <el-menu-item v-if="can('system', 'user')" index="/system/users">用户与权限</el-menu-item>
+          <el-menu-item v-if="can('system', 'user')" index="/system/roles">角色与权限</el-menu-item>
           <el-menu-item v-if="can('system', 'audit')" index="/system/audit">审计日志</el-menu-item>
           <el-menu-item v-if="can('system', 'archive')" index="/system/archives">版本归档</el-menu-item>
           <el-menu-item v-if="can('system', 'job')" index="/system/job-logs">任务日志</el-menu-item>

@@ -21,6 +21,9 @@ release/
 .DS_Store
 Thumbs.db
 
+# ===== 工作区元数据 =====
+.workbuddy/
+
 # ===== 日志 / 临时 =====
 *.log
 logs/
