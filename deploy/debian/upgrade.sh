@@ -46,7 +46,24 @@ done
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; RST=$'\033[0m'
 ok()   { echo "  ${GRN}[ OK ]${RST} $*"; }
 warn() { echo "  ${YEL}[ !! ]${RST} $*"; }
+err()  { echo "  ${RED}$*${RST}" >&2; }
 die()  { echo "${RED}[FAIL]${RST} $*" >&2; exit 1; }
+
+# 迁移脚本失败：服务此刻是停着的，jar 还是旧的。必须把「怎么恢复」说清楚，
+# 否则运维看到一句「失败」就走了，生产会一直停着。
+migration_failed() {
+  local script="$1"
+  echo
+  err "迁移脚本 $script 执行失败"
+  err "  当前状态：服务已停止，jar 与 web 仍是旧版本，数据库可能已部分迁移"
+  err "  已备份  ：$BAK_DIR（含 db.sql.gz 与旧 jar/web）"
+  err "  下一步  ："
+  err "    1) 看上面 mariadb 的报错。若是 1060/1050（列/表已存在），说明该脚本不幂等，"
+  err "       把裸 ALTER 改成 information_schema 判断后重跑；sql/02-migrate-schedule-demand.sql 已按此修过"
+  err "    2) 只想先恢复服务：sudo systemctl start $SERVICE（旧版本可正常跑）"
+  err "    3) 要整体回退：sudo $APP_DIR/deploy/debian/rollback.sh"
+  die "升级中止"
+}
 step() { echo; echo "== $* =="; }
 run()  { if [ "$DRY" = "yes" ]; then echo "    ${YEL}(dry)${RST} $*"; else "$@"; fi; }
 env_of() { sed -n "s/^$1=//p" "$ETC_DIR/pm.env" 2>/dev/null | head -1; }
@@ -193,7 +210,9 @@ else
     if [ "$DRY" = "yes" ]; then
       echo "    ${YEL}(dry)${RST} mariadb pm_portal < $say_name"
     else
-      mariadb pm_portal < "$f" || die "执行 $say_name 失败。数据库已备份在 $BAK_DIR，可回滚"
+      if ! mariadb pm_portal < "$f"; then
+        migration_failed "$say_name"
+      fi
       ok "已执行 $say_name"
     fi
   done
@@ -213,7 +232,9 @@ if [ ${#PERM_MIGRATIONS[@]} -gt 0 ]; then
       if [ "$DRY" = "yes" ]; then
         echo "    ${YEL}(dry)${RST} mariadb pm_portal < $say_name"
       else
-        mariadb pm_portal < "$f" || die "执行 $say_name 失败。数据库已备份在 $BAK_DIR，可回滚"
+        if ! mariadb pm_portal < "$f"; then
+          migration_failed "$say_name"
+        fi
         ok "已执行 $say_name"
       fi
     done
