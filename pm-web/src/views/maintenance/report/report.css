@@ -1,0 +1,454 @@
+/* ==========================================================================
+ * 维保报告 A4 版式
+ *
+ * 作用域全部收敛在 .wb-rpt 内，避免影响 Element Plus。
+ * 打印时 #wb-report-print 从屏幕外的离屏位置回到正常流，其余界面整体隐藏。
+ * 尺寸与「工程运维维保报告生成器」原工具保持一致：A4 210×296mm。
+ * ========================================================================== */
+
+.wb-rpt {
+  font-family: "FangSong", "仿宋", "FangSong_GB2312", "仿宋_GB2312", "STFangsong", "华文仿宋", "Songti SC", serif;
+  color: #000;
+}
+
+.wb-rpt .page {
+  width: 210mm;
+  height: 296mm;
+  background: #fff;
+  margin: 16px auto;
+  padding: 12mm 16mm 10mm;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+
+/* 页眉 / 页脚 */
+.wb-rpt .page-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  border-bottom: 2px solid #333;
+  padding-bottom: 3mm;
+  margin-bottom: 5mm;
+  min-height: 12mm;
+}
+.wb-rpt .page-header img {
+  height: 12mm;
+  display: block;
+}
+.wb-rpt .page-header .brand-fallback {
+  font-size: 11pt;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #333;
+}
+.wb-rpt .page-footer {
+  position: absolute;
+  left: 16mm;
+  right: 16mm;
+  bottom: 6mm;
+  border-top: 1px solid #aaa;
+  padding-top: 2mm;
+  display: flex;
+  justify-content: space-between;
+  font-size: 9pt;
+  color: #666;
+}
+.wb-rpt .page-body {
+  flex: 1;
+  margin-bottom: 9mm;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 封面 */
+.wb-rpt .cover-title {
+  text-align: center;
+  font-size: 22pt;
+  font-weight: 700;
+  margin: 34mm 0 20mm;
+  letter-spacing: 2px;
+  white-space: nowrap;
+}
+.wb-rpt .title-blank input,
+.wb-rpt .title-blank .static {
+  width: 8em;
+  border: none;
+  border-bottom: 1.5pt solid #000;
+  outline: none;
+  font-size: inherit;
+  font-weight: 700;
+  font-family: inherit;
+  text-align: center;
+  background: transparent;
+  color: #000;
+  padding: 0;
+}
+.wb-rpt .title-blank .static {
+  display: inline-block;
+}
+.wb-rpt .month-sel {
+  border: none;
+  border-bottom: 1.5pt solid #000;
+  outline: none;
+  font-size: inherit;
+  font-weight: 700;
+  font-family: inherit;
+  color: inherit;
+  line-height: 1.2;
+  text-align: center;
+  text-align-last: center;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 3.9em;
+  padding: 0 1px;
+  margin: 0 1px;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.wb-rpt .cover-form {
+  width: 130mm;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 13mm;
+  padding-top: 14mm;
+}
+.wb-rpt .cover-row {
+  display: flex;
+  align-items: flex-end;
+}
+.wb-rpt .cover-label {
+  white-space: nowrap;
+  font-size: 13pt;
+  font-weight: 700;
+  width: 46mm;
+  text-align: justify;
+  text-align-last: justify;
+}
+.wb-rpt .cover-line {
+  flex: 1;
+  border-bottom: 1px solid #000;
+  margin-left: 3mm;
+  min-height: 9mm;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 2mm 1mm;
+}
+.wb-rpt .cover-line input {
+  border: none;
+  outline: none;
+  width: 100%;
+  font-size: 13pt;
+  font-family: inherit;
+  text-align: center;
+  background: transparent;
+  color: #000;
+}
+.wb-rpt .cover-line .static {
+  font-size: 13pt;
+  text-align: center;
+  width: 100%;
+  min-height: 6mm;
+}
+
+/* 记录表 */
+.wb-rpt .record-title {
+  text-align: center;
+  font-size: 16pt;
+  font-weight: 700;
+  margin-bottom: 3mm;
+  white-space: nowrap;
+}
+.wb-rpt .meta-line {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10pt;
+  margin-bottom: 2mm;
+  gap: 4mm;
+}
+.wb-rpt .meta-line input {
+  border: none;
+  border-bottom: 1px solid #333;
+  width: 26mm;
+  font-size: 10pt;
+  text-align: center;
+  background: transparent;
+  color: #000;
+  outline: none;
+}
+.wb-rpt table.form {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10pt;
+  table-layout: fixed;
+}
+.wb-rpt table.form td {
+  border: 1px solid #555;
+  padding: 1.5mm 2mm;
+  vertical-align: middle;
+  height: 8.5mm;
+  word-break: break-all;
+}
+.wb-rpt table.form .lab {
+  text-align: center;
+  font-weight: 600;
+  background: #f5f5f5;
+  word-break: normal;
+  /* 标签字号略小一档：20mm 宽能容纳「设备责任人」「保养类别」，长标签折两行而不是四行 */
+  font-size: 9pt;
+  line-height: 1.35;
+}
+.wb-rpt table.form input,
+.wb-rpt table.form textarea {
+  border: none;
+  outline: none;
+  width: 100%;
+  font-size: 10pt;
+  font-family: inherit;
+  background: transparent;
+  resize: none;
+  color: #000;
+}
+.wb-rpt table.form textarea {
+  padding: 1mm 0;
+  line-height: 1.6;
+}
+.wb-rpt table.form td.vtop {
+  vertical-align: top;
+}
+.wb-rpt .sign-row {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4mm;
+  font-size: 11pt;
+  align-items: flex-end;
+}
+.wb-rpt .sign-row .cell {
+  display: flex;
+  align-items: flex-end;
+  gap: 2mm;
+}
+.wb-rpt .sign-row input {
+  border: none;
+  border-bottom: 1px solid #000;
+  width: 40mm;
+  font-size: 11pt;
+  text-align: center;
+  background: transparent;
+  color: #000;
+  outline: none;
+}
+
+/* 补充检查项 */
+.wb-rpt .extra-items .extra-row {
+  display: flex;
+  gap: 4mm;
+  margin-top: 1.5mm;
+  align-items: center;
+}
+.wb-rpt .extra-items .extra-row input {
+  flex: 1;
+  border: none;
+  border-bottom: 1px dashed #bbb;
+  outline: none;
+  font-size: 10pt;
+  font-family: inherit;
+  background: transparent;
+  color: #000;
+}
+.wb-rpt .extra-items .extra-row .rm {
+  border: none;
+  background: #d93025;
+  color: #fff;
+  border-radius: 3px;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 11px;
+  cursor: pointer;
+  flex: none;
+  padding: 0;
+}
+
+/* 照片页 */
+.wb-rpt .photo-page-title {
+  text-align: center;
+  font-size: 14pt;
+  font-weight: 700;
+  margin-bottom: 4mm;
+  flex: none;
+}
+.wb-rpt .photo-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  /* 三行等分剩余高度：不同页眉/标题高度下都不会把最后一行挤出页面 */
+  grid-template-rows: repeat(3, 1fr);
+  gap: 5mm;
+  flex: 1;
+  min-height: 0;
+}
+.wb-rpt .photo-grid.single {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+.wb-rpt .photo-slot {
+  border: 1px dashed #999;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #fafafa;
+  overflow: hidden;
+}
+.wb-rpt .photo-slot.single {
+  border: 1px solid #ccc;
+}
+.wb-rpt .photo-slot .imgbox {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.wb-rpt .photo-slot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.wb-rpt .photo-slot .empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #999;
+  gap: 2mm;
+  cursor: pointer;
+}
+.wb-rpt .photo-slot .empty .plus {
+  font-size: 26pt;
+  line-height: 1;
+}
+.wb-rpt .photo-cap {
+  flex: none;
+  height: 8mm;
+  border-top: 1px solid #ddd;
+  text-align: center;
+  padding-top: 1mm;
+}
+.wb-rpt .photo-cap input {
+  border: none;
+  outline: none;
+  width: 100%;
+  text-align: center;
+  font-size: 9.5pt;
+  background: transparent;
+  color: #000;
+}
+.wb-rpt .photo-cap .static {
+  font-size: 9.5pt;
+  line-height: 6mm;
+}
+.wb-rpt .slot-del {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: #d93025;
+  color: #fff;
+  border: none;
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 20px;
+  z-index: 5;
+  display: none;
+  padding: 0;
+}
+.wb-rpt .photo-slot:hover .slot-del {
+  display: block;
+}
+.wb-rpt .page-del {
+  position: absolute;
+  top: 4mm;
+  right: 4mm;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 4px;
+  background: #d93025;
+  color: #fff;
+  cursor: pointer;
+  line-height: 24px;
+  z-index: 9;
+  padding: 0;
+}
+
+/* 内容行裁切容器：由 JS 精确拉伸到占满整页 */
+.wb-rpt .content-clip {
+  overflow: hidden;
+}
+
+/* ==========================================================================
+ * 打印容器：平时放在屏幕外（可测量），打印时回到正常流
+ * ========================================================================== */
+#wb-report-print {
+  position: fixed;
+  left: -20000px;
+  top: 0;
+  z-index: -1;
+  background: #fff;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body > #app {
+    display: none !important;
+  }
+  #wb-report-print {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    z-index: auto !important;
+  }
+  #wb-report-print .page {
+    margin: 0;
+    box-shadow: none;
+    width: 210mm;
+    height: 296mm;
+    page-break-after: always;
+    break-after: page;
+  }
+  #wb-report-print .page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+  #wb-report-print input,
+  #wb-report-print textarea {
+    color: #000 !important;
+    -webkit-appearance: none;
+  }
+  #wb-report-print ::placeholder {
+    color: transparent !important;
+  }
+  /* 浮层、消息提示不进打印 */
+  .el-overlay,
+  .el-message,
+  .el-message-box__wrapper {
+    display: none !important;
+  }
+}

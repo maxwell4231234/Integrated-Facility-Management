@@ -785,3 +785,98 @@ CREATE INDEX IF NOT EXISTS idx_eqp_attach_asset ON eqp_attach (asset_id);
 -- 老库补列：维保项目挂设备（可空，不挂也能正常排程）
 ALTER TABLE mnt_item ADD COLUMN IF NOT EXISTS eqp_id BIGINT;
 CREATE INDEX IF NOT EXISTS idx_mnt_item_eqp ON mnt_item (eqp_id);
+
+-- ================================================================
+-- 维保报告 mnt_report_*
+-- ================================================================
+
+-- 报告设备模板：一类设备系统一条，保养类别放 mnt_report_tpl_cat
+CREATE TABLE IF NOT EXISTS mnt_report_tpl (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    sys_code    VARCHAR(32)  NOT NULL,
+    sys_name    VARCHAR(64)  NOT NULL,
+    short_name  VARCHAR(32)  DEFAULT '',
+    mnt_system  VARCHAR(32)  DEFAULT 'OTHER',
+    doc_no      VARCHAR(64)  DEFAULT '',
+    doc_version VARCHAR(16)  DEFAULT '',
+    eff_date    VARCHAR(32)  DEFAULT '',
+    sort_no     INT          DEFAULT 0,
+    active      TINYINT      DEFAULT 1,
+    created_by  BIGINT,
+    created_at  DATETIME,
+    updated_by  BIGINT,
+    updated_at  DATETIME,
+    deleted     TINYINT DEFAULT 0,
+    version     INT     DEFAULT 0,
+    CONSTRAINT uk_report_tpl_code UNIQUE (sys_code)
+);
+
+-- 保养类别：检查项一项一行、材料可多行，均以换行分隔存文本
+CREATE TABLE IF NOT EXISTS mnt_report_tpl_cat (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tpl_id     BIGINT        NOT NULL,
+    cat_code   VARCHAR(32)   NOT NULL,
+    cat_name   VARCHAR(64)   NOT NULL,
+    items      VARCHAR(4000) DEFAULT '',
+    materials  VARCHAR(2000) DEFAULT '',
+    sort_no    INT           DEFAULT 0,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_report_tpl_cat UNIQUE (tpl_id, cat_code)
+);
+CREATE INDEX IF NOT EXISTS idx_report_cat_tpl ON mnt_report_tpl_cat (tpl_id);
+
+-- 维保报告：文本存库、照片只存浏览器本地（photo_pages 仅记录页结构与说明文字）
+CREATE TABLE IF NOT EXISTS mnt_report (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    sys_code      VARCHAR(32)  NOT NULL,
+    sys_name      VARCHAR(64)  DEFAULT '',
+    tpl_code      VARCHAR(32)  NOT NULL,
+    tpl_name      VARCHAR(64)  DEFAULT '',
+    title_prefix  VARCHAR(64)  DEFAULT '',
+    report_year   INT,
+    report_month  INT          DEFAULT 1,
+    status        VARCHAR(16)  DEFAULT 'DRAFT',
+    doc_no        VARCHAR(64)  DEFAULT '',
+    doc_version   VARCHAR(16)  DEFAULT '',
+    eff_date      VARCHAR(32)  DEFAULT '',
+    seq           VARCHAR(32)  DEFAULT '',
+    dev_no        VARCHAR(64)  DEFAULT '',
+    dev_name      VARCHAR(128) DEFAULT '',
+    dev_model     VARCHAR(128) DEFAULT '',
+    dev_loc       VARCHAR(128) DEFAULT '',
+    care_type     VARCHAR(64)  DEFAULT '',
+    care_time     VARCHAR(64)  DEFAULT '',
+    owner         VARCHAR(64)  DEFAULT '',
+    vendor        VARCHAR(128) DEFAULT '',
+    worker        VARCHAR(64)  DEFAULT '',
+    materials     VARCHAR(2000) DEFAULT '',
+    test_run      VARCHAR(2000) DEFAULT '',
+    remark        VARCHAR(1000) DEFAULT '',
+    extra_items   VARCHAR(4000) DEFAULT '',
+    items_text    VARCHAR(4000) DEFAULT '',
+    archive_dept  VARCHAR(64)  DEFAULT '',
+    archive_date  DATE,
+    archiver      VARCHAR(64)  DEFAULT '',
+    reviewer      VARCHAR(64)  DEFAULT '',
+    oppo          TINYINT      DEFAULT 0,
+    oppo_reviewer VARCHAR(64)  DEFAULT '',
+    review_date   DATE,
+    photo_pages   VARCHAR(4000) DEFAULT '',
+    work_id       BIGINT,
+    item_id       BIGINT,
+    eqp_id        BIGINT,
+    created_by    BIGINT,
+    created_at    DATETIME,
+    updated_by    BIGINT,
+    updated_at    DATETIME,
+    deleted       TINYINT DEFAULT 0,
+    version       INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_report_ym ON mnt_report (report_year, report_month);
+CREATE INDEX IF NOT EXISTS idx_report_sys ON mnt_report (sys_code);
+CREATE INDEX IF NOT EXISTS idx_report_work ON mnt_report (work_id);

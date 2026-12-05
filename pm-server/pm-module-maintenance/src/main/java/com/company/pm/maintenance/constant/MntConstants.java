@@ -113,6 +113,22 @@ public final class MntConstants {
         STATUS_LABELS.put(STATUS_CANCEL, "取消");
     }
 
+    // ---------------------------------------------------------------- 维保报告
+
+    public static final String REPORT_DRAFT = "DRAFT";
+    public static final String REPORT_DONE = "DONE";
+
+    public static final Map<String, String> REPORT_STATUS_LABELS = new LinkedHashMap<>();
+
+    static {
+        REPORT_STATUS_LABELS.put(REPORT_DRAFT, "草稿");
+        REPORT_STATUS_LABELS.put(REPORT_DONE, "已定稿");
+    }
+
+    public static String reportStatusLabel(String code) {
+        return REPORT_STATUS_LABELS.getOrDefault(code, code == null ? "" : code);
+    }
+
     // ---------------------------------------------------------------- 附件
 
     public static final Map<String, String> ATTACH_KINDS = new LinkedHashMap<>();

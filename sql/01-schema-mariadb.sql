@@ -796,3 +796,98 @@ CREATE TABLE IF NOT EXISTS eqp_attach (
   PRIMARY KEY (id),
   KEY idx_eqp_attach_asset (asset_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '设备附件';
+
+-- ================================================================
+-- 维保报告 mnt_report_*
+-- ================================================================
+
+CREATE TABLE IF NOT EXISTS mnt_report_tpl (
+  id          BIGINT       NOT NULL AUTO_INCREMENT,
+  sys_code    VARCHAR(32)  NOT NULL,
+  sys_name    VARCHAR(64)  NOT NULL,
+  short_name  VARCHAR(32)  DEFAULT '',
+  mnt_system  VARCHAR(32)  DEFAULT 'OTHER',
+  doc_no      VARCHAR(64)  DEFAULT '',
+  doc_version VARCHAR(16)  DEFAULT '',
+  eff_date    VARCHAR(32)  DEFAULT '',
+  sort_no     INT          DEFAULT 0,
+  active      TINYINT      DEFAULT 1,
+  created_by  BIGINT       DEFAULT NULL,
+  created_at  DATETIME     DEFAULT NULL,
+  updated_by  BIGINT       DEFAULT NULL,
+  updated_at  DATETIME     DEFAULT NULL,
+  deleted     TINYINT      DEFAULT 0,
+  version     INT          DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_report_tpl_code (sys_code)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '维保报告设备模板';
+
+CREATE TABLE IF NOT EXISTS mnt_report_tpl_cat (
+  id         BIGINT        NOT NULL AUTO_INCREMENT,
+  tpl_id     BIGINT        NOT NULL,
+  cat_code   VARCHAR(32)   NOT NULL,
+  cat_name   VARCHAR(64)   NOT NULL,
+  items      VARCHAR(4000) DEFAULT '',
+  materials  VARCHAR(2000) DEFAULT '',
+  sort_no    INT           DEFAULT 0,
+  created_by BIGINT        DEFAULT NULL,
+  created_at DATETIME      DEFAULT NULL,
+  updated_by BIGINT        DEFAULT NULL,
+  updated_at DATETIME      DEFAULT NULL,
+  deleted    TINYINT       DEFAULT 0,
+  version    INT           DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_report_tpl_cat (tpl_id, cat_code),
+  KEY idx_report_cat_tpl (tpl_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '维保报告保养类别';
+
+CREATE TABLE IF NOT EXISTS mnt_report (
+  id            BIGINT        NOT NULL AUTO_INCREMENT,
+  sys_code      VARCHAR(32)   NOT NULL,
+  sys_name      VARCHAR(64)   DEFAULT '',
+  tpl_code      VARCHAR(32)   NOT NULL,
+  tpl_name      VARCHAR(64)   DEFAULT '',
+  title_prefix  VARCHAR(64)   DEFAULT '',
+  report_year   INT           DEFAULT NULL,
+  report_month  INT           DEFAULT 1,
+  status        VARCHAR(16)   DEFAULT 'DRAFT',
+  doc_no        VARCHAR(64)   DEFAULT '',
+  doc_version   VARCHAR(16)   DEFAULT '',
+  eff_date      VARCHAR(32)   DEFAULT '',
+  seq           VARCHAR(32)   DEFAULT '',
+  dev_no        VARCHAR(64)   DEFAULT '',
+  dev_name      VARCHAR(128)  DEFAULT '',
+  dev_model     VARCHAR(128)  DEFAULT '',
+  dev_loc       VARCHAR(128)  DEFAULT '',
+  care_type     VARCHAR(64)   DEFAULT '',
+  care_time     VARCHAR(64)   DEFAULT '',
+  owner         VARCHAR(64)   DEFAULT '',
+  vendor        VARCHAR(128)  DEFAULT '',
+  worker        VARCHAR(64)   DEFAULT '',
+  materials     VARCHAR(2000) DEFAULT '',
+  test_run      VARCHAR(2000) DEFAULT '',
+  remark        VARCHAR(1000) DEFAULT '',
+  extra_items   VARCHAR(4000) DEFAULT '',
+  items_text    VARCHAR(4000) DEFAULT '',
+  archive_dept  VARCHAR(64)   DEFAULT '',
+  archive_date  DATE          DEFAULT NULL,
+  archiver      VARCHAR(64)   DEFAULT '',
+  reviewer      VARCHAR(64)   DEFAULT '',
+  oppo          TINYINT       DEFAULT 0,
+  oppo_reviewer VARCHAR(64)   DEFAULT '',
+  review_date   DATE          DEFAULT NULL,
+  photo_pages   VARCHAR(4000) DEFAULT '',
+  work_id       BIGINT        DEFAULT NULL,
+  item_id       BIGINT        DEFAULT NULL,
+  eqp_id        BIGINT        DEFAULT NULL,
+  created_by    BIGINT        DEFAULT NULL,
+  created_at    DATETIME      DEFAULT NULL,
+  updated_by    BIGINT        DEFAULT NULL,
+  updated_at    DATETIME      DEFAULT NULL,
+  deleted       TINYINT       DEFAULT 0,
+  version       INT           DEFAULT 0,
+  PRIMARY KEY (id),
+  KEY idx_report_ym (report_year, report_month),
+  KEY idx_report_sys (sys_code),
+  KEY idx_report_work (work_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '维保报告';

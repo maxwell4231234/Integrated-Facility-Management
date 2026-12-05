@@ -44,6 +44,30 @@ const routes = [
         meta: { title: '作业详情', module: 'maintenance', action: 'view' }
       },
       {
+        path: 'maintenance/reports',
+        name: 'maintenance-reports',
+        component: () => import('@/views/maintenance/report/index.vue'),
+        meta: { title: '维保报告', module: 'maintenance', action: 'view' }
+      },
+      {
+        path: 'maintenance/reports/templates',
+        name: 'maintenance-report-templates',
+        component: () => import('@/views/maintenance/report/TemplateManager.vue'),
+        meta: { title: '报告模板配置', module: 'maintenance', action: 'view' }
+      },
+      {
+        path: 'maintenance/reports/new',
+        name: 'maintenance-report-new',
+        component: () => import('@/views/maintenance/report/ReportEditor.vue'),
+        meta: { title: '新建维保报告', module: 'maintenance', action: 'view' }
+      },
+      {
+        path: 'maintenance/reports/:id',
+        name: 'maintenance-report-edit',
+        component: () => import('@/views/maintenance/report/ReportEditor.vue'),
+        meta: { title: '维保报告', module: 'maintenance', action: 'view' }
+      },
+      {
         path: 'equipment/assets',
         name: 'equipment-assets',
         component: () => import('@/views/equipment/assets/index.vue'),

@@ -54,6 +54,8 @@
 | `mnt_item` | 维保项目库 = 排程源头 | `name`(唯一)、`system`(11 类)、`mode`(自维保/委外)、`cycle`、`start_month`、`anchor_day`、`owner`、`vendor`、`contract_no`、`contract_start/end`、`active` |
 | `mnt_work` | 一次作业一条记录 | `year`、`item_id`、`month`、`seq`、`half`(上/下)、`plan_date`、`status`、`done_date`、`inspector`、`work_order`、`note`；唯一键 `(year,item_id,month,seq)` |
 | `mnt_work_attach` | 现场照片 / 维保报告 / 其他资料 | `work_id`、`item_id`、`file_name`、`file_path`、`md5`、`kind` |
+| `mnt_report` | 维保报告（A4 记录表） | `sys_code`、`tpl_code`、`report_year/month`、`status`(DRAFT/DONE)、`dev_no/name/model/loc`、`items_text`(检查项快照)、`extra_items`、`materials`、`photo_pages`(照片页结构 JSON，不含图片)、`work_id/item_id/eqp_id` |
+| `mnt_report_tpl` / `mnt_report_tpl_cat` | 报告设备模板与保养类别 | `sys_code`(唯一)、`sys_name`、`short_name`、`mnt_system`(对应维保系统)、`doc_no/doc_version/eff_date`；类别含 `cat_code`、`cat_name`、`items`(一项一行)、`materials` |
 
 **排程推算规则**（`MntScheduleService.generateDates`）
 
@@ -272,6 +274,7 @@ node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:
 | 年度维保计划 | 项目 × 12 月网格，列含编号/项目/系统/维保频次/维保内容（点「详情」看内容与备注）/责任方（只分**自维保 / 委外维保**）/12 个月/计划完成；频次描述统一为 **半月·月度·季度·半年·年度**，一格两次时按次显示 **半月/半月、半月/季度、半月/半年、半月/年度**（电梯维保常见，格内上下两行），已完成显示绿色；点格改写该月排程，可直接选这 4 种组合 |
 | 月度维保计划 | 按年月列出每次作业，带**编号**列；**计划时间**列是下拉，可把某次作业挪到第 1–4 周（后端按「保持星期偏移」重算日期，改完自动重排）；维保内容后带备注列（点单元格即可编辑）；行内完成/延期/撤销，打印视图按周合并；导出只含计划信息（序号/计划时间/项目/系统/方式/内容/责任方/备注，不含完成情况与签字栏） |
 | 现场登记 | 作业详情页：状态、完成日期、维保人、工单号、备注；附件（现场照片/维保报告/其他资料）上传、缩略图、在线预览、下载、删除 |
+| 维保报告 | 独立子功能：按设备系统套模板填 A4 维保检查记录表（封面 → 记录表 → 照片页），内容行自动拉伸占满整页；照片本机压缩（长边 1600 / JPEG 0.85）后存浏览器，报告文本存库；支持预览翻页、打印导出 PDF、存/开项目文件（.json 含照片）、复制、定稿/撤回；可从月度维保计划某条作业直接进入，设备编号/名称/型号/位置/责任人/维保单位自动带出；**设备模板在线编辑**（10 类系统、保养类别、检查项、材料、编号/版本/生效日期，可恢复内置），已保存报告保留自己的检查项快照 |
 | 维保概览 | 全年作业数/已完成/延期/逾期未完成/委外项目、逐月完成柱状、按系统进度、近 7 天到期与逾期清单、合同 90 天到期提醒 |
 | Excel 导入 | 三步向导：选择文件与年度 → 预览（项目数/作业数/冲突项）→ 提交；支持严格模式跳过冲突、可清空该年度旧排程 |
 | 定时任务 | 每月 1 日 01:00 补齐当年排程；每日 00:30 统计逾期；均走 `sys_job_log.tryLock` 防重入 |

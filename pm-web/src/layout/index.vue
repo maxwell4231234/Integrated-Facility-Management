@@ -24,6 +24,7 @@
           <el-menu-item index="/maintenance/matrix">年度维保计划</el-menu-item>
           <el-menu-item index="/maintenance/dispatch">月度维保计划</el-menu-item>
           <el-menu-item index="/maintenance/items">维保项目库</el-menu-item>
+          <el-menu-item index="/maintenance/reports">维保报告</el-menu-item>
         </el-sub-menu>
 
         <el-sub-menu index="training">

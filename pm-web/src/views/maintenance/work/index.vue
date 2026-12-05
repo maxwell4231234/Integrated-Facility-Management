@@ -8,6 +8,7 @@
         <el-tag v-if="work.overdue" type="danger" size="small" effect="plain">已逾期</el-tag>
       </div>
       <div class="head-right">
+        <el-button :icon="Document" @click="openReport">维保报告</el-button>
         <el-button v-if="canManage && work.status !== 'DONE'" type="success" @click="onComplete">标记完成</el-button>
         <el-button v-if="canManage && work.status !== 'DONE'" type="warning" @click="onDelay">标记延期</el-button>
         <el-button v-if="canManage && work.status === 'DONE'" type="info" @click="onUndo">撤销完成</el-button>
@@ -194,6 +195,11 @@ async function save() {
   } finally {
     saving.value = false
   }
+}
+
+/** 从本作业新建一份维保报告：设备、项目、日期自动带出 */
+function openReport() {
+  router.push({ path: '/maintenance/reports/new', query: { workId: route.params.id } })
 }
 
 async function onComplete() {
