@@ -138,11 +138,13 @@
 
 ## 四、本地运行
 
-前置：JDK 17、Maven 3.9+、Node 18+（本地开发不需要安装 MySQL，默认走 H2 文件库 `~/pm-data/db/pmdb`）。
+前置：JDK 17、Node 18+（本地开发不需要安装 MySQL，默认走 H2 文件库 `~/pm-data/db/pmdb`）。
+
+**不需要手装 Maven**：仓库自带 Maven Wrapper（`pm-server/mvnw`，锁定 Maven 3.9.9），首次执行会自动下载到 `~/.m2/wrapper/dists`，之后离线可用。只有想用本机 Maven 时才需要 3.9+。
 
 ```bash
 # 后端
-cd pm-server && mvn -DskipTests package
+cd pm-server && ./mvnw -DskipTests package
 java -jar pm-boot/target/pm-server.jar          # http://127.0.0.1:8080
 
 # 前端（另开终端）
@@ -202,12 +204,12 @@ docker compose up -d
 
 | 类别 | 是否在仓库 | 新机器怎么补 |
 | --- | --- | --- |
-| 后端构建产物 `pm-server/*/target` | ❌ | `cd pm-server && mvn -DskipTests package`（首次会从 Maven 中央仓/镜像下载约 100 MB 依赖） |
+| 后端构建产物 `pm-server/*/target` | ❌ | `cd pm-server && ./mvnw -DskipTests package`（首次会下载 Maven 本体 + 约 100 MB 依赖） |
 | 前端依赖与产物 `pm-web/node_modules`、`pm-web/dist` | ❌ | `cd pm-web && npm install && npm run build`（`package-lock.json` 已入库，版本可复现） |
-| 发布包 `release/`（jar + `*.tar.gz`） | ❌ | 按上文「四之二」用 `mvn package` + `npm run build` 自己组装，详见 `deploy/debian/README-安装说明.md` |
+| 发布包 `release/`（jar + `*.tar.gz`） | ❌ | 按上文「四之二」用 `./mvnw package` + `npm run build` 自己组装，详见 `deploy/debian/README-安装说明.md` |
 | **本地数据库 `pm-data/`（含演示数据）** | ❌ | 见下面「带演示数据」两条 |
 
-**环境要求**：JDK 17、Maven 3.9+、Node 18+（推荐 20 LTS）。国内网络建议先配镜像，否则首次构建会卡在下载：
+**环境要求**：JDK 17、Node 18+（推荐 20 LTS）；Maven 不用装，用仓库自带 `pm-server/mvnw`。国内网络建议先配镜像，否则首次构建会卡在下载（wrapper 下 Maven 本体也要下载，可用 `MAVEN_USER_HOME` 指到已缓存的目录）：
 
 ```bash
 # Maven：~/.m2/settings.xml 里加阿里云镜像
@@ -223,12 +225,13 @@ npm config set registry https://registry.npmmirror.com
 1. **直接用仓库里的演示包**（推荐）：`deploy/demo-data/pm-data-demo.tar.gz`（1.2 MB，含 H2 库 + 归档文件 + 附件，2026-12-03 打包）
    ```bash
    tar xzf deploy/demo-data/pm-data-demo.tar.gz
-   mkdir -p ~/pm-data && cp -r pm-data-demo/db pm-data-demo/archive pm-data-demo/attachment ~/pm-data/
+   mkdir -p ~/pm-data && cp -r pm-data-demo/db pm-data-demo/archive pm-data-demo/attachments ~/pm-data/
    ```
    启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目；账号 `admin / Admin@123`。详见 `deploy/demo-data/README.md`。
+   > ⚠ 演示包的**附件实体不完整**：库里 76 条附件引用只有 1 条有对应文件，其余下载/预览会 404（归档 175 份是全的）。不影响开发，详见该目录的「已知限制」；可用 `./deploy/demo-data/check-attachments.sh ~/pm-data` 自查。
 2. **从空库开始**：直接启动即可，`schema-h2.sql` 会自动建表并写入 `admin / Admin@123`（管理密码 `Manage@123`），只是没有演示数据，页面是空的。
 
-> 覆盖前务必先停服（H2 是单文件库）；只拷 `db` 不拷 `archive`/`attachment` 的话，页面能打开但下载与预览会 404。
+> 覆盖前务必先停服（H2 是单文件库）；只拷 `db` 不拷 `archive`/`attachments` 的话，页面能打开但下载与预览会 404。目录名是 `attachments`（复数），与 `app.attachment-root` 默认值一致，不要改成单数。
 
 **环境变量（这次已入库）**：仓库根有 `.env`（本地开发默认值：`BACK_PORT` / `WEB_PORT` / `JAVA_OPTS`，**不含任何密钥**）与 `.env.example`（完整模板，含直跑 jar 与生产部署用到的 `PM_*` 变量说明），前端另有 `pm-web/.env.example`。`deploy/dev/start-dev.sh` 会自动加载 `.env`，所以改端口不用改代码：
 
@@ -242,7 +245,7 @@ cp .env.example .env      # 首次；改 BACK_PORT=8081 之类
 **克隆后自检（3 条命令）**
 
 ```bash
-cd pm-server && mvn -q -DskipTests package && ls -l pm-boot/target/pm-server.jar   # ≈ 62 MB
+cd pm-server && ./mvnw -q -DskipTests package && ls -l pm-boot/target/pm-server.jar   # ≈ 62 MB
 cd ../pm-web && npm install && npm run build && ls dist/index.html
 node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:18183/api
 ```

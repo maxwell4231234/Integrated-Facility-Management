@@ -17,7 +17,14 @@ if [ -f "$ROOT/.env" ]; then
 fi
 
 JAVA_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}java"
-MVN_BIN="${MAVEN_HOME:+$MAVEN_HOME/bin/}mvn"
+# 优先用 MAVEN_HOME / PATH 里的 mvn；都没有就退回仓库自带的 Maven Wrapper
+if [ -n "${MAVEN_HOME:-}" ]; then
+  MVN_BIN="$MAVEN_HOME/bin/mvn"
+elif command -v mvn >/dev/null 2>&1; then
+  MVN_BIN="mvn"
+else
+  MVN_BIN="$ROOT/pm-server/mvnw"
+fi
 BACK_PORT="${BACK_PORT:-8080}"
 WEB_PORT="${WEB_PORT:-5173}"
 JAVA_OPTS="${JAVA_OPTS:--Xms256m -Xmx512m}"
