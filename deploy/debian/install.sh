@@ -140,6 +140,13 @@ BUNDLE_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 [ -f "$BUNDLE_DIR/sql/01-schema-mysql.sql" ] || die "安装包不完整：找不到 sql/01-schema-mysql.sql"
 ok "安装包：$BUNDLE_DIR（$(du -sh "$BUNDLE_DIR" 2>/dev/null | cut -f1)）"
 
+# 版本号以包内 VERSION 文件为准。
+# 注意：上面 `. /etc/os-release` 会把 VERSION 覆盖成系统版本（如 "13 (trixie)"），
+# 必须在它之后取回来，否则 /api/health 和 upgrade.sh 的版本比较全都会错。
+if [ -f "$BUNDLE_DIR/VERSION" ]; then
+  VERSION="$(tr -d ' \r\n' < "$BUNDLE_DIR/VERSION")"
+fi
+
 if [ "$DRY_RUN" = "no" ] && [ -z "$PREFIX" ] && [ ! -d /run/systemd/system ]; then
   die "未检测到 systemd（/run/systemd/system 不存在）。
        本脚本按 systemd 部署；容器或 WSL 请改用 deploy/wsl/ 下的方案。"
