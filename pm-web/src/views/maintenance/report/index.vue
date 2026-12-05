@@ -6,7 +6,7 @@
         <span class="sub">按设备系统套模板填写 A4 记录表，可直接打印或另存为 PDF</span>
       </div>
       <div class="head-right">
-        <el-button @click="$router.push('/maintenance/reports/templates')">模板配置</el-button>
+        <el-button v-if="canTemplate" @click="$router.push('/maintenance/reports/templates')">模板配置</el-button>
         <el-button type="primary" :icon="Plus" @click="openNew">新建报告</el-button>
       </div>
     </div>
@@ -90,10 +90,11 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
+import { useUserStore } from '@/store/user'
 import {
   reportDelete,
   reportDuplicate,
@@ -103,6 +104,10 @@ import {
 } from '@/api/report'
 
 const router = useRouter()
+const userStore = useUserStore()
+
+/** 模板配置独立授权：没有 maintenance:template 的人看不到入口，也进不去页面 */
+const canTemplate = computed(() => userStore.hasPerm('maintenance', 'template'))
 
 const loading = ref(false)
 const rows = ref([])

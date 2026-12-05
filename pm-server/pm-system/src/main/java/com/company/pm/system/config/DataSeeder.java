@@ -69,6 +69,8 @@ public class DataSeeder implements ApplicationRunner {
         ensurePermission(engineerRoleId, "maintenance", "manage");
         ensurePermission(engineerRoleId, "maintenance", "import");
         ensurePermission(engineerRoleId, "maintenance", "export");
+        // 维保报告模板配置：与日常填报分开授权，只有工程主管能改模板，维保执行人只能按模板填
+        ensurePermission(engineerRoleId, "maintenance", "template");
         ensurePermission(operatorRoleId, "maintenance", "view");
         ensurePermission(operatorRoleId, "maintenance", "export");
 

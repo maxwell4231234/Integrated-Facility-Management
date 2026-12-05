@@ -53,7 +53,7 @@ const routes = [
         path: 'maintenance/reports/templates',
         name: 'maintenance-report-templates',
         component: () => import('@/views/maintenance/report/TemplateManager.vue'),
-        meta: { title: '报告模板配置', module: 'maintenance', action: 'view' }
+        meta: { title: '报告模板配置', module: 'maintenance', action: 'template' }
       },
       {
         path: 'maintenance/reports/new',
