@@ -5,15 +5,22 @@
 #   用法：sudo ./install.sh [选项]
 #
 #   选项：
-#     --db h2|mariadb|mysql   数据库形态，默认 h2（内置文件库，零依赖）
+#     --db mariadb|h2|mysql   数据库形态，默认 mariadb（发布包标准形态）
+#                              本机测试可用 h2（内置文件库，零依赖）
 #     --port 8080             应用端口，默认 8080
 #     --with-nginx            额外配置 nginx 80 端口反向代理
 #     --server-name 名称      nginx server_name，默认 _
 #     --no-office             不安装 LibreOffice（Office 附件将无法在线预览）
 #     --no-apt                跳过 apt 安装（依赖已手工装好时用）
+#     --deps-only             只做环境检查与依赖安装，不部署程序（pm-deploy env 用）
 #     --yes                   全部默认，不交互
 #     --dry-run               只打印将要做什么
 #     -h|--help               帮助
+#
+#   环境变量（可选）：
+#     PM_APP_DIR / PM_ETC_DIR / PM_LOG_DIR / PM_DATA_DIR   覆盖四个默认目录
+#     PREFIX=/tmp/xxx                                     整棵目录前缀，用于演练
+#     JAVA_BIN=/opt/jdk-21/bin/java                       离线 JDK 时指定
 #
 #   设计要点：
 #     * 幂等：重复执行不会覆盖已有 /etc/pm-portal/pm.env，不会重建已存在的库
@@ -28,7 +35,7 @@ VERSION="1.0.0"
 RUN_USER="pm"
 RUN_GROUP="pm"
 
-DB_MODE="h2"
+DB_MODE="mariadb"
 APP_PORT="8080"
 WITH_NGINX="no"
 SERVER_NAME="_"
@@ -36,13 +43,15 @@ WITH_OFFICE="yes"
 SKIP_APT="no"
 ASSUME_YES="no"
 DRY_RUN="no"
+DEPS_ONLY="no"
 
 PREFIX="${PREFIX:-}"
 
-APP_DIR="$PREFIX/opt/pm-portal"
-ETC_DIR="$PREFIX/etc/pm-portal"
-LOG_DIR="$PREFIX/var/log/pm-portal"
-DATA_DIR="$PREFIX/var/lib/pm-portal"
+# 四个目录允许单独覆盖（pm-deploy.sh 的「路径设置」用它把数据挪到独立数据盘）
+APP_DIR="${PM_APP_DIR:-$PREFIX/opt/pm-portal}"
+ETC_DIR="${PM_ETC_DIR:-$PREFIX/etc/pm-portal}"
+LOG_DIR="${PM_LOG_DIR:-$PREFIX/var/log/pm-portal}"
+DATA_DIR="${PM_DATA_DIR:-$PREFIX/var/lib/pm-portal}"
 UNIT_DIR="$PREFIX/etc/systemd/system"
 NGINX_AVAIL="$PREFIX/etc/nginx/sites-available"
 NGINX_ENABLED="$PREFIX/etc/nginx/sites-enabled"
@@ -64,7 +73,7 @@ run()  {
 # ---------------------------------------------------------------------
 # 1. 参数解析
 # ---------------------------------------------------------------------
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -76,6 +85,7 @@ while [ $# -gt 0 ]; do
     --server-name) SERVER_NAME="${2:-_}"; shift 2 ;;
     --no-office)   WITH_OFFICE="no"; shift ;;
     --no-apt)      SKIP_APT="yes"; shift ;;
+    --deps-only)   DEPS_ONLY="yes"; shift ;;
     --yes|-y)      ASSUME_YES="yes"; shift ;;
     --dry-run)     DRY_RUN="yes"; shift ;;
     -h|--help)     usage ;;
@@ -213,6 +223,14 @@ JAVA_BIN="${JAVA_BIN:-$(command -v java 2>/dev/null || echo /usr/bin/java)}"
 ok "Java 路径：$JAVA_BIN"
 if [ "$DRY_RUN" = "no" ]; then
   "$JAVA_BIN" -version 2>&1 | head -1 | sed 's/^/         /'
+fi
+
+# --deps-only：只把环境补齐就退出（pm-deploy.sh 的「环境完善」用它，避免装第二遍程序）
+if [ "$DEPS_ONLY" = "yes" ]; then
+  echo
+  ok "环境已就绪（--deps-only：只装依赖，未部署程序）"
+  say "         继续安装请执行： sudo ./deploy/debian/pm-deploy.sh install"
+  exit 0
 fi
 
 # ---------------------------------------------------------------------

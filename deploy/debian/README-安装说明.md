@@ -3,6 +3,9 @@
 > 适用版本：v1.0.0
 > 目标系统：**Debian 13 (trixie)**，全新最小化安装（netinst）即可
 > 文档日期：2026-11-30
+>
+> **日常部署建议先用引导程序 `deploy/debian/pm-deploy.sh`**（菜单式：环境检测 / 依赖补装 / 路径设置 / 安装 / 升级 / 备份 / 恢复 / 巡检 / 诊断 / nginx），
+> 说明见 **`README-部署引导.md`**。本文档保留为**手工安装与运维的完整参考**，两者命令可混用。
 
 ---
 
@@ -173,22 +176,23 @@ du -sh web
 
 | 形态 | 参数 | 适用场景 | 优点 | 限制 |
 |---|---|---|---|---|
-| **内置 H2 文件库** | `--db h2`（默认） | 单台服务器、并发 < 50、数据量 < 20 万行 | 零依赖，一条命令跑起来；备份=拷目录 | 不支持多实例、不支持 DBA 直接连库做报表 |
-| **MariaDB** | `--db mariadb` | 需要标准 SQL 库、要接 BI/报表、数据量较大 | Debian 13 官方源自带，装完即用 | 需要多做一次库初始化 |
+| **MariaDB** | `--db mariadb`（默认） | **发布包标准形态**：正式部署、要接 BI/报表、数据量较大 | Debian 13 官方源自带，装完即用；备份不停服 | 需要多做一次库初始化 |
+| **内置 H2 文件库** | `--db h2` | 本机测试、单机小规模、并发 < 50、数据量 < 20 万行 | 零依赖，一条命令跑起来；备份=拷目录 | 不支持多实例、不支持 DBA 直接连库做报表 |
 | **MySQL 8.x** | `--db mysql` | 已有 MySQL 8 实例（本机或远程） | 与原开发环境一致 | **Debian 13 官方源没有 MySQL 8**，必须加 Oracle 第三方源或连远程实例 |
 
-> **为什么默认是 H2？**
-> Debian 13 的 `default-mysql-server` 实际是 MariaDB，装不到 MySQL 8；而 Oracle 官方源需要额外配置且升级时容易冲突。
-> 绝大多数物业项目是单机部署，H2 文件库完全够用，且备份恢复最简单。
-> 如果单位已有 MySQL 8 或要求标准库，用 `--db mariadb`（推荐）或 `--db mysql`。
+> **为什么默认是 MariaDB？**
+> 部署策略是「本机测试用 H2，发布包默认 MariaDB」。Debian 13 的 `default-mysql-server` 实际就是 MariaDB，
+> 官方源直接装、无需第三方源；标准 SQL 库便于接 BI/报表，且备份用 `mariadb-dump` **不停服**（H2 备份必须短暂停服）。
+> 只想本机跑一下看效果，用 `--db h2`，或者直接 `pm-deploy dev`。
 
-### 5.2 安装（默认 H2，最省事）
+### 5.2 安装（默认 MariaDB）
 
 ```bash
 cd /root/pm-portal-1.0.0
 chmod +x deploy/debian/*.sh
 
-sudo ./deploy/debian/install.sh --db h2 --port 8080
+sudo ./deploy/debian/install.sh --port 8080          # 默认 MariaDB
+# 本机测试用 H2： sudo ./deploy/debian/install.sh --db h2 --port 8080
 ```
 
 脚本会依次做 9 步，全程约 3–8 分钟（主要耗在装 LibreOffice）：

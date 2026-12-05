@@ -165,22 +165,32 @@ VITE_API_TARGET=http://127.0.0.1:8081 npm run dev -- --port 5175
 ## 四之二、生产部署（Debian 13）
 
 发布包在 `release/pm-portal-1.0.0/`，打包产物 `release/pm-portal-1.0.0-debian13.tar.gz`。
-完整的安装、升级、备份、排障步骤见 **`deploy/debian/README-安装说明.md`**。
+完整的安装、升级、备份、排障步骤见 **`deploy/debian/README-安装说明.md`**；
+日常部署操作用引导程序 **`deploy/debian/README-部署引导.md`**。
 
 ```bash
 # 服务器上
 tar -xzf pm-portal-1.0.0-debian13.tar.gz && cd pm-portal-1.0.0
-sudo ./deploy/debian/install.sh --db h2            # 默认：内置 H2 文件库，零外部依赖
-# 或
+
+# 推荐：引导程序（菜单式，含环境检测/路径设置/升级/备份/恢复/巡检/nginx）
+sudo ./deploy/debian/pm-deploy.sh
+
+# 或者一条命令（发布包默认 MariaDB）
+sudo ./deploy/debian/pm-deploy.sh install --profile prod --port 8080 --yes
+
+# 本机测试用 H2（不装服务、不碰生产库）
+./deploy/debian/pm-deploy.sh dev
+
+# 也可以继续直接调旧脚本
 sudo ./deploy/debian/install.sh --db mariadb --with-nginx --server-name pm.example.com
 ```
 
 要点：
 
+- **形态**：本机测试用 `dev`（H2 前台运行），部署发布包用 `prod`（**MariaDB + systemd**，默认）；另有 `prod-h2`（内置 H2 + systemd，单机小规模）。
 - **单进程部署**：`pm-server.jar` 同时提供接口与前端页面，不需要 nginx，也不需要单独放 dist。
-- **三种数据库形态**：`h2`（默认，Debian 13 官方源没有 MySQL 8，装 MariaDB 更省事）、`mariadb`、`mysql`（连外部实例）。
-- **目录约定**：程序 `/opt/pm-portal`，配置 `/etc/pm-portal/pm.env`，数据 `/var/lib/pm-portal/{db,archive,backup,attachments,cache}`，日志 `/var/log/pm-portal`。
-- **运维脚本**：`install.sh` / `upgrade.sh`（失败自动回滚）/ `rollback.sh` / `backup.sh` / `uninstall.sh` / `run.sh`（无 systemd 时前台运行）。
+- **目录约定**：程序 `/opt/pm-portal`，配置 `/etc/pm-portal/pm.env`，数据 `/var/lib/pm-portal/{db,archive,backup,attachments,cache}`，日志 `/var/log/pm-portal`。`pm-deploy paths` 可把数据目录整体挪到独立数据盘。
+- **运维脚本**：`pm-deploy.sh`（引导程序，编排下面这些）+ `install.sh` / `upgrade.sh`（失败自动回滚）/ `rollback.sh` / `backup.sh` / `uninstall.sh` / `run.sh`（无 systemd 时前台运行）。两者可混用。
 
 ## 四之三、容器部署（可选）
 

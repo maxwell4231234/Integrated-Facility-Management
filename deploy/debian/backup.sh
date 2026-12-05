@@ -17,10 +17,10 @@ set -euo pipefail
 DEST="/var/backups/pm-portal"
 KEEP=14
 HOT="no"
-APP_DIR="/opt/pm-portal"
-ETC_DIR="/etc/pm-portal"
-DATA_DIR="/var/lib/pm-portal"
-SERVICE="pm-server"
+APP_DIR="${PM_APP_DIR:-${APP_DIR:-/opt/pm-portal}}"
+ETC_DIR="${PM_ETC_DIR:-${ETC_DIR:-/etc/pm-portal}}"
+DATA_DIR="${PM_DATA_DIR:-${DATA_DIR:-/var/lib/pm-portal}}"
+SERVICE="${SERVICE:-pm-server}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
