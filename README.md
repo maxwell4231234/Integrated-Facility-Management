@@ -159,7 +159,14 @@ cd pm-web && npm install && npm run dev         # http://127.0.0.1:5173
 VITE_API_TARGET=http://127.0.0.1:8081 npm run dev -- --port 5175
 ```
 
-**默认账号**：`admin / Admin@123`
+**默认账号**（三档权限，详见 `docs/权限管控方案.md`）：
+
+| 账号 | 密码 | 档位 | 能做什么 |
+| --- | --- | --- | --- |
+| `admin` | `Admin@123` | A 系统管理员 | 全部；删除/导入/配置/账号，删除类操作另需管理密码 |
+| `engineer` | `Test@123` | B 日常操作 | 录单、改单、导出；**不能删、不能批量导入、不能改配置** |
+| `viewer` | `View@123` | C 仅查看 | 只看不改，导出也不给 |
+
 **默认全局管理密码**：`Manage@123`（首次上线请立即修改）
 
 ## 四之二、生产部署（Debian 13）
@@ -239,7 +246,8 @@ npm config set registry https://registry.npmmirror.com
    tar xzf deploy/demo-data/pm-data-demo.tar.gz
    mkdir -p ~/pm-data && cp -r pm-data-demo/db pm-data-demo/archive pm-data-demo/attachments ~/pm-data/
    ```
-   启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目；账号 `admin / Admin@123`。详见 `deploy/demo-data/README.md`。
+   启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目；账号 `admin / Admin@123`、`engineer / Test@123`、`operator / Test@123`（三档权限，`viewer / View@123` 由种子自动补）。详见 `deploy/demo-data/README.md`。
+   > 演示包里的授权是旧口径（`ENGINEER` 带 `manage`）。升级到三档版本后请执行一次 `sql/06-permission-3tier.sql`，否则 `ENGINEER` 仍是「什么都能干」。
    > ✅ 附件与归档**都是完整的**：76 条附件引用 76/76 命中、175 条归档 175/175 命中，下载与预览可直接走通。可用 `./deploy/demo-data/check-attachments.sh ~/pm-data` 自查。
 2. **从空库开始**：直接启动即可，`schema-h2.sql` 会自动建表并写入 `admin / Admin@123`（管理密码 `Manage@123`），只是没有演示数据，页面是空的。
 
@@ -269,7 +277,8 @@ node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:
 **框架与公共能力（P0/P1）**
 
 - 统一响应体 `{code,message,data}`、分页 `{list,total,page,size}`、全局异常处理、错误码分段（1xxx 通用 / 2xxx 维保 …）。
-- 登录（JWT 无状态）+ 功能权限（`@RequirePermission(module, action)`，action = view/manage/import/export/audit/template）。`template` 是维保报告模板配置的专用动作：填报页读模板只要求 `view`，改模板（增删系统/类别/检查项、恢复内置）要求 `maintenance:template`，默认授予「工程主管」，「维保执行人」没有——看不到「模板配置」按钮，直连 `/maintenance/reports/templates` 也会被路由守卫挡回首页，接口侧同样返回 `1006`。
+- 登录（JWT 无状态）+ 功能权限（`@RequirePermission(module, action)`）。**三档模型**把原 `manage` 拆成 `write`（新增/修改）与 `delete`（删除/作废/撤回/回滚/批量重算），`manage` 保留为两者并集以兼容老数据；动作常量见 `pm-common/base/PermissionAction.java`，判定在 `LoginUser.hasPerm`。另有 `view` / `export` / `import` / `template` / `audit`，以及 `system` 模块细分的 `archive`（版本归档）/ `job`（任务日志）/ `user`（用户与权限）。
+- `template` 是维保报告模板配置的专用动作：填报页读模板只要求 `view`，改模板要求 `maintenance:template`，**只授予系统管理员**——日常操作档看不到「模板配置」按钮，直连 `/maintenance/reports/templates` 会被路由守卫挡回首页，接口侧返回 `1006`。
 - 全局管理密码：`@RequireManagePassword` + 拦截器，按登录会话隔离、30 分钟有效、连错 5 次锁 10 分钟（计数与锁时间落库）。
 - 审计 AOP：`@AuditLog(module, action)`，记录操作人/模块/动作/目标/前后快照/IP，密码字段脱敏，审计表无删除接口。
 - 归档：`模块中文名_文件名称_YYYYMMDD_流水号.扩展名`，流水号走 `sys_seq` 行锁；失败写 `sys_job_log` 不阻断主业务。

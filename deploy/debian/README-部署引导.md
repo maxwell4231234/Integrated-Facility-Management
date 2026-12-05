@@ -103,6 +103,12 @@ sudo /opt/pm-portal/deploy/debian/pm-deploy.sh upgrade /root/pm-portal-1.0.1
 
 会先问要不要全量备份，然后交给 `upgrade.sh`：快照 → 停服 → 替换 → 自检，健康检查超时自动回滚（含数据库）。
 
+> **升级到带三档权限的版本时**，`upgrade.sh` 会自动执行 `sql/06-permission-3tier.sql`
+> 收回老库里的超配授权（`ENGINEER` 的 `manage`/`import`/`template`、`OPERATOR` 的 `export`），
+> 起服后 `DataSeeder` 再补齐 `write` / `export` / `system:archive` / `system:job`。
+> 只跑 `prod-h2` 形态时脚本没有 H2 命令行，会打印手工执行的命令，照着敲一次即可。
+> 这个脚本可重复执行，跑两次不会出问题。
+
 ### 5. 每日自动备份
 
 ```bash

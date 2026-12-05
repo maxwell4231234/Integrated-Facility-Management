@@ -179,6 +179,7 @@ fi
 # 结构增量：H2 由程序启动时对齐，MySQL/MariaDB 才需要执行
 shopt -s nullglob
 MIGRATIONS=("$SRC"/sql/02-*.sql)
+PERM_MIGRATIONS=("$SRC"/sql/06-*.sql)
 shopt -u nullglob
 if [ ${#MIGRATIONS[@]} -eq 0 ]; then
   ok "包内无 sql/02-*.sql，无结构变更"
@@ -195,6 +196,27 @@ else
       ok "已执行 $say_name"
     fi
   done
+fi
+
+# 数据增量（权限口径迁移）：06-*.sql 与方言无关且可重复执行，两种形态都要跑
+if [ ${#PERM_MIGRATIONS[@]} -gt 0 ]; then
+  if [ "$PROFILE" = "prod-h2" ]; then
+    warn "H2 形态无法直接执行 ${#PERM_MIGRATIONS[@]} 个 sql/06-*.sql（缺 H2 命令行）"
+    warn "若本机是老库升级，请先停服后用 H2 Shell 执行一次，否则日常操作档仍带删除权："
+    warn "  java -cp \$HOME/.m2/repository/com/h2database/h2/*/h2-*.jar org.h2.tools.RunScript \\"
+    warn "    -url 'jdbc:h2:file:/var/lib/pm-portal/db/pmdb;MODE=MySQL' -user sa -password '' \\"
+    warn "    -script $APP_DIR/sql/06-permission-3tier.sql"
+  else
+    for f in "${PERM_MIGRATIONS[@]}"; do
+      say_name="$(basename "$f")"
+      if [ "$DRY" = "yes" ]; then
+        echo "    ${YEL}(dry)${RST} mariadb pm_portal < $say_name"
+      else
+        mariadb pm_portal < "$f" || die "执行 $say_name 失败。数据库已备份在 $BAK_DIR，可回滚"
+        ok "已执行 $say_name"
+      fi
+    done
+  fi
 fi
 
 # ---------------------------------------------------------------------
