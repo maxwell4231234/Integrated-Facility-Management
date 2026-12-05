@@ -4,11 +4,27 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `pm-data-demo.tar.gz`（约 1.2 MB，解压后约 13 MB） |
-| 内容 | `db/pmdb.mv.db`（H2 单文件库）、`archive/`（175 份归档实体，与库内记录一一对应）、`attachments/`（**仅 3 个实体文件**，见「已知限制」）、`README-恢复说明.txt` |
-| 打包时间 | 2026-12-03 |
+| 文件 | `pm-data-demo.tar.gz`（约 14 MB，解压后约 26 MB） |
+| 内容 | `db/pmdb.mv.db`（H2 单文件库）、`archive/`（175 份归档实体）、`attachments/`（85 个附件实体）、`README-恢复说明.txt` |
+| 打包时间 | 2026-12-05 |
+| sha256 | `d4007df1e18dcd80194c7347a98a3ad4fdfc48b8e23d40774986c81ff7942be2` |
 | 数据量 | 维保项目 17 · 工程 10（规划 1 / 施工 6 / 完工 2 / 验收 1）· 设备 20 · 合同 15 · 培训计划 11 · 作业文件 8（+1 作废） |
 | 账号 | `admin / Admin@123`，全局管理密码 `Manage@123` |
+
+## 完整性
+
+包是**完整可用的**：附件 76 条引用全部命中实体文件，归档 175 条引用全部命中，下载与预览链路可直接走通。
+
+| 表 | 命中 / 总数 |
+| --- | --- |
+| `trn_attach`（培训附件） | 27 / 27 |
+| `prj_archive`（工程资料） | 24 / 24 |
+| `prj_progress`（进度照片） | 11 / 11 |
+| `doc_version`（作业文件） | 9 / 9 |
+| `mnt_work_attach`（维保现场） | 3 / 3 |
+| `ctr_contract`（合同扫描件） | 2 / 2 |
+
+`attachments/` 里另有 12 个未被任何表引用的残留文件（约 200 KB），是历史操作留下的实体，保留不影响任何功能。
 
 ## 用法（默认路径，最省事）
 
@@ -26,24 +42,23 @@ cd ../.. && ./deploy/dev/start-dev.sh
 改过数据根目录的，按启动参数里的 `db` / `--app.archive-root` / `--app.attachment-root` 指向覆盖即可；
 只想看数据不想动现有库，可用独立端口 + 独立路径起一个影子实例（详细命令见包内 `README-恢复说明.txt`）。
 
-## 已知限制
+## 自检
 
-库里有 **76 条附件引用**（培训 27 · 工程资料 24 · 工程进度照片 11 · 作业文件 9 · 维保现场照片 3 · 合同扫描件 2），但包里 `attachments/` 只有 3 个文件，且其中仅 1 个（`project/doc/202612/09/cc95269a….xlsx`，被 `prj_archive` 引用）命中，另 2 张照片在库里无人引用。
-
-结果：这 75 条记录的「下载 / 预览」会 404，**列表、表单、导出和其它业务功能不受影响**。要在演示里走通附件链路，得从附件实体齐全的数据根重新打包（见下节）。
-
-> `archive/` 是完整的：175 份归档实体与 `sys_archive_record` 的 175 条记录完全对齐。
-
-随时可以用校验脚本看当前数据根的实际情况：
+随时可以用校验脚本看某个数据根的实际情况（需要 JDK，H2 jar 从 `~/.m2` 自动找）：
 
 ```bash
 ./deploy/demo-data/check-attachments.sh ~/pm-data
-# 数据根：/home/you/pm-data
-#   prj_archive      命中   1 / 共  24   缺 23
-#   ...
-# ⚠️  附件：76 条引用中 75 条缺实体文件（下载/预览会 404）。
+#   ctr_contract     命中   2 / 共   2   OK
+#   doc_version      命中   9 / 共   9   OK
+#   mnt_work_attach  命中   3 / 共   3   OK
+#   prj_archive      命中  24 / 共  24   OK
+#   prj_progress     命中  11 / 共  11   OK
+#   trn_attach       命中  27 / 共  27   OK
+# ✅ 附件：76 条引用全部命中实体文件。
 # ✅ 归档：175 条引用全部命中实体文件。
 ```
+
+脚本会读库里的 `file_path` / `photo_paths` 字段，逐条比对 `attachments/` 与 `archive/` 下的实体，缺哪个直接列出来。
 
 ## 注意
 
@@ -58,13 +73,16 @@ cd ../.. && ./deploy/dev/start-dev.sh
 # 停服后（保证 H2 文件一致），从服务实际使用的数据根目录打包
 D=~/pm-data           # 或你启动参数里的数据根
 
-# 0) 先自检：实体文件是不是都在（附件缺失过半就别打了）
+# 0) 先自检：必须全绿再打包
 ./deploy/demo-data/check-attachments.sh "$D"
 
-mkdir -p /tmp/pm-data-demo/db && cp "$D/db/pmdb.mv.db" /tmp/pm-data-demo/db/
-cp -r "$D/archive" "$D/attachments" /tmp/pm-data-demo/   # 注意是 attachments（复数）
-# 可按需写入 README-恢复说明.txt
-cd /tmp && tar czf pm-data-demo.tar.gz pm-data-demo
+rm -rf /tmp/pm-data-demo && mkdir -p /tmp/pm-data-demo/pm-data-demo/db
+cp "$D/db/pmdb.mv.db" /tmp/pm-data-demo/pm-data-demo/db/
+cp -r "$D/archive" "$D/attachments" /tmp/pm-data-demo/pm-data-demo/   # 注意是 attachments（复数）
+cp <本目录>/README-恢复说明.txt /tmp/pm-data-demo/pm-data-demo/
+
+cd /tmp/pm-data-demo && tar czf pm-data-demo.tar.gz pm-data-demo
+sha256sum pm-data-demo.tar.gz    # 回填到本文件顶部表格
 ```
 
 打包完成后建议再验一次：解压到空目录 → `./check-attachments.sh <解压后的数据根>` 应全绿。

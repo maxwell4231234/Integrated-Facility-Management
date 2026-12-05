@@ -222,13 +222,13 @@ npm config set registry https://registry.npmmirror.com
 
 **演示数据怎么办（两条路，二选一）**
 
-1. **直接用仓库里的演示包**（推荐）：`deploy/demo-data/pm-data-demo.tar.gz`（1.2 MB，含 H2 库 + 归档文件 + 附件，2026-12-03 打包）
+1. **直接用仓库里的演示包**（推荐）：`deploy/demo-data/pm-data-demo.tar.gz`（约 14 MB，含 H2 库 + 175 份归档 + 85 个附件实体，2026-12-05 打包）
    ```bash
    tar xzf deploy/demo-data/pm-data-demo.tar.gz
    mkdir -p ~/pm-data && cp -r pm-data-demo/db pm-data-demo/archive pm-data-demo/attachments ~/pm-data/
    ```
    启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目；账号 `admin / Admin@123`。详见 `deploy/demo-data/README.md`。
-   > ⚠ 演示包的**附件实体不完整**：库里 76 条附件引用只有 1 条有对应文件，其余下载/预览会 404（归档 175 份是全的）。不影响开发，详见该目录的「已知限制」；可用 `./deploy/demo-data/check-attachments.sh ~/pm-data` 自查。
+   > ✅ 附件与归档**都是完整的**：76 条附件引用 76/76 命中、175 条归档 175/175 命中，下载与预览可直接走通。可用 `./deploy/demo-data/check-attachments.sh ~/pm-data` 自查。
 2. **从空库开始**：直接启动即可，`schema-h2.sql` 会自动建表并写入 `admin / Admin@123`（管理密码 `Manage@123`），只是没有演示数据，页面是空的。
 
 > 覆盖前务必先停服（H2 是单文件库）；只拷 `db` 不拷 `archive`/`attachments` 的话，页面能打开但下载与预览会 404。目录名是 `attachments`（复数），与 `app.attachment-root` 默认值一致，不要改成单数。
