@@ -43,6 +43,13 @@ public class RoleController {
         return R.ok(rolePermService.moduleMeta());
     }
 
+    /** 数据范围下拉选项：全部数据 / 本部门及下级 / 仅本人 */
+    @GetMapping("/data-scopes")
+    @RequirePermission(module = "system", action = "user")
+    public R<List<Map<String, String>>> dataScopes() {
+        return R.ok(rolePermService.dataScopeOptions());
+    }
+
     @GetMapping
     @RequirePermission(module = "system", action = "user")
     public R<List<RoleVo>> list() {
@@ -60,7 +67,7 @@ public class RoleController {
     @RequirePermission(module = "system", action = "user")
     @AuditLog(module = "system", action = "role_perm_update", target = "role")
     public R<Void> savePerms(@PathVariable Long id, @Valid @RequestBody RolePermSaveRequest req) {
-        rolePermService.savePerms(id, req.getPerms());
+        rolePermService.savePerms(id, req.getPerms(), req.getDataScope());
         return R.ok();
     }
 

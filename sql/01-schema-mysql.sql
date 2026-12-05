@@ -10,6 +10,24 @@ USE pm_portal;
 
 -- ---------------------------------------------------------------- 系统 sys_
 
+CREATE TABLE IF NOT EXISTS sys_dept (
+  id         BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+  parent_id  BIGINT      DEFAULT 0 COMMENT '上级部门，0 为根',
+  code       VARCHAR(32) DEFAULT NULL COMMENT '部门编码',
+  name       VARCHAR(64) NOT NULL COMMENT '部门名称',
+  leader     VARCHAR(64) DEFAULT NULL COMMENT '负责人',
+  sort_no    INT         DEFAULT 0 COMMENT '排序号',
+  status     TINYINT     DEFAULT 1 COMMENT '1 启用 0 停用',
+  created_by BIGINT      DEFAULT NULL,
+  created_at DATETIME    DEFAULT NULL,
+  updated_by BIGINT      DEFAULT NULL,
+  updated_at DATETIME    DEFAULT NULL,
+  deleted    TINYINT     DEFAULT 0 COMMENT '软删除标记',
+  version    INT         DEFAULT 0 COMMENT '乐观锁版本',
+  PRIMARY KEY (id),
+  KEY idx_sys_dept_parent (parent_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '部门';
+
 CREATE TABLE IF NOT EXISTS sys_user (
   id              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
   username        VARCHAR(64)  NOT NULL COMMENT '登录账号',
@@ -17,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
   real_name       VARCHAR(64)  DEFAULT NULL COMMENT '姓名',
   post            VARCHAR(64)  DEFAULT NULL COMMENT '岗位',
   phone           VARCHAR(32)  DEFAULT NULL COMMENT '联系电话',
+  dept_id         BIGINT       DEFAULT NULL COMMENT '所属部门',
   status          TINYINT      DEFAULT 1 COMMENT '1 启用 0 停用',
   must_change_pwd TINYINT      DEFAULT 0 COMMENT '首次登录强制改密',
   last_login_at   DATETIME     DEFAULT NULL COMMENT '最后登录时间',
@@ -35,6 +54,7 @@ CREATE TABLE IF NOT EXISTS sys_role (
   code       VARCHAR(32) NOT NULL COMMENT '角色编码',
   name       VARCHAR(64) NOT NULL COMMENT '角色名称',
   remark     VARCHAR(255) DEFAULT NULL,
+  data_scope VARCHAR(16)  DEFAULT 'ALL' COMMENT '数据范围 ALL/DEPT/SELF',
   created_by BIGINT      DEFAULT NULL,
   created_at DATETIME    DEFAULT NULL,
   updated_by BIGINT      DEFAULT NULL,

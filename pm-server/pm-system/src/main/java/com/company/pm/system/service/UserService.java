@@ -29,13 +29,16 @@ public class UserService {
     private final SysUserRoleMapper userRoleMapper;
     private final SysRoleMapper roleMapper;
     private final PasswordEncoder passwordEncoder;
+    private final DeptService deptService;
 
     public UserService(SysUserMapper userMapper, SysUserRoleMapper userRoleMapper,
-                       SysRoleMapper roleMapper, PasswordEncoder passwordEncoder) {
+                       SysRoleMapper roleMapper, PasswordEncoder passwordEncoder,
+                       DeptService deptService) {
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
         this.roleMapper = roleMapper;
         this.passwordEncoder = passwordEncoder;
+        this.deptService = deptService;
     }
 
     public PageResult<UserVo> page(String keyword, Integer status, long page, long size) {
@@ -48,6 +51,7 @@ public class UserService {
 
         Map<Long, String> roleNameMap = roleMapper.selectList(null).stream()
                 .collect(Collectors.toMap(SysRole::getId, SysRole::getName));
+        Map<Long, String> deptNameMap = deptService.nameMap();
         List<UserVo> vos = new ArrayList<>();
         for (SysUser u : p.getRecords()) {
             UserVo vo = new UserVo();
@@ -56,6 +60,8 @@ public class UserService {
             vo.setRealName(u.getRealName());
             vo.setPost(u.getPost());
             vo.setPhone(u.getPhone());
+            vo.setDeptId(u.getDeptId());
+            vo.setDeptName(u.getDeptId() == null ? null : deptNameMap.get(u.getDeptId()));
             vo.setStatus(u.getStatus());
             List<Long> roleIds = userRoleMapper.selectList(new LambdaQueryWrapper<SysUserRole>()
                             .eq(SysUserRole::getUserId, u.getId())).stream()
@@ -105,6 +111,7 @@ public class UserService {
         user.setRealName(req.getRealName());
         user.setPost(req.getPost());
         user.setPhone(req.getPhone());
+        user.setDeptId(req.getDeptId());
         user.setStatus(req.getStatus() == null ? 1 : req.getStatus());
         if (isNew) {
             user.setMustChangePwd(1);

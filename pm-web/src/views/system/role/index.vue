@@ -42,6 +42,12 @@
             <span class="mh-code">{{ current.code }}</span>
             <span class="mh-count">{{ checkedCount }} / {{ grantableCount }} 项</span>
             <el-tag v-if="dirty" size="small" type="warning" effect="plain">未保存</el-tag>
+            <span class="mh-scope">
+              <span class="mh-scope-label">数据范围</span>
+              <el-select v-model="scopeValue" size="small" :disabled="readonly" style="width: 148px">
+                <el-option v-for="s in dataScopes" :key="s.code" :label="s.label" :value="s.code" />
+              </el-select>
+            </span>
           </div>
           <div class="mh-ops">
             <el-button size="small" :icon="Edit" @click="openRename">改名</el-button>
@@ -110,6 +116,15 @@
 
         <div class="matrix-foot">
           <p>
+            <b>数据范围</b>：<code>全部数据</code> 不限制；<code>本部门及下级</code> 只能看本部门与下级部门的人录的单据；
+            <code>仅本人</code> 只能看自己录的。只作用于维保作业/报告、培训、合同、工程、作业文件，
+            不改系统设置与设备台账等公共数据。改完同样要重新登录。
+          </p>
+          <p>
+            <b>敏感字段</b>：<code>金额</code>、<code>联系方式</code> 不勾时，接口直接返回空或掩码
+            （如 <code>138****5678</code>），导出文件里也是掩码——不是前端藏起来。
+          </p>
+          <p>
             <b>动作口径</b>：<code>查看</code> 只读；<code>新增/修改</code> 建单、改单、进度上报、附件上传；
             <code>删除/作废</code> 删除、作废、撤回定稿、回滚、批量重算——都要求管理密码。
           </p>
@@ -150,7 +165,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import {
-  roleMeta, roleWithCount, rolePerms, saveRolePerms,
+  roleMeta, roleWithCount, rolePerms, saveRolePerms, roleDataScopes,
   createRole, updateRole, deleteRole
 } from '@/api/system'
 
@@ -165,7 +180,9 @@ const SHORT = {
   archive: '归档',
   job: '任务日志',
   user: '用户权限',
-  audit: '审计'
+  audit: '审计',
+  amount: '金额',
+  contact: '联系方式'
 }
 
 const loading = ref(false)
@@ -177,6 +194,10 @@ const checked = ref(new Set())
 const original = ref('')
 /** 历史 manage 授权折算提示 */
 const legacyNote = ref('')
+/** 数据范围 */
+const dataScopes = ref([])
+const scopeValue = ref('ALL')
+const originalScope = ref('ALL')
 
 const actionColumns = computed(() => {
   const seen = new Map()
@@ -205,10 +226,12 @@ const checkedCount = computed(() => (readonly.value ? grantableCount.value : che
 
 const dirty = computed(() => {
   if (readonly.value) return false
-  return [...checked.value].sort().join(',') !== original.value
+  return [...checked.value].sort().join(',') !== original.value || scopeValue.value !== originalScope.value
 })
 
 const keyOf = (set) => [...set].sort().join(',')
+
+const scopeLabel = computed(() => dataScopes.value.find((s) => s.code === scopeValue.value)?.label || scopeValue.value)
 
 /**
  * 老库里的 X:manage 不在矩阵里，直接丢掉会让人以为权限"没配"。
@@ -251,11 +274,15 @@ async function select(role) {
   checked.value = new Set()
   original.value = ''
   legacyNote.value = ''
+  scopeValue.value = role.dataScope || 'ALL'
+  originalScope.value = scopeValue.value
   if (role.wildcard) return
   const data = await rolePerms(role.id)
   const { set, note } = normalize(data.perms)
   checked.value = set
   original.value = keyOf(set)
+  scopeValue.value = data.dataScope || 'ALL'
+  originalScope.value = scopeValue.value
   legacyNote.value = note
 }
 
@@ -282,9 +309,10 @@ async function onSave() {
   if (!current.value || readonly.value) return
   saving.value = true
   try {
-    await saveRolePerms(current.value.id, [...checked.value])
+    await saveRolePerms(current.value.id, [...checked.value], scopeValue.value)
     original.value = keyOf(checked.value)
-    ElMessage.success(`已保存 ${checked.value.size} 项。相关账号需重新登录后生效`)
+    originalScope.value = scopeValue.value
+    ElMessage.success(`已保存 ${checked.value.size} 项权限，数据范围「${scopeLabel.value}」。相关账号需重新登录后生效`)
     await loadRoles()
   } finally {
     saving.value = false
@@ -363,6 +391,7 @@ onMounted(async () => {
   loading.value = true
   try {
     modules.value = await roleMeta()
+    dataScopes.value = (await roleDataScopes()) || []
     await loadRoles()
     const first = roles.value.find((r) => !r.wildcard) || roles.value[0]
     if (first) await select(first)
@@ -496,6 +525,19 @@ onMounted(async () => {
 .mh-ops {
   display: flex;
   gap: 8px;
+}
+.mh-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 10px;
+  margin-left: 2px;
+  border-left: 1px solid var(--el-border-color-lighter);
+}
+.mh-scope-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
 }
 .wildcard-tip {
   margin: 12px 14px 0;

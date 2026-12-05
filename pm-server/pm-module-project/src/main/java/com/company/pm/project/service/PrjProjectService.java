@@ -11,6 +11,8 @@ import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.base.ModuleCode;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.excel.ExcelHelper;
+import com.company.pm.common.mask.Mask;
+import com.company.pm.common.mask.MaskType;
 import com.company.pm.common.seq.SeqService;
 import com.company.pm.common.storage.FileStorageService;
 import com.company.pm.common.storage.StoredFile;
@@ -580,8 +582,9 @@ public class PrjProjectService {
             r.setType(PrjConstants.typeLabel(p.getType()));
             r.setContractor(nvl(p.getContractor()));
             r.setOwner(nvl(p.getOwner()));
-            r.setOwnerPhone(nvl(p.getOwnerPhone()));
-            r.setAmount(p.getAmount() == null ? "0.00" : p.getAmount().toPlainString());
+            // 同合同：导出不走 Jackson，脱敏要在这里单独判
+            r.setOwnerPhone(Mask.textCell("project", MaskType.PHONE, p.getOwnerPhone(), "/"));
+            r.setAmount(Mask.amountCell("project", p.getAmount(), "***"));
             r.setStartDate(p.getStartDate() == null ? "/" : p.getStartDate().format(DAY));
             r.setPlanEndDate(p.getPlanEndDate() == null ? "/" : p.getPlanEndDate().format(DAY));
             r.setActualEndDate(p.getActualEndDate() == null ? "/" : p.getActualEndDate().format(DAY));

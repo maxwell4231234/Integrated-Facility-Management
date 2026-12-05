@@ -16,12 +16,12 @@
       <div class="stat-card">
         <div class="stat-label">合同总数</div>
         <div class="stat-value">{{ dash.total }}<span class="unit">份</span></div>
-        <div class="stat-foot">金额合计 ¥{{ money(dash.amountTotal) }}</div>
+        <div class="stat-foot">金额合计 {{ moneyOr(dash.amountTotal) }}</div>
       </div>
       <div class="stat-card ok">
         <div class="stat-label">生效中</div>
         <div class="stat-value">{{ dash.active }}<span class="unit">份</span></div>
-        <div class="stat-foot">在履金额 ¥{{ money(dash.activeAmount) }}</div>
+        <div class="stat-foot">在履金额 {{ moneyOr(dash.activeAmount) }}</div>
       </div>
       <div class="stat-card warn">
         <div class="stat-label">90 天内到期</div>
@@ -87,7 +87,7 @@
         </template>
       </el-table-column>
       <el-table-column label="金额（元）" width="106" align="right">
-        <template #default="{ row }">{{ money(row.amount) }}</template>
+        <template #default="{ row }">{{ moneyOr(row.amount) }}</template>
       </el-table-column>
       <el-table-column label="状态" width="76" align="center">
         <template #default="{ row }">
@@ -265,7 +265,7 @@
         <el-descriptions-item label="签订日期">{{ detail.signDate || '—' }}</el-descriptions-item>
         <el-descriptions-item label="生效区间">{{ detail.effectiveLabel }}</el-descriptions-item>
         <el-descriptions-item label="剩余天数">{{ leftText(detail) }}</el-descriptions-item>
-        <el-descriptions-item label="金额">¥{{ money(detail.amount) }}</el-descriptions-item>
+        <el-descriptions-item label="金额">{{ moneyOr(detail.amount) }}</el-descriptions-item>
         <el-descriptions-item label="付款方式">{{ detail.payMethodLabel || '—' }}</el-descriptions-item>
         <el-descriptions-item label="联系人">{{ detail.contact || '—' }} {{ detail.phone || '' }}</el-descriptions-item>
         <el-descriptions-item label="状态">
@@ -297,6 +297,9 @@ const userStore = useUserStore()
 const canWrite = computed(() => userStore.hasPerm('contract', 'write'))
 const canDelete = computed(() => userStore.hasPerm('contract', 'delete'))
 const canExport = computed(() => userStore.hasPerm('contract', 'export'))
+// 金额没有权限时后端返回 null（值根本没出库），这里渲染成 *** 而不是 ¥0.00
+const canAmount = computed(() => userStore.hasPerm('contract', 'amount'))
+const moneyOr = (v) => (canAmount.value ? `¥${money(v)}` : '***')
 
 const loading = ref(false)
 const saving = ref(false)

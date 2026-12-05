@@ -18,6 +18,8 @@ public class UserSaveRequest {
 
     private String post;
     private String phone;
+    /** 所属部门 */
+    private Long deptId;
     /** 新增时必填 */
     private String password;
     private Integer status = 1;

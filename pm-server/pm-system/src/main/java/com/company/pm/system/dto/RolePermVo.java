@@ -15,4 +15,6 @@ public class RolePermVo {
     private Boolean wildcard;
     /** 形如 maintenance:view；wildcard 时为空，由前端按「全勾」渲染 */
     private List<String> perms;
+    /** 数据范围 ALL / DEPT / SELF */
+    private String dataScope;
 }

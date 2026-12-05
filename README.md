@@ -247,7 +247,7 @@ npm config set registry https://registry.npmmirror.com
    mkdir -p ~/pm-data && cp -r pm-data-demo/db pm-data-demo/archive pm-data-demo/attachments ~/pm-data/
    ```
    启动即带全部演示数据——10 个工程、20 台设备、8 份作业文件（另有 1 份已作废）、15 份合同、11 个培训计划、17 条维保项目；账号 `admin / Admin@123`、`engineer / Test@123`、`operator / Test@123`（三档权限，`viewer / View@123` 由种子自动补）。详见 `deploy/demo-data/README.md`。
-   > 演示包里的授权是旧口径（`ENGINEER` 带 `manage`）。升级到三档版本后请执行一次 `sql/06-permission-3tier.sql`，否则 `ENGINEER` 仍是「什么都能干」。
+   > 演示包里的授权是旧口径（`ENGINEER` 带 `manage`）。升级到三档版本后请依次执行 `sql/06-permission-3tier.sql`（收回超配授权）与 `sql/07-data-scope-mask.sql`（部门表 + 数据范围列，存量角色一律置 `ALL`），否则 `ENGINEER` 仍是「什么都能干」、数据范围与脱敏也用不上。
    > ✅ 附件与归档**都是完整的**：76 条附件引用 76/76 命中、175 条归档 175/175 命中，下载与预览可直接走通。可用 `./deploy/demo-data/check-attachments.sh ~/pm-data` 自查。
 2. **从空库开始**：直接启动即可，`schema-h2.sql` 会自动建表并写入 `admin / Admin@123`（管理密码 `Manage@123`），只是没有演示数据，页面是空的。
 
@@ -278,6 +278,8 @@ node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:
 
 - 统一响应体 `{code,message,data}`、分页 `{list,total,page,size}`、全局异常处理、错误码分段（1xxx 通用 / 2xxx 维保 …）。
 - 登录（JWT 无状态）+ 功能权限（`@RequirePermission(module, action)`）。**三档模型**把原 `manage` 拆成 `write`（新增/修改）与 `delete`（删除/作废/撤回/回滚/批量重算），`manage` 保留为两者并集以兼容老数据；动作常量见 `pm-common/base/PermissionAction.java`，判定在 `LoginUser.hasPerm`。另有 `view` / `export` / `import` / `template` / `audit`，以及 `system` 模块细分的 `archive`（版本归档）/ `job`（任务日志）/ `user`（用户与权限）。
+- **数据范围**（`sys_role.data_scope`）：`ALL`（默认）/ `DEPT`（本部门及下级）/ `SELF`（仅本人）。实现是 `DataPermissionInterceptor` + `DataScopeHandler`，按 `created_by` 反查 `sys_user.dept_id`，**不改业务表结构**；只拦 7 张单据表，设备台账、维保项目等「被别的模块当选项源」的表一律放行。放行条件：无登录态 / `*:*` / `ALL`，所以默认配置下等于不存在。
+- **字段脱敏**（`@Masked` + `MaskedSerializer`）：合同与工程的金额（`amount`）、联系人电话（`contact`）按权限决定是否打码。金额无权限返回 `null`（前端渲染 `***`），电话返回 `139****2222`。**导出走 EasyExcel 不经过 Jackson，`buildRows()` 里单独判了一次**，避免「列表打码、导出全明文」。
 - `template` 是维保报告模板配置的专用动作：填报页读模板只要求 `view`，改模板要求 `maintenance:template`，**只授予系统管理员**——日常操作档看不到「模板配置」按钮，直连 `/maintenance/reports/templates` 会被路由守卫挡回首页，接口侧返回 `1006`。
 - 全局管理密码：`@RequireManagePassword` + 拦截器，按登录会话隔离、30 分钟有效、连错 5 次锁 10 分钟（计数与锁时间落库）。
 - 审计 AOP：`@AuditLog(module, action)`，记录操作人/模块/动作/目标/前后快照/IP，密码字段脱敏，审计表无删除接口。
@@ -351,7 +353,7 @@ node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:
 **前端**
 
 - 布局/门户（七模块卡片 + 六项统计 + 近期待办）、路由守卫按权限拦截、管理密码弹窗（被 1002 拦截后原请求自动重放）。
-- 页面：`/maintenance/dashboard`、`/maintenance/matrix`（年度维保计划）、`/maintenance/dispatch?ym=YYYY-M`（月度维保计划）、`/maintenance/items`、`/maintenance/works/:id`、`/contract/list`（合同台账）、`/project/list`（工程台账）、`/doc/list`（作业文件台账）、`/equipment/assets`（设备台账）；系统页：用户与权限、审计日志、版本归档、任务日志。
+- 页面：`/maintenance/dashboard`、`/maintenance/matrix`（年度维保计划）、`/maintenance/dispatch?ym=YYYY-M`（月度维保计划）、`/maintenance/items`、`/maintenance/works/:id`、`/contract/list`（合同台账）、`/project/list`（工程台账）、`/doc/list`（作业文件台账）、`/equipment/assets`（设备台账）；系统页：用户与权限、部门管理、角色与权限、审计日志、版本归档、任务日志。
 
 ## 六、Excel 导入规则
 

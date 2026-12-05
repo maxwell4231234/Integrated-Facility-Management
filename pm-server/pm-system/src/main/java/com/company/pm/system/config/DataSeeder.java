@@ -1,13 +1,16 @@
 package com.company.pm.system.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.pm.common.base.DataScope;
 import com.company.pm.common.base.PermissionAction;
+import com.company.pm.system.entity.SysDept;
 import com.company.pm.system.entity.SysDict;
 import com.company.pm.system.entity.SysManagePwd;
 import com.company.pm.system.entity.SysPermission;
 import com.company.pm.system.entity.SysRole;
 import com.company.pm.system.entity.SysUser;
 import com.company.pm.system.entity.SysUserRole;
+import com.company.pm.system.mapper.SysDeptMapper;
 import com.company.pm.system.mapper.SysDictMapper;
 import com.company.pm.system.mapper.SysManagePwdMapper;
 import com.company.pm.system.mapper.SysPermissionMapper;
@@ -62,17 +65,20 @@ public class DataSeeder implements ApplicationRunner {
     private final SysPermissionMapper permissionMapper;
     private final SysDictMapper dictMapper;
     private final SysManagePwdMapper managePwdMapper;
+    private final SysDeptMapper deptMapper;
     private final PasswordEncoder passwordEncoder;
 
     public DataSeeder(SysUserMapper userMapper, SysRoleMapper roleMapper, SysUserRoleMapper userRoleMapper,
                       SysPermissionMapper permissionMapper, SysDictMapper dictMapper,
-                      SysManagePwdMapper managePwdMapper, PasswordEncoder passwordEncoder) {
+                      SysManagePwdMapper managePwdMapper, SysDeptMapper deptMapper,
+                      PasswordEncoder passwordEncoder) {
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
         this.userRoleMapper = userRoleMapper;
         this.permissionMapper = permissionMapper;
         this.dictMapper = dictMapper;
         this.managePwdMapper = managePwdMapper;
+        this.deptMapper = deptMapper;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -92,6 +98,11 @@ public class DataSeeder implements ApplicationRunner {
             ensurePermission(engineerRoleId, module, PermissionAction.WRITE);
             ensurePermission(engineerRoleId, module, PermissionAction.EXPORT);
         }
+        // 合同/工程的金额与联系方式：日常操作档要看，仅查看档不给（接口层直接返回空/掩码）
+        for (String module : new String[]{"contract", "project"}) {
+            ensurePermission(engineerRoleId, module, PermissionAction.AMOUNT);
+            ensurePermission(engineerRoleId, module, PermissionAction.CONTACT);
+        }
         // 系统模块只给「版本归档」和「任务日志」；用户管理、审计日志不给
         ensurePermission(engineerRoleId, "system", "archive");
         ensurePermission(engineerRoleId, "system", "job");
@@ -101,10 +112,23 @@ public class DataSeeder implements ApplicationRunner {
             ensurePermission(operatorRoleId, module, PermissionAction.VIEW);
         }
 
-        // ---- 三档演示账号（已存在则不动，不覆盖现场改过的密码） ----
-        ensureUser("admin", "Admin@123", "系统管理员", "工程管理", adminRoleId);
-        ensureUser("engineer", "Test@123", "李工", "工程主管", engineerRoleId);
-        ensureUser("viewer", "View@123", "只读查看", "查看", operatorRoleId);
+        // ---- 部门（仅在部门表为空时播种，已有部门的现场不动） ----
+        // 注意「空表判断」只能做一次：逐次判断的话，插了第一个部门后后面的就全被跳过了
+        Long rootDept = null;
+        Long maintDept = null;
+        Long serviceDept = null;
+        Long deptCount = deptMapper.selectCount(new LambdaQueryWrapper<SysDept>());
+        if (deptCount == null || deptCount == 0) {
+            rootDept = createDept(null, "工程管理部", "D001", "李工", 1);
+            maintDept = createDept(rootDept, "维保组", "D001-1", null, 1);
+            createDept(rootDept, "工程施工组", "D001-2", null, 2);
+            serviceDept = createDept(null, "客户服务部", "D002", null, 2);
+        }
+
+        // ---- 三档演示账号（已存在则不动，不覆盖现场改过的密码与部门） ----
+        ensureUser("admin", "Admin@123", "系统管理员", "工程管理", adminRoleId, rootDept);
+        ensureUser("engineer", "Test@123", "李工", "工程主管", engineerRoleId, maintDept);
+        ensureUser("viewer", "View@123", "只读查看", "查看", operatorRoleId, serviceDept);
 
         SysManagePwd pwd = managePwdMapper.selectById(1L);
         if (pwd == null) {
@@ -205,12 +229,14 @@ public class DataSeeder implements ApplicationRunner {
         role = new SysRole();
         role.setCode(code);
         role.setName(name);
+        role.setDataScope(DataScope.ALL.name());
         roleMapper.insert(role);
         return role.getId();
     }
 
-    /** 演示账号：只在不存在时创建，不覆盖现场已改过的密码 */
-    private void ensureUser(String username, String rawPassword, String realName, String post, Long roleId) {
+    /** 演示账号：只在不存在时创建，不覆盖现场已改过的密码与部门 */
+    private void ensureUser(String username, String rawPassword, String realName, String post,
+                            Long roleId, Long deptId) {
         SysUser exist = userMapper.selectOne(new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, username));
         if (exist != null) {
             return;
@@ -220,6 +246,7 @@ public class DataSeeder implements ApplicationRunner {
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
         user.setRealName(realName);
         user.setPost(post);
+        user.setDeptId(deptId);
         user.setStatus(1);
         user.setMustChangePwd(0);
         userMapper.insert(user);
@@ -228,6 +255,23 @@ public class DataSeeder implements ApplicationRunner {
         ur.setRoleId(roleId);
         userRoleMapper.insert(ur);
         log.info("已初始化演示账号 {}（{}）", username, realName);
+    }
+
+    /**
+     * 新建部门。只在部门表为空时被调用（空表判断由调用方做一次），
+     * 所以这里不做存在性检查，也不会往现场已有的组织结构里塞东西。
+     */
+    private Long createDept(Long parentId, String name, String code, String leader, int sortNo) {
+        SysDept d = new SysDept();
+        d.setParentId(parentId == null ? 0L : parentId);
+        d.setName(name);
+        d.setCode(code);
+        d.setLeader(leader);
+        d.setSortNo(sortNo);
+        d.setStatus(1);
+        deptMapper.insert(d);
+        log.info("已初始化部门 {}", name);
+        return d.getId();
     }
 
     private void ensurePermission(Long roleId, String module, String action) {

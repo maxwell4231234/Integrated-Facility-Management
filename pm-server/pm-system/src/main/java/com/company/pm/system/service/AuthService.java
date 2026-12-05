@@ -2,6 +2,7 @@ package com.company.pm.system.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.api.ErrorCode;
+import com.company.pm.common.base.DataScope;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.security.JwtService;
 import com.company.pm.common.security.LoginUser;
@@ -33,15 +34,18 @@ public class AuthService {
     private final SysPermissionMapper permissionMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final DeptService deptService;
 
     public AuthService(SysUserMapper userMapper, SysRoleMapper roleMapper, SysUserRoleMapper userRoleMapper,
-                       SysPermissionMapper permissionMapper, PasswordEncoder passwordEncoder, JwtService jwtService) {
+                       SysPermissionMapper permissionMapper, PasswordEncoder passwordEncoder, JwtService jwtService,
+                       DeptService deptService) {
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
         this.userRoleMapper = userRoleMapper;
         this.permissionMapper = permissionMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.deptService = deptService;
     }
 
     public LoginResponse login(LoginRequest req) {
@@ -67,6 +71,7 @@ public class AuthService {
         resp.setRoles(loginUser.getRoles());
         resp.setPerms(loginUser.getPerms());
         resp.setSuperAdmin(loginUser.getPerms().contains("*:*"));
+        fillScope(resp, loginUser, user);
         return resp;
     }
 
@@ -76,13 +81,34 @@ public class AuthService {
         Set<Long> roleIds = urs.stream().map(SysUserRole::getRoleId).collect(Collectors.toSet());
         Set<String> roleCodes = new HashSet<>();
         Set<String> perms = new HashSet<>();
+        DataScope scope = null;
         if (!roleIds.isEmpty()) {
-            roleMapper.selectBatchIds(roleIds).forEach(r -> roleCodes.add(r.getCode()));
+            for (SysRole r : roleMapper.selectBatchIds(roleIds)) {
+                roleCodes.add(r.getCode());
+                scope = DataScope.widest(scope, DataScope.of(r.getDataScope()));
+            }
             permissionMapper.selectList(new LambdaQueryWrapper<SysPermission>()
                             .in(SysPermission::getRoleId, roleIds))
                     .forEach(p -> perms.add(p.getModuleCode() + ":" + p.getAction()));
         }
-        return new LoginUser(user.getId(), user.getUsername(), user.getRealName(), roleCodes, perms);
+        LoginUser lu = new LoginUser(user.getId(), user.getUsername(), user.getRealName(), roleCodes, perms);
+        lu.setDataScope(scope == null ? DataScope.ALL : scope);
+        lu.setDeptId(user.getDeptId());
+        // 部门子树在登录时一次展开并写进 JWT：查询时不再递归查部门表
+        if (lu.getDataScope() == DataScope.DEPT) {
+            lu.setDeptScope(deptService.subtreeIds(user.getDeptId()));
+        }
+        return lu;
+    }
+
+    /** 把数据范围与部门回填到响应，前端据此显示「本部门 / 仅本人」与部门名 */
+    private void fillScope(LoginResponse resp, LoginUser lu, SysUser user) {
+        resp.setDataScope(lu.getDataScope().name());
+        resp.setDataScopeLabel(lu.getDataScope().getLabel());
+        resp.setDeptId(user.getDeptId());
+        if (user.getDeptId() != null) {
+            resp.setDeptName(deptService.nameMap().get(user.getDeptId()));
+        }
     }
 
     public LoginResponse profile(SysUser user) {
@@ -96,6 +122,7 @@ public class AuthService {
         resp.setRoles(lu.getRoles());
         resp.setPerms(lu.getPerms());
         resp.setSuperAdmin(lu.getPerms().contains("*:*"));
+        fillScope(resp, lu, user);
         return resp;
     }
 

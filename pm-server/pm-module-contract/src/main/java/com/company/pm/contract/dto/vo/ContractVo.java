@@ -1,5 +1,7 @@
 package com.company.pm.contract.dto.vo;
 
+import com.company.pm.common.mask.MaskType;
+import com.company.pm.common.mask.Masked;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -22,10 +24,13 @@ public class ContractVo {
     private LocalDate effectiveEnd;
     /** 「2026-01-01 ~ 2026-12-31」 */
     private String effectiveLabel;
+    @Masked(module = "contract", type = MaskType.AMOUNT)
     private BigDecimal amount;
     private String payMethod;
     private String payMethodLabel;
+    @Masked(module = "contract", type = MaskType.NAME)
     private String contact;
+    @Masked(module = "contract", type = MaskType.PHONE)
     private String phone;
 
     /** 展示状态（按到期日实时计算） */

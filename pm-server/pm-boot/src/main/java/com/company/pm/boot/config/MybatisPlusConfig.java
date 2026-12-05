@@ -2,8 +2,10 @@ package com.company.pm.boot.config;
 
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.company.pm.common.security.DataScopeHandler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,6 +22,8 @@ public class MybatisPlusConfig {
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
+        // 数据范围必须排在最前：分页拦截器会生成 count SQL，范围条件要先进去才统计得对
+        interceptor.addInnerInterceptor(new DataPermissionInterceptor(new DataScopeHandler()));
         PaginationInnerInterceptor pagination = new PaginationInnerInterceptor(DbType.valueOf(dbType.toUpperCase()));
         pagination.setMaxLimit(20000L);
         interceptor.addInnerInterceptor(pagination);

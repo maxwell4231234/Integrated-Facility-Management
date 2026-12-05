@@ -1,7 +1,10 @@
 <template>
   <div class="page">
     <h3 class="page-title">用户与权限</h3>
-    <p class="page-desc">账号停用后不可登录；角色决定功能权限（view / manage / import / export / audit）。</p>
+    <p class="page-desc">
+      账号停用后不可登录。<b>角色</b>决定能做什么（查看 / 新增修改 / 删除作废 / 导出），
+      角色上的<b>数据范围</b>决定能看谁的数据；<b>部门</b>就是数据范围的边界。
+    </p>
 
     <div class="toolbar">
       <el-input v-model="query.keyword" placeholder="账号 / 姓名" clearable style="width: 220px" @keyup.enter="reload" />
@@ -18,6 +21,12 @@
       <el-table-column prop="username" label="登录账号" width="140" />
       <el-table-column prop="realName" label="姓名" width="120" />
       <el-table-column prop="post" label="岗位" width="140" />
+      <el-table-column prop="deptName" label="部门" width="140">
+        <template #default="{ row }">
+          <span v-if="row.deptName">{{ row.deptName }}</span>
+          <span v-else class="muted">未分配</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="roleNames" label="角色" min-width="140" />
       <el-table-column prop="phone" label="联系电话" width="140" />
       <el-table-column label="状态" width="90">
@@ -56,6 +65,17 @@
         <el-form-item label="姓名" prop="realName">
           <el-input v-model="form.realName" />
         </el-form-item>
+        <el-form-item label="部门">
+          <el-tree-select
+            v-model="form.deptId"
+            :data="deptTreeData"
+            :props="{ label: 'name', children: 'children', value: 'id' }"
+            check-strictly
+            clearable
+            placeholder="不选表示未分配（数据范围为本部门时看不到数据）"
+            style="width: 100%"
+          />
+        </el-form-item>
         <el-form-item label="岗位">
           <el-input v-model="form.post" placeholder="如 机电工程师" />
         </el-form-item>
@@ -86,19 +106,22 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Plus } from '@element-plus/icons-vue'
-import { userPage, roleList, createUser, updateUser, resetUserPwd, toggleUserStatus } from '@/api/system'
+import { userPage, roleList, createUser, updateUser, resetUserPwd, toggleUserStatus, deptTree } from '@/api/system'
 
 const loading = ref(false)
 const saving = ref(false)
 const rows = ref([])
 const total = ref(0)
 const roles = ref([])
+const deptTreeData = ref([])
 const formVisible = ref(false)
 const formRef = ref()
 
 const query = reactive({ page: 1, size: 20, keyword: '', status: '' })
 
-const form = reactive({ id: null, username: '', realName: '', post: '', phone: '', roleIds: [], password: '', status: 1 })
+const form = reactive({
+  id: null, username: '', realName: '', post: '', phone: '', deptId: null, roleIds: [], password: '', status: 1
+})
 
 const rules = {
   username: [{ required: true, message: '请输入登录账号', trigger: 'blur' }],
@@ -120,9 +143,16 @@ async function reload() {
 function openForm(row) {
   formVisible.value = true
   if (row) {
-    Object.assign(form, { ...row, password: '', roleIds: (row.roleIds || []).map(String) })
+    Object.assign(form, {
+      ...row,
+      deptId: row.deptId ? Number(row.deptId) : null,
+      password: '',
+      roleIds: (row.roleIds || []).map(String)
+    })
   } else {
-    Object.assign(form, { id: null, username: '', realName: '', post: '', phone: '', roleIds: [], password: '', status: 1 })
+    Object.assign(form, {
+      id: null, username: '', realName: '', post: '', phone: '', deptId: null, roleIds: [], password: '', status: 1
+    })
   }
 }
 
@@ -165,6 +195,7 @@ async function onToggle(row) {
 
 onMounted(async () => {
   roles.value = (await roleList()) || []
+  deptTreeData.value = (await deptTree()) || []
   reload()
 })
 </script>
@@ -174,5 +205,8 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   margin-top: 14px;
+}
+.muted {
+  color: var(--el-text-color-placeholder);
 }
 </style>

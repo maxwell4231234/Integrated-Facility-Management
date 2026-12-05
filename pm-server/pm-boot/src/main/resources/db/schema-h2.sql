@@ -4,6 +4,23 @@
 -- =====================================================================
 
 -- ---------------------------- 系统 sys_ ----------------------------
+CREATE TABLE IF NOT EXISTS sys_dept (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    parent_id  BIGINT       DEFAULT 0,
+    code       VARCHAR(32),
+    name       VARCHAR(64)  NOT NULL,
+    leader     VARCHAR(64),
+    sort_no    INT          DEFAULT 0,
+    status     TINYINT      DEFAULT 1,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT      DEFAULT 0,
+    version    INT          DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sys_dept_parent ON sys_dept (parent_id);
+
 CREATE TABLE IF NOT EXISTS sys_user (
     id              BIGINT AUTO_INCREMENT PRIMARY KEY,
     username        VARCHAR(64)  NOT NULL,
@@ -11,6 +28,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
     real_name       VARCHAR(64),
     post            VARCHAR(64),
     phone           VARCHAR(32),
+    dept_id         BIGINT       DEFAULT NULL,
     status          TINYINT      DEFAULT 1,
     must_change_pwd TINYINT      DEFAULT 0,
     last_login_at   DATETIME,
@@ -28,6 +46,7 @@ CREATE TABLE IF NOT EXISTS sys_role (
     code       VARCHAR(32) NOT NULL,
     name       VARCHAR(64) NOT NULL,
     remark     VARCHAR(255),
+    data_scope VARCHAR(16) DEFAULT 'ALL',
     created_by BIGINT,
     created_at DATETIME,
     updated_by BIGINT,

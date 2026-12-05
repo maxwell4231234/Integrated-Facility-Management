@@ -1,5 +1,7 @@
 package com.company.pm.project.dto.vo;
 
+import com.company.pm.common.mask.MaskType;
+import com.company.pm.common.mask.Masked;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -31,7 +33,9 @@ public class DashboardVo {
     private long docGap;
 
     /** 全部工程金额合计 / 未完工工程金额合计 */
+    @Masked(module = "project", type = MaskType.AMOUNT)
     private BigDecimal amountTotal = BigDecimal.ZERO;
+    @Masked(module = "project", type = MaskType.AMOUNT)
     private BigDecimal amountOpen = BigDecimal.ZERO;
 
     /** 平均进度（未完工项目口径），0-100 整数 */
@@ -49,6 +53,7 @@ public class DashboardVo {
         private String type;
         private String typeLabel;
         private long count;
+        @Masked(module = "project", type = MaskType.AMOUNT)
         private BigDecimal amount = BigDecimal.ZERO;
 
         public TypeStat(String type, String typeLabel, long count, BigDecimal amount) {

@@ -178,13 +178,14 @@ fi
 
 # 结构增量：H2 由程序启动时对齐，MySQL/MariaDB 才需要执行
 shopt -s nullglob
-MIGRATIONS=("$SRC"/sql/02-*.sql)
+# 02-* 结构增量、07-* 数据范围（含 DDL）都是 MySQL 方言，H2 形态靠程序启动对齐
+MIGRATIONS=("$SRC"/sql/02-*.sql "$SRC"/sql/07-*.sql)
 PERM_MIGRATIONS=("$SRC"/sql/06-*.sql)
 shopt -u nullglob
 if [ ${#MIGRATIONS[@]} -eq 0 ]; then
-  ok "包内无 sql/02-*.sql，无结构变更"
+  ok "包内无 sql/02-*.sql / 07-*.sql，无结构变更"
 elif [ "$PROFILE" = "prod-h2" ]; then
-  warn "H2 库结构由程序启动时自动对齐，跳过 ${#MIGRATIONS[@]} 个 sql/02-*.sql"
+  warn "H2 库结构由程序启动时自动对齐，跳过 ${#MIGRATIONS[@]} 个结构增量脚本"
   warn "若升级说明要求手工执行，请按说明操作"
 else
   for f in "${MIGRATIONS[@]}"; do

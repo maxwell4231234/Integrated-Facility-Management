@@ -1,6 +1,7 @@
 package com.company.pm.system.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.pm.common.base.DataScope;
 import com.company.pm.common.base.ModuleCode;
 import com.company.pm.common.base.PermissionAction;
 import com.company.pm.common.exception.BizException;
@@ -68,13 +69,13 @@ public class RolePermService {
      */
     public List<PermModuleVo> moduleMeta() {
         List<PermModuleVo> list = new ArrayList<>();
-        list.add(biz(ModuleCode.MAINTENANCE, true, true));
-        list.add(biz(ModuleCode.TRAINING, true, false));
-        list.add(biz(ModuleCode.CONTRACT, false, false));
-        list.add(biz(ModuleCode.PROJECT, false, false));
-        list.add(biz(ModuleCode.SCHEDULE, false, false));
-        list.add(biz(ModuleCode.DOC, false, false));
-        list.add(biz(ModuleCode.EQUIPMENT, true, false));
+        list.add(biz(ModuleCode.MAINTENANCE, true, true, false));
+        list.add(biz(ModuleCode.TRAINING, true, false, false));
+        list.add(biz(ModuleCode.CONTRACT, false, false, true));
+        list.add(biz(ModuleCode.PROJECT, false, false, true));
+        list.add(biz(ModuleCode.SCHEDULE, false, false, false));
+        list.add(biz(ModuleCode.DOC, false, false, false));
+        list.add(biz(ModuleCode.EQUIPMENT, true, false, false));
         list.add(new PermModuleVo(ModuleCode.SYSTEM.getCode(), ModuleCode.SYSTEM.getLabel(), List.of(
                 new PermModuleVo.Action("archive", "版本归档", "查归档台账、下载归档文件"),
                 new PermModuleVo.Action("job", "任务日志", "查定时任务执行记录"),
@@ -84,7 +85,11 @@ public class RolePermService {
         return list;
     }
 
-    private PermModuleVo biz(ModuleCode m, boolean withImport, boolean withTemplate) {
+    /**
+     * @param withSensitive 是否带金额/联系方式两个敏感字段开关。只给真有这两个字段的模块开：
+     *                      合同、工程。别的模块给了也没有接口去判，勾了不生效反而误导。
+     */
+    private PermModuleVo biz(ModuleCode m, boolean withImport, boolean withTemplate, boolean withSensitive) {
         List<PermModuleVo.Action> actions = new ArrayList<>();
         actions.add(new PermModuleVo.Action(PermissionAction.VIEW, "查看", "列表、详情、看板、下拉选项"));
         actions.add(new PermModuleVo.Action(PermissionAction.WRITE, "新增/修改", "建单、改单、进度上报、附件上传"));
@@ -96,7 +101,22 @@ public class RolePermService {
         if (withTemplate) {
             actions.add(new PermModuleVo.Action(PermissionAction.TEMPLATE, "模板配置", "改维保报告模板，影响所有人填报口径"));
         }
+        if (withSensitive) {
+            actions.add(new PermModuleVo.Action(PermissionAction.AMOUNT, "金额",
+                    "看合同额、工程造价与看板合计；不勾则接口返回空，界面显示 ***"));
+            actions.add(new PermModuleVo.Action(PermissionAction.CONTACT, "联系方式",
+                    "看联系人、电话；不勾则返回掩码，如 138****5678"));
+        }
         return new PermModuleVo(m.getCode(), m.getLabel(), actions);
+    }
+
+    /** 数据范围下拉选项 */
+    public List<Map<String, String>> dataScopeOptions() {
+        List<Map<String, String>> list = new ArrayList<>();
+        for (DataScope s : DataScope.values()) {
+            list.add(Map.of("code", s.name(), "label", s.getLabel()));
+        }
+        return list;
     }
 
     // ------------------------------------------------------------------ 角色
@@ -115,6 +135,7 @@ public class RolePermService {
                     .eq(SysUserRole::getRoleId, r.getId())));
             vo.setBuiltin(BUILTIN.contains(r.getCode()));
             vo.setWildcard(hasWildcard(r.getId()));
+            vo.setDataScope(DataScope.of(r.getDataScope()).name());
             out.add(vo);
         }
         return out;
@@ -134,6 +155,7 @@ public class RolePermService {
         vo.setCode(role.getCode());
         vo.setName(role.getName());
         vo.setWildcard(hasWildcard(roleId));
+        vo.setDataScope(DataScope.of(role.getDataScope()).name());
         List<String> perms = new ArrayList<>();
         if (!vo.getWildcard()) {
             permissionMapper.selectList(new LambdaQueryWrapper<SysPermission>()
@@ -147,10 +169,10 @@ public class RolePermService {
     }
 
     @Transactional
-    public void savePerms(Long roleId, List<String> perms) {
+    public void savePerms(Long roleId, List<String> perms, String dataScope) {
         SysRole role = requireRole(roleId);
         if (ADMIN_CODE.equals(role.getCode())) {
-            throw BizException.param("系统管理员角色固定拥有全部权限，不需要也不允许修改");
+            throw BizException.param("系统管理员角色固定拥有全部权限与全部数据，不需要也不允许修改");
         }
         if (hasWildcard(roleId)) {
             throw BizException.param("该角色是通配授权（*:*），请先收回通配授权再按矩阵配置");
@@ -185,7 +207,19 @@ public class RolePermService {
             row.setAction(kv[1]);
             permissionMapper.insert(row);
         }
-        log.info("角色 {}({}) 权限已更新为 {} 项：{}", role.getName(), role.getCode(), normalized.size(), normalized);
+        // 数据范围与权限一起保存：界面上就是一个「保存」按钮，不该出现权限存了范围没存的中间态
+        if (StringUtils.hasText(dataScope)) {
+            DataScope scope;
+            try {
+                scope = DataScope.valueOf(dataScope.trim().toUpperCase());
+            } catch (IllegalArgumentException e) {
+                throw BizException.param("数据范围只能是 ALL / DEPT / SELF");
+            }
+            role.setDataScope(scope.name());
+            roleMapper.updateById(role);
+        }
+        log.info("角色 {}({}) 权限已更新为 {} 项，数据范围 {}：{}",
+                role.getName(), role.getCode(), normalized.size(), role.getDataScope(), normalized);
     }
 
     private Map<String, Set<String>> allowedMap() {
@@ -217,6 +251,7 @@ public class RolePermService {
         role.setCode(upper);
         role.setName(name.trim());
         role.setRemark(remark);
+        role.setDataScope(DataScope.ALL.name());
         try {
             roleMapper.insert(role);
         } catch (DuplicateKeyException e) {

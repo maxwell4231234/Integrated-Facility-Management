@@ -1,5 +1,6 @@
 package com.company.pm.common.security;
 
+import com.company.pm.common.base.DataScope;
 import com.company.pm.common.base.PermissionAction;
 
 import java.util.Collections;
@@ -18,6 +19,16 @@ public class LoginUser {
     private Set<String> perms = Collections.emptySet();
     /** 本次登录的令牌，用于区分同一账号的不同会话（如管理密码管理态按会话隔离） */
     private String token;
+
+    /** 所属部门；未分配为 null */
+    private Long deptId;
+    /**
+     * 数据范围为 DEPT 时要放的部门 id 集合（含本部门与全部下级）。
+     * 登录时一次性展开并写进 JWT，避免每次查询都递归查部门树。
+     */
+    private Set<Long> deptScope = Collections.emptySet();
+    /** 数据范围，默认全部 */
+    private DataScope dataScope = DataScope.ALL;
 
     public LoginUser() {
     }
@@ -104,5 +115,34 @@ public class LoginUser {
 
     public void setToken(String token) {
         this.token = token;
+    }
+
+    public Long getDeptId() {
+        return deptId;
+    }
+
+    public void setDeptId(Long deptId) {
+        this.deptId = deptId;
+    }
+
+    public Set<Long> getDeptScope() {
+        return deptScope;
+    }
+
+    public void setDeptScope(Set<Long> deptScope) {
+        this.deptScope = deptScope == null ? Collections.emptySet() : deptScope;
+    }
+
+    public DataScope getDataScope() {
+        return dataScope == null ? DataScope.ALL : dataScope;
+    }
+
+    public void setDataScope(DataScope dataScope) {
+        this.dataScope = dataScope == null ? DataScope.ALL : dataScope;
+    }
+
+    /** 是否受数据范围限制（管理员与 ALL 不受限，拦截器据此直接放行） */
+    public boolean limitedData() {
+        return getDataScope() != DataScope.ALL && !perms.contains("*:*");
     }
 }

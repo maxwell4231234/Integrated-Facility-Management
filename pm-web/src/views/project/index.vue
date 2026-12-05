@@ -16,12 +16,12 @@
       <div class="stat-card">
         <div class="stat-label">工程总数</div>
         <div class="stat-value">{{ dash.total }}<span class="unit">个</span></div>
-        <div class="stat-foot">金额合计 ¥{{ money(dash.amountTotal) }}</div>
+        <div class="stat-foot">金额合计 {{ moneyOr(dash.amountTotal) }}</div>
       </div>
       <div class="stat-card ok">
         <div class="stat-label">施工中</div>
         <div class="stat-value">{{ dash.doing }}<span class="unit">个</span></div>
-        <div class="stat-foot">在建金额 ¥{{ money(dash.amountOpen) }} · 平均进度 {{ dash.avgProgress }}%</div>
+        <div class="stat-foot">在建金额 {{ moneyOr(dash.amountOpen) }} · 平均进度 {{ dash.avgProgress }}%</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">已完工 / 已验收</div>
@@ -338,7 +338,7 @@
         <el-descriptions-item label="类型">{{ cur?.typeLabel }}</el-descriptions-item>
         <el-descriptions-item label="施工单位">{{ cur?.contractor || '—' }}</el-descriptions-item>
         <el-descriptions-item label="负责人">{{ cur?.owner || '—' }} {{ cur?.ownerPhone || '' }}</el-descriptions-item>
-        <el-descriptions-item label="金额">¥{{ money(cur?.amount) }}</el-descriptions-item>
+        <el-descriptions-item label="金额">{{ moneyOr(cur?.amount) }}</el-descriptions-item>
         <el-descriptions-item label="施工区间">{{ cur?.rangeLabel }}</el-descriptions-item>
         <el-descriptions-item label="实际完工">{{ cur?.actualEndDate || '—' }}
           <el-tag v-if="cur?.delayDays" size="small" type="warning" effect="plain">
@@ -410,6 +410,9 @@ import { useUserStore } from '@/store/user'
 const userStore = useUserStore()
 const canWrite = computed(() => userStore.hasPerm('project', 'write'))
 const canDelete = computed(() => userStore.hasPerm('project', 'delete'))
+// 金额无权限时后端返回 null，这里渲染 ***；电话由后端直接返回掩码，前端不用管
+const canAmount = computed(() => userStore.hasPerm('project', 'amount'))
+const moneyOr = (v) => (canAmount.value ? `¥${money(v)}` : '***')
 const staleDays = ref(15)
 
 const meta = reactive({

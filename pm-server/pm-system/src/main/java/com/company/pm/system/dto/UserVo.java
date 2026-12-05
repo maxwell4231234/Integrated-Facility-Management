@@ -12,6 +12,8 @@ public class UserVo {
     private String realName;
     private String post;
     private String phone;
+    private Long deptId;
+    private String deptName;
     private Integer status;
     private List<Long> roleIds;
     private String roleNames;

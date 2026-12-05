@@ -11,6 +11,8 @@ import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.base.ModuleCode;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.excel.ExcelHelper;
+import com.company.pm.common.mask.Mask;
+import com.company.pm.common.mask.MaskType;
 import com.company.pm.common.seq.SeqService;
 import com.company.pm.common.storage.FileStorageService;
 import com.company.pm.common.storage.StoredFile;
@@ -520,10 +522,12 @@ public class CtrContractService {
             r.setSignDate(c.getSignDate() == null ? "/" : c.getSignDate().format(DAY));
             r.setEffectiveStart(c.getEffectiveStart() == null ? "/" : c.getEffectiveStart().format(DAY));
             r.setEffectiveEnd(c.getEffectiveEnd() == null ? "长期" : c.getEffectiveEnd().format(DAY));
-            r.setAmount(c.getAmount() == null ? "0.00" : c.getAmount().toPlainString());
+            // 导出走 EasyExcel，不经过 Jackson 的脱敏序列化器，必须在这里单独判一次，
+            // 否则会出现「列表看不到金额、一导出全在里面」
+            r.setAmount(Mask.amountCell("contract", c.getAmount(), "***"));
             r.setPayMethod(CtrConstants.payMethodLabel(c.getPayMethod()));
-            r.setContact(nvl(c.getContact()));
-            r.setPhone(nvl(c.getPhone()));
+            r.setContact(Mask.textCell("contract", MaskType.NAME, c.getContact(), "/"));
+            r.setPhone(Mask.textCell("contract", MaskType.PHONE, c.getPhone(), "/"));
             r.setStatus(CtrConstants.statusLabel(st));
             r.setDaysLeft(left == null ? "长期" : (left >= 0 ? left + " 天" : "已过期 " + (-left) + " 天"));
             List<String> names = itemNames.getOrDefault(c.getId(), List.of());

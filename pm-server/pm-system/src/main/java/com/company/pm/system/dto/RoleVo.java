@@ -18,4 +18,6 @@ public class RoleVo {
     private Boolean builtin;
     /** 是否通配授权（*:*），是则矩阵整表只读 */
     private Boolean wildcard;
+    /** 数据范围 ALL / DEPT / SELF */
+    private String dataScope;
 }

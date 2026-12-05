@@ -1,5 +1,7 @@
 package com.company.pm.project.dto.vo;
 
+import com.company.pm.common.mask.MaskType;
+import com.company.pm.common.mask.Masked;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -18,7 +20,9 @@ public class ProjectVo {
     private String typeLabel;
     private String contractor;
     private String owner;
+    @Masked(module = "project", type = MaskType.PHONE)
     private String ownerPhone;
+    @Masked(module = "project", type = MaskType.AMOUNT)
     private BigDecimal amount;
 
     private LocalDate startDate;

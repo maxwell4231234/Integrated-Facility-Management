@@ -12,6 +12,8 @@ package com.company.pm.common.base;
  *   <li>{@code export}   导出 Excel</li>
  *   <li>{@code import}   批量导入（一次性写入/覆盖大量数据）</li>
  *   <li>{@code template} 报告模板配置（规则设定）</li>
+ *   <li>{@code amount}   敏感字段：金额（合同额、工程额、看板合计）—— 无此权限时接口返回 null</li>
+ *   <li>{@code contact}  敏感字段：联系人 / 电话 / 邮箱 —— 无此权限时接口返回掩码</li>
  *   <li>{@code manage}   历史动作，保留为 {@code write ∪ delete} 的并集</li>
  * </ul>
  *
@@ -39,6 +41,10 @@ public final class PermissionAction {
     public static final String MANAGE = "manage";
     /** 审计日志查看 */
     public static final String AUDIT = "audit";
+    /** 敏感字段：金额可见 */
+    public static final String AMOUNT = "amount";
+    /** 敏感字段：联系方式可见 */
+    public static final String CONTACT = "contact";
     /** 通配符 */
     public static final String ALL = "*";
 

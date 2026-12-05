@@ -10,4 +10,7 @@ public class RolePermSaveRequest {
 
     /** 形如 maintenance:view、system:audit */
     private List<String> perms;
+
+    /** 数据范围 ALL / DEPT / SELF；不传则不改（兼容只调权限的调用方） */
+    private String dataScope;
 }

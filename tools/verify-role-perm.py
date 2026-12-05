@@ -10,10 +10,12 @@
   6. 新建角色 → 配权限 → 删除；有用户绑定时删除被拒
 """
 import json
+import sys
 import urllib.request
 import urllib.error
 
-BASE = 'http://127.0.0.1:18202'
+# 用法：python3 tools/verify-role-perm.py [BASE_URL]
+BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:18202'
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -111,7 +113,9 @@ check('角色带用户数', int(bycode['ENGINEER']['userCount']) >= 1, 'engineer
 
 print('2. 权限读取')
 p = call('GET', '/api/system/roles/%d/perms' % int(bycode['ENGINEER']['id']), admin)['data']
-check('engineer 权限 23 项', len(p['perms']) == 23, '实际 %d' % len(p['perms']))
+# 7 模块 × (view+write+export) = 21，+ system:archive/job = 23，
+# + contract/project 的 amount/contact 各 2 = 27
+check('engineer 权限 27 项', len(p['perms']) == 27, '实际 %d' % len(p['perms']))
 check('engineer 无 delete', not any(x.endswith(':delete') for x in p['perms']))
 
 print('3. ADMIN 权限不可改')

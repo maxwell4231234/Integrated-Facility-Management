@@ -1,5 +1,7 @@
 package com.company.pm.contract.dto.vo;
 
+import com.company.pm.common.mask.MaskType;
+import com.company.pm.common.mask.Masked;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -16,8 +18,10 @@ public class DashboardVo {
     private long terminated;
 
     /** 全部合同金额合计 */
+    @Masked(module = "contract", type = MaskType.AMOUNT)
     private BigDecimal amountTotal = BigDecimal.ZERO;
     /** 生效中合同金额合计 */
+    @Masked(module = "contract", type = MaskType.AMOUNT)
     private BigDecimal activeAmount = BigDecimal.ZERO;
 
     /** 到期档位：90 / 30 / 7 天各多少份 */
@@ -45,6 +49,7 @@ public class DashboardVo {
         private String type;
         private String typeLabel;
         private long count;
+        @Masked(module = "contract", type = MaskType.AMOUNT)
         private BigDecimal amount = BigDecimal.ZERO;
 
         public TypeStat(String type, String typeLabel, long count, BigDecimal amount) {

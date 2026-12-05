@@ -16,4 +16,11 @@ public class LoginResponse {
     private Set<String> roles;
     private Set<String> perms;
     private boolean superAdmin;
+
+    /** 数据范围：ALL / DEPT / SELF */
+    private String dataScope;
+    private String dataScopeLabel;
+    /** 所属部门 */
+    private Long deptId;
+    private String deptName;
 }
