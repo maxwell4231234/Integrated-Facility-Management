@@ -13,8 +13,9 @@ import java.time.LocalDate;
  * 与「维保作业」的关系：work_id 可空。从月度计划点进来填的会带上 work_id，
  * 报告列表里独立新建的不带，两种都允许。
  *
- * 照片策略：图片只存浏览器本地（localStorage / 项目文件），本表 photo_pages
- * 仅保存页结构与照片说明文字，保证报告文本可跨设备打开与打印。
+ * 照片策略：照片、项目 json、导出 pdf 都落在报告包目录里（bundle_path），
+ * 按报告的业务年月分年/月组织，见 ReportBundleService。photo_pages 只存页结构与
+ * 照片说明文字，照片文件本身由 mnt_report_photo 索引。
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -69,6 +70,12 @@ public class MntReport extends BaseEntity {
 
     /** 照片页结构 JSON：[{type:'grid6'|'single', slots:[{cap:''}]}]，不含图片数据 */
     private String photoPages;
+
+    /**
+     * 报告包相对目录：maintenance/report/{yyyy}/{MM}/R{id}_{设备编号}/
+     * 照片、项目 json、导出 pdf 都在这个目录里。首次上传时落定，之后不再变。
+     */
+    private String bundlePath;
 
     /** 关联维保作业 / 维保项目 / 设备台账，均可空 */
     private Long workId;

@@ -22,4 +22,6 @@ public class EqpAttach extends BaseEntity {
     private Long fileSize;
     private String contentType;
     private String remark;
+    /** 文件内容 MD5，预览缓存键（历史行可能为空，预览时现算回填） */
+    private String md5;
 }

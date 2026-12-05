@@ -24,6 +24,12 @@ app:
   backup-root: ${PM_BACKUP_ROOT:/var/lib/pm-portal/backup}
   attachment-root: ${PM_ATTACHMENT_ROOT:/var/lib/pm-portal/attachments}
   preview-cache: ${PM_PREVIEW_CACHE:/var/lib/pm-portal/cache}
+  file-gc-protect-days: ${PM_FILE_GC_PROTECT_DAYS:7}
+  file-gc-max-files: ${PM_FILE_GC_MAX_FILES:5000}
+  preview-cache-days: ${PM_PREVIEW_CACHE_DAYS:30}
+  jobs:
+    file-gc-cron: ${PM_FILE_GC_CRON:0 0 3 1 * ?}
+    cache-clean-cron: ${PM_CACHE_CLEAN_CRON:0 30 3 ? * SUN}
   manage-password:
     session-minutes: 30
     max-fail: 5

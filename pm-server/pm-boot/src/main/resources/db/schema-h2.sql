@@ -792,6 +792,7 @@ CREATE TABLE IF NOT EXISTS eqp_attach (
     file_size    BIGINT       DEFAULT 0,
     content_type VARCHAR(128),
     remark       VARCHAR(500),
+    md5          VARCHAR(64),
     created_by   BIGINT,
     created_at   DATETIME,
     updated_by   BIGINT,
@@ -800,6 +801,9 @@ CREATE TABLE IF NOT EXISTS eqp_attach (
     version      INT     DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_eqp_attach_asset ON eqp_attach (asset_id);
+
+-- 老库补列：设备附件补 MD5（预览缓存 key 不再用路径哈希）
+ALTER TABLE eqp_attach ADD COLUMN IF NOT EXISTS md5 VARCHAR(64);
 
 -- 老库补列：维保项目挂设备（可空，不挂也能正常排程）
 ALTER TABLE mnt_item ADD COLUMN IF NOT EXISTS eqp_id BIGINT;
@@ -886,6 +890,7 @@ CREATE TABLE IF NOT EXISTS mnt_report (
     oppo_reviewer VARCHAR(64)  DEFAULT '',
     review_date   DATE,
     photo_pages   VARCHAR(2000) DEFAULT '',
+    bundle_path   VARCHAR(300) DEFAULT NULL,
     work_id       BIGINT,
     item_id       BIGINT,
     eqp_id        BIGINT,
@@ -898,4 +903,29 @@ CREATE TABLE IF NOT EXISTS mnt_report (
 );
 CREATE INDEX IF NOT EXISTS idx_report_ym ON mnt_report (report_year, report_month);
 CREATE INDEX IF NOT EXISTS idx_report_sys ON mnt_report (sys_code);
+
+-- 老库补列：报告包目录（照片 / 项目 json / 导出 pdf 同目录）
+ALTER TABLE mnt_report ADD COLUMN IF NOT EXISTS bundle_path VARCHAR(300);
+
+-- 报告照片：替代原来的浏览器 localStorage，(report_id, page_no, slot_no) 唯一，
+-- 同一格重传就覆盖；照片行物理删除（逻辑删除会一直占唯一键）
+CREATE TABLE IF NOT EXISTS mnt_report_photo (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    report_id  BIGINT       NOT NULL,
+    page_no    INT          NOT NULL DEFAULT 0,
+    slot_no    INT          NOT NULL DEFAULT 0,
+    file_name  VARCHAR(255) DEFAULT NULL,
+    file_path  VARCHAR(500) NOT NULL,
+    file_size  BIGINT       DEFAULT 0,
+    md5        VARCHAR(64)  DEFAULT NULL,
+    caption    VARCHAR(200) DEFAULT NULL,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_rpt_photo_slot UNIQUE (report_id, page_no, slot_no)
+);
+CREATE INDEX IF NOT EXISTS idx_rpt_photo_report ON mnt_report_photo (report_id);
 CREATE INDEX IF NOT EXISTS idx_report_work ON mnt_report (work_id);

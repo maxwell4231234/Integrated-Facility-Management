@@ -55,6 +55,8 @@ public class ReportVo {
     private LocalDate reviewDate;
 
     private String photoPages;
+    /** 报告包相对目录，前端用来显示「照片/pdf 存在哪」 */
+    private String bundlePath;
 
     private Long workId;
     private Long itemId;

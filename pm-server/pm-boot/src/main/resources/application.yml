@@ -51,6 +51,11 @@ app:
   jobs:
     monthly-generate-cron: "0 0 1 1 * ?"
     overdue-cron: "0 30 0 * * ?"
+    file-gc-cron: "0 0 3 1 * ?"
+    cache-clean-cron: "0 30 3 ? * SUN"
+  file-gc-protect-days: 7
+  file-gc-max-files: 5000
+  preview-cache-days: 30
 
 mybatis-plus:
   configuration:

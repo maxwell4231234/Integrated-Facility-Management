@@ -104,7 +104,7 @@ public class AttachController {
             path = storageService.resolve(a.getFilePath());
             response.setContentType(MediaType.APPLICATION_PDF_VALUE);
         } else if (List.of("doc", "docx", "xls", "xlsx", "ppt", "pptx").contains(ext)) {
-            path = storageService.previewPdf(a.getFilePath(), md5Of(a));
+            path = storageService.previewPdf(a.getFilePath(), attachService.md5Of(a));
             if (path == null) {
                 response.setStatus(HttpServletResponse.SC_NO_CONTENT);
                 return;
@@ -122,10 +122,5 @@ public class AttachController {
         try (OutputStream out = response.getOutputStream()) {
             Files.copy(path, out);
         }
-    }
-
-    /** 附件表没单独存 md5，预览缓存用文件路径的哈希当 key 即可 */
-    private String md5Of(EqpAttach a) {
-        return Integer.toHexString((a.getFilePath() == null ? "" : a.getFilePath()).hashCode());
     }
 }

@@ -14,6 +14,13 @@ public class AppProperties {
     private String previewCache = "/data/preview_cache";
     private String soffice = "soffice";
 
+    /** 孤儿文件保护期：早于这么多天没被引用的文件才回收，避免刚上传还没落库就被扫走 */
+    private int fileGcProtectDays = 7;
+    /** 单次回收上限，防止第一次跑就把整个盘搬空（0 表示不限制） */
+    private int fileGcMaxFiles = 5000;
+    /** 预览缓存保留天数，超期的转换 PDF 会被清掉，下次预览自动重建 */
+    private int previewCacheDays = 30;
+
     private final ManagePassword managePassword = new ManagePassword();
     private final Jwt jwt = new Jwt();
 
@@ -110,6 +117,30 @@ public class AppProperties {
 
     public ManagePassword getManagePassword() {
         return managePassword;
+    }
+
+    public int getFileGcProtectDays() {
+        return fileGcProtectDays;
+    }
+
+    public void setFileGcProtectDays(int fileGcProtectDays) {
+        this.fileGcProtectDays = fileGcProtectDays;
+    }
+
+    public int getFileGcMaxFiles() {
+        return fileGcMaxFiles;
+    }
+
+    public void setFileGcMaxFiles(int fileGcMaxFiles) {
+        this.fileGcMaxFiles = fileGcMaxFiles;
+    }
+
+    public int getPreviewCacheDays() {
+        return previewCacheDays;
+    }
+
+    public void setPreviewCacheDays(int previewCacheDays) {
+        this.previewCacheDays = previewCacheDays;
     }
 
     public Jwt getJwt() {

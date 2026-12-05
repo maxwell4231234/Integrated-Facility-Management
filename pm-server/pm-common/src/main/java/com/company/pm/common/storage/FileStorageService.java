@@ -16,12 +16,18 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
  * 文件落盘 + Office 转 PDF 预览（LibreOffice headless）。
  * 各业务模块自己维护附件表，物理文件统一走本服务，保证目录结构与预览缓存口径一致。
+ *
+ * <p>命名与去重：文件名就是内容的 MD5（{@code {md5}.{ext}}），同一个月、同一业务下
+ * 重复上传同一个文件只会占一份磁盘，第二次直接复用已有路径。目录里的 MD5 分片
+ * 也随之成为「内容寻址」的一部分 —— 拿文件名就能核验文件有没有被改坏。
+ *
+ * <p>不做物理删除：删除一律只删台账行，磁盘文件交给 FileGcService 按引用关系回收。
+ * 原因是 MD5 命名之后同一路径可能被多条记录共用，任何一方直接删都会误伤别人。
  */
 @Component
 public class FileStorageService {
@@ -49,15 +55,20 @@ public class FileStorageService {
 
     public StoredFile store(byte[] bytes, String originalName, String module, String bizType) {
         String name = originalName == null || originalName.isBlank() ? "unnamed" : originalName;
+        UploadPolicy.check(module, bizType, name, bytes);
         String ext = extOf(name);
         String md5 = DigestUtils.md5DigestAsHex(bytes);
+        // 文件名用 MD5：同月同业务重复上传天然去重，且文件名可自校验
         String rel = Paths.get(module, bizType, YM.format(LocalDate.now()),
-                md5.substring(0, 2), UUID.randomUUID().toString().replace("-", "") + (ext.isEmpty() ? "" : "." + ext))
+                md5.substring(0, 2), md5 + (ext.isEmpty() ? "" : "." + ext))
                 .toString().replace('\\', '/');
         Path target = root().resolve(rel);
         try {
             Files.createDirectories(target.getParent());
-            Files.write(target, bytes);
+            // 已存在就不写：内容相同，重写只会浪费 IO 并刷新 mtime
+            if (!Files.exists(target)) {
+                Files.write(target, bytes);
+            }
         } catch (IOException e) {
             throw new BizException("文件写入失败：" + e.getMessage());
         }
@@ -72,6 +83,10 @@ public class FileStorageService {
         return p;
     }
 
+    /**
+     * 物理删除一个文件。业务代码不要直接调 —— 删除台账行即可，磁盘文件由
+     * {@code FileGcService} 按引用关系回收。这里只给回收任务和运维手工清理用。
+     */
     public void delete(String relPath) {
         try {
             Files.deleteIfExists(resolve(relPath));

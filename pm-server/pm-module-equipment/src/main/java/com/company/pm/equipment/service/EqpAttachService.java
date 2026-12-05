@@ -15,6 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -79,6 +82,7 @@ public class EqpAttachService {
             row.setFilePath(stored.getRelPath());
             row.setFileSize(stored.getSize());
             row.setContentType(f.getContentType());
+            row.setMd5(stored.getMd5());
             attachMapper.insert(row);
             out.add(toVo(row));
         }
@@ -92,6 +96,30 @@ public class EqpAttachService {
         // 物理文件可能有多个附件共用（MD5 相同），这里只删台账行，文件留给归档清理任务
         if (!StringUtils.hasText(a.getFilePath())) {
             return;
+        }
+    }
+
+    /**
+     * 附件预览缓存键：优先用落库的 MD5；历史行 md5 为空时现算并回写，
+     * 保证缓存口径与其它模块一致（不再用路径哈希凑）。
+     */
+    public String md5Of(EqpAttach a) {
+        if (a.getMd5() != null && !a.getMd5().isBlank()) {
+            return a.getMd5();
+        }
+        Path p = storageService.resolve(a.getFilePath());
+        if (!Files.exists(p)) {
+            return null;
+        }
+        try {
+            String md5 = org.springframework.util.DigestUtils.md5DigestAsHex(Files.readAllBytes(p));
+            attachMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<EqpAttach>()
+                    .eq(EqpAttach::getId, a.getId())
+                    .set(EqpAttach::getMd5, md5));
+            a.setMd5(md5);
+            return md5;
+        } catch (IOException e) {
+            return null;
         }
     }
 

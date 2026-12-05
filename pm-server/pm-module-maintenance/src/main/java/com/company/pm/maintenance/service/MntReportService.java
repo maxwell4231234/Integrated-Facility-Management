@@ -29,8 +29,8 @@ import java.util.Map;
 /**
  * 维保报告：列表、详情、保存、删除、状态流转，以及从维保作业预填。
  *
- * 报告文本存库，照片只存浏览器本地；两者通过 photo_pages（页结构与说明）关联，
- * 换设备打开时照片为空但版式与文字完整。
+ * 报告文本存库；照片、项目 json、导出 pdf 落在报告包目录里（见 ReportBundleService），
+ * 按报告的业务年月分年/月组织。photo_pages 只存页结构与照片说明文字。
  */
 @Service
 public class MntReportService {
@@ -39,13 +39,16 @@ public class MntReportService {
     private final MntReportTplService tplService;
     private final MntWorkMapper workMapper;
     private final MntItemMapper itemMapper;
+    private final ReportBundleService bundleService;
 
     public MntReportService(MntReportMapper reportMapper, MntReportTplService tplService,
-                            MntWorkMapper workMapper, MntItemMapper itemMapper) {
+                            MntWorkMapper workMapper, MntItemMapper itemMapper,
+                            ReportBundleService bundleService) {
         this.reportMapper = reportMapper;
         this.tplService = tplService;
         this.workMapper = workMapper;
         this.itemMapper = itemMapper;
+        this.bundleService = bundleService;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -147,9 +150,12 @@ public class MntReportService {
 
     @Transactional
     public void delete(Long id) {
-        if (reportMapper.selectById(id) == null) {
+        MntReport r = reportMapper.selectById(id);
+        if (r == null) {
             throw BizException.notFound("报告不存在或已删除");
         }
+        // 先清报告包（照片 + json + pdf），再删台账；文件删不掉只记日志，不影响删除结果
+        bundleService.deleteBundle(r);
         reportMapper.deleteById(id);
     }
 
@@ -166,7 +172,7 @@ public class MntReportService {
         reportMapper.updateById(r);
     }
 
-    /** 复制一份（照片不复制，仍只存本地） */
+    /** 复制一份（照片不复制：新报告第一次上传照片时会建自己的报告包目录） */
     @Transactional
     public Long duplicate(Long id) {
         MntReport src = reportMapper.selectById(id);
@@ -178,6 +184,8 @@ public class MntReportService {
         r.setId(null);
         r.setStatus(MntConstants.REPORT_DRAFT);
         r.setVersion(null);
+        // 报告包目录跟着 id 走，复制出来的必须重新生成，否则两份报告会共用同一个目录
+        r.setBundlePath(null);
         r.setCreatedAt(null);
         r.setCreatedBy(null);
         r.setUpdatedAt(null);

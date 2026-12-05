@@ -1,0 +1,391 @@
+package com.company.pm.maintenance.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.company.pm.common.exception.BizException;
+import com.company.pm.common.storage.FileStorageService;
+import com.company.pm.common.storage.UploadPolicy;
+import com.company.pm.maintenance.dto.vo.BundleFileVo;
+import com.company.pm.maintenance.dto.vo.ReportPhotoVo;
+import com.company.pm.maintenance.entity.MntReport;
+import com.company.pm.maintenance.entity.MntReportPhoto;
+import com.company.pm.maintenance.mapper.MntReportMapper;
+import com.company.pm.maintenance.mapper.MntReportPhotoMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.util.DigestUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 维保报告包：一份报告一个目录，照片、项目 json、导出 pdf 全部放在里面。
+ *
+ * <p>目录规则（相对 attachment-root）：
+ * <pre>
+ * maintenance/report/{yyyy}/{MM}/{R{id}[_{设备编号}]}/
+ *   ├── report.json              项目文件（「存项目」）
+ *   ├── report.pdf               导出的 PDF
+ *   ├── photo-01-01.jpg          第 1 页第 1 格
+ *   └── photo-01-02.jpg
+ * </pre>
+ *
+ * <p>为什么不用 {@link FileStorageService} 的通用路径（module/bizType/yyyyMM/md5分片/uuid）：
+ * 通用路径是「内容寻址」，一个文件一个位置，适合散落的附件；报告包是「一实体一目录」，
+ * 要求同一份报告的所有产物能整包拷走、整包归档、整包删除。两种语义不一样，各走各的。
+ * 但安全校验（路径穿越）仍然复用 {@code storage.resolve()}。
+ *
+ * <p>年月取报告的 {@code report_year / report_month}（业务年月），不是上传时间 ——
+ * 12 月补填 3 月的报告，应该落在 3 月的目录里。
+ */
+@Service
+public class ReportBundleService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReportBundleService.class);
+
+    /** 与 UploadPolicy 的键保持一致 */
+    private static final String MODULE = "maintenance";
+    private static final String BIZ = "report";
+
+    public static final String JSON_NAME = "report.json";
+    public static final String PDF_NAME = "report.pdf";
+
+    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private final MntReportMapper reportMapper;
+    private final MntReportPhotoMapper photoMapper;
+    private final FileStorageService storage;
+
+    public ReportBundleService(MntReportMapper reportMapper, MntReportPhotoMapper photoMapper,
+                               FileStorageService storage) {
+        this.reportMapper = reportMapper;
+        this.photoMapper = photoMapper;
+        this.storage = storage;
+    }
+
+    // ---------------------------------------------------------------- 目录
+
+    /**
+     * 取（必要时创建）报告包目录，并把相对路径回写到 mnt_report.bundle_path。
+     * 目录名一旦落定就不再变 —— 设备编号改了也不搬，避免文件散架。
+     */
+    public Path ensureDir(MntReport r) {
+        String rel = r.getBundlePath();
+        if (rel == null || rel.isBlank()) {
+            rel = buildRelPath(r);
+            // 用 LambdaUpdateWrapper 直接改，绕开乐观锁：并发建目录时谁后写谁赢，值是一样的
+            reportMapper.update(null, new LambdaUpdateWrapper<MntReport>()
+                    .eq(MntReport::getId, r.getId())
+                    .set(MntReport::getBundlePath, rel));
+            r.setBundlePath(rel);
+        }
+        Path dir = storage.resolve(rel);
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new BizException("报告目录创建失败：" + e.getMessage());
+        }
+        return dir;
+    }
+
+    /** 只解析不创建，用于读取；目录不存在返回 null */
+    public Path dirIfExists(MntReport r) {
+        if (r.getBundlePath() == null || r.getBundlePath().isBlank()) {
+            return null;
+        }
+        Path dir = storage.resolve(r.getBundlePath());
+        return Files.isDirectory(dir) ? dir : null;
+    }
+
+    private String buildRelPath(MntReport r) {
+        int year = r.getReportYear() == null ? LocalDateTime.now().getYear() : r.getReportYear();
+        int month = r.getReportMonth() == null ? LocalDateTime.now().getMonthValue() : r.getReportMonth();
+        return MODULE + "/" + BIZ + "/" + year + "/" + String.format("%02d", month)
+                + "/" + dirName(r);
+    }
+
+    /** R{id}，有设备编号时带上，方便运维在服务器上认人 */
+    private String dirName(MntReport r) {
+        String base = "R" + r.getId();
+        String devNo = safe(r.getDevNo(), 40);
+        return devNo.isEmpty() ? base : base + "_" + devNo;
+    }
+
+    // ---------------------------------------------------------------- 照片
+
+    public List<ReportPhotoVo> listPhotos(Long reportId) {
+        MntReport r = requireReport(reportId);
+        List<MntReportPhoto> rows = photoMapper.selectList(new LambdaQueryWrapper<MntReportPhoto>()
+                .eq(MntReportPhoto::getReportId, reportId)
+                .orderByAsc(MntReportPhoto::getPageNo)
+                .orderByAsc(MntReportPhoto::getSlotNo));
+        List<ReportPhotoVo> out = new ArrayList<>(rows.size());
+        for (MntReportPhoto p : rows) {
+            out.add(toVo(r.getId(), p));
+        }
+        return out;
+    }
+
+    /** 上传/替换一格照片：同一格重传就覆盖，扩展名变了顺手清掉旧文件 */
+    public ReportPhotoVo savePhoto(Long reportId, int pageNo, int slotNo, MultipartFile file) {
+        if (pageNo < 0 || slotNo < 0) {
+            throw BizException.param("照片页序号不合法");
+        }
+        MntReport r = requireReport(reportId);
+        if (file == null || file.isEmpty()) {
+            throw BizException.param("上传文件为空");
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw new BizException("读取上传文件失败：" + e.getMessage());
+        }
+        String name = file.getOriginalFilename() == null ? "photo" : file.getOriginalFilename();
+        UploadPolicy.check(MODULE, BIZ, name, bytes);
+        String ext = FileStorageService.extOf(name);
+        if (ext.isEmpty()) {
+            throw BizException.param("照片缺少扩展名");
+        }
+
+        Path dir = ensureDir(r);
+        String fileName = String.format("photo-%02d-%02d.%s", pageNo + 1, slotNo + 1, ext);
+        Path target = dir.resolve(fileName);
+        try {
+            Files.write(target, bytes);
+        } catch (IOException e) {
+            throw new BizException("照片写入失败：" + e.getMessage());
+        }
+        String relPath = r.getBundlePath() + "/" + fileName;
+
+        MntReportPhoto old = photoMapper.selectOne(new LambdaQueryWrapper<MntReportPhoto>()
+                .eq(MntReportPhoto::getReportId, reportId)
+                .eq(MntReportPhoto::getPageNo, pageNo)
+                .eq(MntReportPhoto::getSlotNo, slotNo));
+
+        MntReportPhoto row = old == null ? new MntReportPhoto() : old;
+        if (old != null && old.getFilePath() != null && !old.getFilePath().equals(relPath)) {
+            // 换了扩展名：旧文件在同一目录里，直接删，不用担心共用（槽位文件名唯一）
+            try {
+                Files.deleteIfExists(storage.resolve(old.getFilePath()));
+            } catch (IOException ignored) {
+                log.debug("清理旧照片失败 {}", old.getFilePath());
+            }
+        }
+        row.setReportId(reportId);
+        row.setPageNo(pageNo);
+        row.setSlotNo(slotNo);
+        row.setFileName(name);
+        row.setFilePath(relPath);
+        row.setFileSize((long) bytes.length);
+        row.setMd5(DigestUtils.md5DigestAsHex(bytes));
+        if (old == null) {
+            photoMapper.insert(row);
+        } else {
+            photoMapper.updateById(row);
+        }
+        return toVo(reportId, row);
+    }
+
+    /** 删一格照片：删索引行 + 删物理文件（槽位文件独占，删了不会误伤） */
+    public void deletePhoto(Long reportId, int pageNo, int slotNo) {
+        requireReport(reportId);
+        MntReportPhoto row = photoMapper.selectOne(new LambdaQueryWrapper<MntReportPhoto>()
+                .eq(MntReportPhoto::getReportId, reportId)
+                .eq(MntReportPhoto::getPageNo, pageNo)
+                .eq(MntReportPhoto::getSlotNo, slotNo));
+        if (row == null) {
+            return;
+        }
+        photoMapper.deleteBySlot(reportId, pageNo, slotNo);
+        if (row.getFilePath() != null) {
+            try {
+                Files.deleteIfExists(storage.resolve(row.getFilePath()));
+            } catch (IOException ignored) {
+                log.debug("删除照片文件失败 {}", row.getFilePath());
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 项目 json / PDF
+
+    /** 「存项目」：把项目文件写到包目录，返回文件名 */
+    public String saveJson(Long reportId, byte[] bytes) {
+        return writeFixed(reportId, JSON_NAME, bytes);
+    }
+
+    /** 导出 PDF 后存档 */
+    public String savePdf(Long reportId, byte[] bytes) {
+        if (bytes == null || bytes.length < 5
+                || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
+            throw BizException.param("上传内容不是有效的 PDF");
+        }
+        return writeFixed(reportId, PDF_NAME, bytes);
+    }
+
+    private String writeFixed(Long reportId, String fileName, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            throw BizException.param("内容为空");
+        }
+        MntReport r = requireReport(reportId);
+        Path dir = ensureDir(r);
+        try {
+            Files.write(dir.resolve(fileName), bytes);
+        } catch (IOException e) {
+            throw new BizException("写入 " + fileName + " 失败：" + e.getMessage());
+        }
+        return fileName;
+    }
+
+    // ---------------------------------------------------------------- 包内文件
+
+    /** 包内文件清单（只列一层，照片、json、pdf 都平铺在这里） */
+    public List<BundleFileVo> listFiles(Long reportId) {
+        MntReport r = requireReport(reportId);
+        Path dir = dirIfExists(r);
+        List<BundleFileVo> out = new ArrayList<>();
+        if (dir == null) {
+            return out;
+        }
+        try (var it = Files.list(dir)) {
+            it.filter(Files::isRegularFile)
+                    .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                    .forEach(p -> out.add(toFileVo(reportId, p)));
+        } catch (IOException e) {
+            log.warn("列报告包文件失败 report={}：{}", reportId, e.getMessage());
+        }
+        return out;
+    }
+
+    /** 取包内单个文件，文件名必须是包目录下真实存在的一层文件名 */
+    public Path file(Long reportId, String fileName) {
+        MntReport r = requireReport(reportId);
+        Path dir = dirIfExists(r);
+        if (dir == null) {
+            throw BizException.notFound("报告包目录不存在");
+        }
+        Path p = dir.resolve(assertPlainName(fileName)).normalize();
+        if (!p.startsWith(dir) || !Files.isRegularFile(p)) {
+            throw BizException.notFound("文件不存在：" + fileName);
+        }
+        return p;
+    }
+
+    /** 删整份报告时连带清理整个包目录与照片索引 */
+    public void deleteBundle(MntReport r) {
+        photoMapper.deleteByReport(r.getId());
+        Path dir = dirIfExists(r);
+        if (dir == null) {
+            return;
+        }
+        try (var paths = Files.walk(dir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // 单个文件删不掉不影响业务，GC 会兜底
+                }
+            });
+        } catch (IOException e) {
+            log.warn("清理报告包失败 report={}：{}", r.getId(), e.getMessage());
+        }
+    }
+
+    /** 报告包里所有文件的相对路径前缀，GC 用它判断「目录内文件一律保留」 */
+    public String bundlePrefix(MntReport r) {
+        return r.getBundlePath() == null || r.getBundlePath().isBlank()
+                ? null : r.getBundlePath() + "/";
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    private MntReport requireReport(Long id) {
+        MntReport r = reportMapper.selectById(id);
+        if (r == null) {
+            throw BizException.notFound("报告不存在或已删除");
+        }
+        return r;
+    }
+
+    private ReportPhotoVo toVo(Long reportId, MntReportPhoto p) {
+        ReportPhotoVo v = new ReportPhotoVo();
+        v.setId(p.getId());
+        v.setPageNo(p.getPageNo());
+        v.setSlotNo(p.getSlotNo());
+        v.setFileName(p.getFileName());
+        v.setFilePath(p.getFilePath());
+        v.setFileSize(p.getFileSize());
+        v.setMd5(p.getMd5());
+        v.setCaption(p.getCaption());
+        v.setUrl("/maintenance/reports/" + reportId + "/bundle/files/"
+                + enc(p.getFilePath() == null ? "" : p.getFilePath().substring(
+                        p.getFilePath().lastIndexOf('/') + 1)));
+        return v;
+    }
+
+    private BundleFileVo toFileVo(Long reportId, Path p) {
+        String name = p.getFileName().toString();
+        BundleFileVo v = new BundleFileVo();
+        v.setFileName(name);
+        v.setKind(kindOf(name));
+        try {
+            v.setSize(Files.size(p));
+            v.setModifiedAt(TS.format(LocalDateTime.ofInstant(
+                    Instant.ofEpochMilli(Files.getLastModifiedTime(p).toMillis()), ZoneId.systemDefault())));
+        } catch (IOException e) {
+            v.setSize(0L);
+        }
+        v.setUrl("/maintenance/reports/" + reportId + "/bundle/files/" + enc(name));
+        return v;
+    }
+
+    private static String kindOf(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        if (n.startsWith("photo-")) {
+            return "photo";
+        }
+        if (n.endsWith(".json")) {
+            return "json";
+        }
+        if (n.endsWith(".pdf")) {
+            return "pdf";
+        }
+        return "other";
+    }
+
+    private static String enc(String s) {
+        return java.net.URLEncoder.encode(s, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    /** 只允许一层文件名：挡掉 ../ 与目录分隔符 */
+    private static String assertPlainName(String name) {
+        if (name == null || name.isBlank()
+                || name.contains("/") || name.contains("\\") || name.contains("..")
+                || name.startsWith(".")) {
+            throw BizException.param("非法文件名");
+        }
+        return name;
+    }
+
+    private static String safe(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String out = s.replaceAll("[^A-Za-z0-9_\\-]", "_").replaceAll("_+", "_");
+        if (out.length() > max) {
+            out = out.substring(0, max);
+        }
+        return out.replaceAll("^_+|_+$", "");
+    }
+}
