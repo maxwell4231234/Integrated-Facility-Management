@@ -10,7 +10,7 @@
 #   做的事：
 #     1. 检查（安装包完整、版本不同、磁盘够、包内 jar 可读）
 #     2. 备份当前 jar / web / VERSION（服务运行中即可）
-#     3. 停服务 → 快照数据库（此刻才一致）→ 执行 sql/02-*.sql / 07-*.sql / 08-*.sql / 09-*.sql 增量
+#     3. 停服务 → 快照数据库（此刻才一致）→ 执行 sql/02,07,08,09,10 增量
 #     4. 替换 jar 与 web，同步 sql/ 与 deploy/，保留 pm.env 不动
 #     5. 启动并轮询 /api/health；90 秒不通自动回滚（连数据库一起回）
 #
@@ -195,12 +195,12 @@ fi
 
 # 结构增量：H2 由程序启动时对齐，MySQL/MariaDB 才需要执行
 shopt -s nullglob
-# 02-* 结构增量、07-* 数据范围、08-* 文件存储（含 DDL）、09-* 长文本列都是 MySQL 方言，H2 形态靠程序启动对齐
-MIGRATIONS=("$SRC"/sql/02-*.sql "$SRC"/sql/07-*.sql "$SRC"/sql/08-*.sql "$SRC"/sql/09-*.sql)
+# 02-* 结构增量、07-* 数据范围、08-* 文件存储、09-* 长文本列、10-* 报告结构化都是 MySQL 方言，H2 靠程序启动对齐
+MIGRATIONS=("$SRC"/sql/02-*.sql "$SRC"/sql/07-*.sql "$SRC"/sql/08-*.sql "$SRC"/sql/09-*.sql "$SRC"/sql/10-*.sql)
 PERM_MIGRATIONS=("$SRC"/sql/06-*.sql)
 shopt -u nullglob
 if [ ${#MIGRATIONS[@]} -eq 0 ]; then
-  ok "包内无 sql/02-*.sql / 07-*.sql / 08-*.sql / 09-*.sql，无结构变更"
+  ok "包内无 sql/02-*.sql / 07-*.sql / 08-*.sql / 09-*.sql / 10-*.sql，无结构变更"
 elif [ "$PROFILE" = "prod-h2" ]; then
   warn "H2 库结构由程序启动时自动对齐，跳过 ${#MIGRATIONS[@]} 个结构增量脚本"
   warn "若升级说明要求手工执行，请按说明操作"

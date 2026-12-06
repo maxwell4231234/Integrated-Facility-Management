@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /**
  * 维保报告（mnt_report）。
@@ -55,10 +56,21 @@ public class MntReport extends BaseEntity {
     private String materials;
     private String testRun;
     private String remark;
-    /** 补充检查项，一项一行 */
+    /** 补充检查项，一项一行（已合并进 items_json，此处只读兼容） */
     private String extraItems;
-    /** 检查项快照（保存时的模板内容，一项一行）：模板后续改了也不影响已出的报告 */
+    /** 检查项快照（纯文本，一行一个名称）：双写保留，供旧版本读取、LIKE 检索、导出 */
     private String itemsText;
+    /**
+     * 结构化检查项 JSON：[{id,name,source,result,note,action}]。
+     * 与 items_text 的关系：items_text 是「只存名称」的纯文本视图，本字段是真源。
+     */
+    private String itemsJson;
+
+    /** 保养时间（结构化）。care_time 保留作为展示文本，解析不了的历史数据不能丢 */
+    private LocalDateTime careStartAt;
+    private LocalDateTime careEndAt;
+    /** 维保人 sys_user.id；外部维保单位人员为空，姓名仍在 worker 字段 */
+    private Long workerId;
 
     private String archiveDept;
     private LocalDate archiveDate;

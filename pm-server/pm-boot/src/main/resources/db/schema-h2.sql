@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS sys_user_role (
     CONSTRAINT uk_sys_user_role UNIQUE (user_id, role_id)
 );
 
+-- 老库补列：数据范围（部门 / 角色范围）
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS dept_id BIGINT DEFAULT NULL;
+ALTER TABLE sys_role ADD COLUMN IF NOT EXISTS data_scope VARCHAR(16) DEFAULT 'ALL';
+
 CREATE TABLE IF NOT EXISTS sys_permission (
     id          BIGINT AUTO_INCREMENT PRIMARY KEY,
     role_id     BIGINT      NOT NULL,
@@ -840,8 +844,9 @@ CREATE TABLE IF NOT EXISTS mnt_report_tpl_cat (
     tpl_id     BIGINT        NOT NULL,
     cat_code   VARCHAR(32)   NOT NULL,
     cat_name   VARCHAR(64)   NOT NULL,
-    items      VARCHAR(4000) DEFAULT '',
-    materials  VARCHAR(2000) DEFAULT '',
+    items      TEXT,
+    materials  TEXT,
+    items_json TEXT,
     sort_no    INT           DEFAULT 0,
     created_by BIGINT,
     created_at DATETIME,
@@ -882,6 +887,10 @@ CREATE TABLE IF NOT EXISTS mnt_report (
     remark        TEXT,
     extra_items   TEXT,
     items_text    TEXT,
+    items_json    TEXT,
+    care_start_at DATETIME,
+    care_end_at   DATETIME,
+    worker_id     BIGINT,
     archive_dept  VARCHAR(64)  DEFAULT '',
     archive_date  DATE,
     archiver      VARCHAR(64)  DEFAULT '',
@@ -906,6 +915,14 @@ CREATE INDEX IF NOT EXISTS idx_report_sys ON mnt_report (sys_code);
 
 -- 老库补列：报告包目录（照片 / 项目 json / 导出 pdf 同目录）
 ALTER TABLE mnt_report ADD COLUMN IF NOT EXISTS bundle_path VARCHAR(300);
+
+-- 老库补列：检查项结构化 / 保养时间 / 作业人（阶段 2 第 1 步）
+-- 只加列不做转换，转换交给 ReportStructuredMigrator（启动时幂等执行）
+ALTER TABLE mnt_report ADD COLUMN IF NOT EXISTS items_json    TEXT;
+ALTER TABLE mnt_report ADD COLUMN IF NOT EXISTS care_start_at DATETIME;
+ALTER TABLE mnt_report ADD COLUMN IF NOT EXISTS care_end_at   DATETIME;
+ALTER TABLE mnt_report ADD COLUMN IF NOT EXISTS worker_id     BIGINT;
+ALTER TABLE mnt_report_tpl_cat ADD COLUMN IF NOT EXISTS items_json TEXT;
 
 -- 报告照片：替代原来的浏览器 localStorage，(report_id, page_no, slot_no) 唯一，
 -- 同一格重传就覆盖；照片行物理删除（逻辑删除会一直占唯一键）

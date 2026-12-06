@@ -129,6 +129,36 @@ public final class MntConstants {
         return REPORT_STATUS_LABELS.getOrDefault(code, code == null ? "" : code);
     }
 
+    // ---------------------------------------------------------------- 检查项结果
+
+    /** 检查项结果：存储用英文枚举，展示用中文 */
+    public static final String RESULT_OK = "OK";
+    public static final String RESULT_NG = "NG";
+    public static final String RESULT_NA = "NA";
+
+    /** 未填结果时打印出来的空白格，与纸质表一致 */
+    public static final String RESULT_BLANK = "（　　）";
+
+    public static final Map<String, String> REPORT_RESULT_LABELS = new LinkedHashMap<>();
+
+    static {
+        REPORT_RESULT_LABELS.put(RESULT_OK, "合格");
+        REPORT_RESULT_LABELS.put(RESULT_NG, "不合格");
+        REPORT_RESULT_LABELS.put(RESULT_NA, "不适用");
+    }
+
+    public static String reportResultLabel(String code) {
+        if (code == null || code.isBlank()) {
+            return RESULT_BLANK;
+        }
+        return REPORT_RESULT_LABELS.getOrDefault(code, code);
+    }
+
+    /** 结果代码是否合法（null 视为「未填」，也算合法） */
+    public static boolean isValidResult(String code) {
+        return code == null || code.isBlank() || REPORT_RESULT_LABELS.containsKey(code);
+    }
+
     // ---------------------------------------------------------------- 附件
 
     public static final Map<String, String> ATTACH_KINDS = new LinkedHashMap<>();
