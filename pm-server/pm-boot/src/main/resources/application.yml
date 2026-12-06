@@ -54,6 +54,7 @@ app:
     inventory-alert-cron: "0 40 0 * * ?"
     file-gc-cron: "0 0 3 1 * ?"
     cache-clean-cron: "0 30 3 ? * SUN"
+    task-remind-cron: "0 0 9 * * ?"
   file-gc-protect-days: 7
   file-gc-max-files: 5000
   preview-cache-days: 30

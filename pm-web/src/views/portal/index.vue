@@ -90,6 +90,29 @@
         </el-table-column>
       </el-table>
     </el-card>
+    <div class="section-title">工程任务预警（逾期 / 近 7 天到期）</div>
+    <el-card shadow="never">
+      <el-table :data="taskWarn" size="small" empty-text="没有逾期或即将到期的工程任务">
+        <el-table-column prop="taskNo" label="任务编号" width="120" />
+        <el-table-column prop="name" label="任务名称" min-width="180" />
+        <el-table-column prop="ownerName" label="责任人" width="90" />
+        <el-table-column label="计划结束" width="110">
+          <template #default="{ row }">{{ row.planEnd || '未定' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.overdue ? 'danger' : 'warning'">
+              {{ row.overdue ? '已逾期' : '即将到期' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="90">
+          <template #default>
+            <el-button link type="primary" @click="$router.push('/task/list')">去处理</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
   </div>
 </template>
 
@@ -99,6 +122,7 @@ import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { dashboard } from '@/api/maintenance'
 import { dashboard as prjDashboard } from '@/api/project'
+import { taskExpiring } from '@/api/task'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -107,6 +131,7 @@ const year = new Date().getFullYear()
 const data = ref({})
 const todos = ref([])
 const prjWarn = ref([])
+const taskWarn = ref([])
 
 const greeting = computed(() => {
   const h = new Date().getHours()
@@ -207,6 +232,15 @@ const modules = [
     color: 'linear-gradient(135deg,#f39c12,#c8771f)',
     enabled: true,
     path: '/inventory/dashboard'
+  },
+  {
+    code: 'task',
+    label: '工程任务',
+    desc: '运维重要任务台账 → 进度上报 → 交付物 → 逾期提醒',
+    icon: 'List',
+    color: 'linear-gradient(135deg,#8b5cf6,#5b21b6)',
+    enabled: true,
+    path: '/task/list'
   }
 ]
 
@@ -237,6 +271,11 @@ onMounted(async () => {
     prjWarn.value = [...merged.values()].slice(0, 6)
   } catch (e) {
     /* 没有工程权限时静默跳过 */
+  }
+  try {
+    taskWarn.value = (await taskExpiring(7)) || []
+  } catch (e) {
+    /* 没有任务权限时静默跳过 */
   }
 })
 </script>

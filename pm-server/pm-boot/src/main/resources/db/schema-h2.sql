@@ -1189,3 +1189,88 @@ CREATE TABLE IF NOT EXISTS inv_check_item (
 );
 CREATE INDEX IF NOT EXISTS idx_inv_check_item_cid ON inv_check_item (check_id);
 CREATE INDEX IF NOT EXISTS idx_inv_check_item_mat ON inv_check_item (material_id);
+-- ============================================================ 工程任务管理 tsk_
+-- 任务台账：一条任务一张主表。逾期是派生状态（plan_end 已过且非终态），不落库
+CREATE TABLE IF NOT EXISTS tsk_task (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    task_no       VARCHAR(32)  NOT NULL,
+    name          VARCHAR(200) NOT NULL,
+    description   TEXT,
+    task_type     VARCHAR(32)  DEFAULT 'OTHER',
+    priority      VARCHAR(8)   DEFAULT 'P2',
+    owner_user_id BIGINT,
+    owner_name    VARCHAR(64)  NOT NULL,
+    collaborators VARCHAR(500),
+    plan_start    DATE,
+    plan_end      DATE         NOT NULL,
+    actual_start  DATETIME,
+    actual_end    DATETIME,
+    progress      INT          DEFAULT 0,
+    status        VARCHAR(16)  DEFAULT 'TODO',
+    project_id    BIGINT,
+    project_name  VARCHAR(200),
+    eqp_id        BIGINT,
+    eqp_name      VARCHAR(200),
+    item_id       BIGINT,
+    item_name     VARCHAR(200),
+    result_summary TEXT,
+    remark        VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_tsk_task_no UNIQUE (task_no)
+);
+CREATE INDEX IF NOT EXISTS idx_tsk_task_status ON tsk_task (status);
+CREATE INDEX IF NOT EXISTS idx_tsk_task_owner ON tsk_task (owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_tsk_task_plan_end ON tsk_task (plan_end);
+CREATE INDEX IF NOT EXISTS idx_tsk_task_project ON tsk_task (project_id);
+CREATE INDEX IF NOT EXISTS idx_tsk_task_eqp ON tsk_task (eqp_id);
+
+-- 交付物：一个任务 N 份，一份交付物一份附件
+CREATE TABLE IF NOT EXISTS tsk_deliverable (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    task_id          BIGINT       NOT NULL,
+    name             VARCHAR(200) NOT NULL,
+    deliverable_type VARCHAR(32)  DEFAULT 'OTHER',
+    required_flag    TINYINT      DEFAULT 0,
+    status           VARCHAR(16)  DEFAULT 'PENDING',
+    file_name        VARCHAR(255),
+    file_path        VARCHAR(500),
+    file_size        BIGINT,
+    md5              VARCHAR(64),
+    submitted_by     VARCHAR(64),
+    submitted_at     DATETIME,
+    accept_by        VARCHAR(64),
+    accept_at        DATETIME,
+    remark           VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tsk_deliverable_task ON tsk_deliverable (task_id);
+
+-- 进度记录：进度只增不减，回退需管理密码并落 rollback_flag
+CREATE TABLE IF NOT EXISTS tsk_progress (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    task_id         BIGINT        NOT NULL,
+    progress        INT           NOT NULL,
+    report_date     DATE          NOT NULL,
+    note            VARCHAR(1000),
+    photo_paths     CLOB,
+    submitted_by    VARCHAR(64),
+    rollback_flag   TINYINT       DEFAULT 0,
+    rollback_reason VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tsk_progress_task ON tsk_progress (task_id);

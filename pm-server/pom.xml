@@ -29,6 +29,7 @@
         <module>pm-module-doc</module>
         <module>pm-module-equipment</module>
         <module>pm-module-inventory</module>
+        <module>pm-module-task</module>
         <module>pm-boot</module>
     </modules>
 
@@ -92,6 +93,11 @@
             <dependency>
                 <groupId>com.company.pm</groupId>
                 <artifactId>pm-module-inventory</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.company.pm</groupId>
+                <artifactId>pm-module-task</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

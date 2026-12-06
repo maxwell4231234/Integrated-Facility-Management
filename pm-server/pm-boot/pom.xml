@@ -54,6 +54,10 @@
             <groupId>com.company.pm</groupId>
             <artifactId>pm-module-inventory</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-module-task</artifactId>
+        </dependency>
         <!-- 后续模块直接追加依赖即可被扫描加载 -->
 
         <dependency>

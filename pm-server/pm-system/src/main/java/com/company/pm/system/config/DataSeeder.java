@@ -53,10 +53,10 @@ public class DataSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
 
-    /** 八个业务模块，三档授权的授予维度 */
+    /** 九个业务模块，三档授权的授予维度 */
     private static final String[] BIZ_MODULES = {
             "maintenance", "training", "contract", "project",
-            "schedule", "doc", "equipment", "inventory"
+            "schedule", "doc", "equipment", "inventory", "task"
     };
 
     private final SysUserMapper userMapper;
@@ -228,6 +228,22 @@ public class DataSeeder implements ApplicationRunner {
         });
         seedDict("inv_order_status", new String[][]{
                 {"DRAFT", "草稿"}, {"DONE", "已过账"}, {"VOID", "已作废"}
+        });
+        // 工程任务字典
+        seedDict("tsk_type", new String[][]{
+                {"DAILY", "日常运维"}, {"INSPECT", "巡检排查"}, {"RECTIFY", "专项整改"},
+                {"EMERGENCY", "应急抢修"}, {"OVERHAUL", "定期大修"}, {"OTHER", "其他"}
+        });
+        seedDict("tsk_priority", new String[][]{
+                {"P0", "P0 紧急"}, {"P1", "P1 高"}, {"P2", "P2 中"}, {"P3", "P3 低"}
+        });
+        seedDict("tsk_status", new String[][]{
+                {"TODO", "未开始"}, {"DOING", "进行中"}, {"DONE", "已完成"},
+                {"OVERDUE", "已逾期"}, {"CANCELLED", "已取消"}
+        });
+        seedDict("tsk_deliverable_type", new String[][]{
+                {"REPORT", "报告"}, {"LIST", "清单"}, {"PHOTO", "照片"},
+                {"DRAWING", "图纸"}, {"DOC", "文档"}, {"OTHER", "其他"}
         });
     }
 

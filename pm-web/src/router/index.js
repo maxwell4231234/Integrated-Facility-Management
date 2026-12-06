@@ -92,6 +92,12 @@ const routes = [
         meta: { title: '工程台账', module: 'project', action: 'view' }
       },
       {
+        path: 'task/list',
+        name: 'task-list',
+        component: () => import('@/views/task/index.vue'),
+        meta: { title: '工程任务', module: 'task', action: 'view' }
+      },
+      {
         path: 'doc/list',
         name: 'doc-list',
         component: () => import('@/views/doc/index.vue'),

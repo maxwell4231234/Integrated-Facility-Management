@@ -68,6 +68,14 @@
           <el-menu-item v-if="can('project', 'view')" index="/project/list">工程台账</el-menu-item>
         </el-sub-menu>
 
+        <el-sub-menu index="task">
+          <template #title>
+            <el-icon><List /></el-icon>
+            <span>工程任务</span>
+          </template>
+          <el-menu-item v-if="can('task', 'view')" index="/task/list">任务台账</el-menu-item>
+        </el-sub-menu>
+
         <el-sub-menu index="doc">
           <template #title>
             <el-icon><Files /></el-icon>
@@ -151,7 +159,8 @@ const openeds = route.path.startsWith('/system')
         : route.path.startsWith('/contract') ? ['contract']
         : route.path.startsWith('/equipment') ? ['equipment']
           : route.path.startsWith('/inventory') ? ['inventory']
-          : route.path.startsWith('/project') ? ['project'] : []
+          : route.path.startsWith('/project') ? ['project']
+          : route.path.startsWith('/task') ? ['task'] : []
 
 const can = (module, action) => userStore.hasPerm(module, action)
 
