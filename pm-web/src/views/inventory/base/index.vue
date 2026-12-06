@@ -207,7 +207,7 @@ function onTab() {
 async function loadWarehouses() {
   whLoading.value = true
   try {
-    warehouses.value = (await warehousePage({ page: 1, size: 200 })).data.list
+    warehouses.value = (await warehousePage({ page: 1, size: 200 })).list || []
   } finally {
     whLoading.value = false
   }
@@ -216,7 +216,7 @@ async function loadWarehouses() {
 async function loadSuppliers() {
   spLoading.value = true
   try {
-    suppliers.value = (await supplierPage({ page: 1, size: 200 })).data.list
+    suppliers.value = (await supplierPage({ page: 1, size: 200 })).list || []
   } finally {
     spLoading.value = false
   }
@@ -225,7 +225,7 @@ async function loadSuppliers() {
 async function loadCategories() {
   catLoading.value = true
   try {
-    categories.value = (await categoryTree()).data
+    categories.value = await categoryTree()
   } finally {
     catLoading.value = false
   }
@@ -303,7 +303,7 @@ async function showLocations(row) {
   locWarehouseId.value = row.id
   locWarehouseName.value = row.name
   locVisible.value = true
-  locations.value = (await locationList(row.id)).data
+  locations.value = await locationList(row.id)
 }
 function openLocForm(row) {
   locEdit.value = row
@@ -318,13 +318,13 @@ async function saveLoc() {
   else await locationCreate(data)
   ElMessage.success('已保存')
   locFormVisible.value = false
-  locations.value = (await locationList(locWarehouseId.value)).data
+  locations.value = await locationList(locWarehouseId.value)
 }
 async function deleteLoc(row) {
   await ElMessageBox.confirm(`确定删除货位「${row.code}」吗？`, '提示', { type: 'warning' })
   await locationDelete(row.id)
   ElMessage.success('已删除')
-  locations.value = (await locationList(locWarehouseId.value)).data
+  locations.value = await locationList(locWarehouseId.value)
 }
 
 onMounted(loadWarehouses)

@@ -49,6 +49,23 @@ warn() { echo "  ${YEL}[ !! ]${RST} $*"; }
 err()  { echo "  ${RED}$*${RST}" >&2; }
 die()  { echo "${RED}[FAIL]${RST} $*" >&2; exit 1; }
 
+# ---------------------------------------------------------------------
+# 自我保护：本脚本第 4 步会把包里的 deploy/ 覆盖到 APP_DIR，如果正在跑的就是
+# APP_DIR 里那份（文档里的标准用法就是 `sudo /opt/pm-portal/deploy/debian/upgrade.sh`），
+# bash 会按字节偏移继续读脚本，而文件已经被换成另一个长度 —— 于是从某个字符中间
+# 接着解析，报 `$'\232...': command not found` 然后中断，服务停在「已停未起」。
+# 1.2.0 升级在 63 上就这么断过一次。
+# 办法：先把自己复制到 /tmp 再 re-exec，后续怎么覆盖都不影响正在跑的这份。
+# ---------------------------------------------------------------------
+if [ "${PM_UPGRADE_SELFCOPY:-0}" != "1" ]; then
+  _self_copy="$(mktemp /tmp/pm-upgrade-XXXXXX.sh)"
+  cp "$0" "$_self_copy"
+  chmod 700 "$_self_copy"
+  PM_UPGRADE_SELFCOPY=1 PM_UPGRADE_SELF="$_self_copy" exec bash "$_self_copy" "$@"
+fi
+[ -n "${PM_UPGRADE_SELF:-}" ] && trap 'rm -f "$PM_UPGRADE_SELF"' EXIT
+
+
 # 迁移脚本失败：服务此刻是停着的，jar 还是旧的。必须把「怎么恢复」说清楚，
 # 否则运维看到一句「失败」就走了，生产会一直停着。
 migration_failed() {

@@ -163,8 +163,8 @@ async function load() {
   loading.value = true
   try {
     const res = await materialPage(query)
-    rows.value = res.data.list
-    total.value = res.data.total
+    rows.value = res.list || []
+    total.value = Number(res.total || 0)
   } finally {
     loading.value = false
   }
@@ -250,7 +250,7 @@ async function onImportUpload({ file }) {
 }
 
 onMounted(async () => {
-  const m = (await meta()).data
+  const m = await meta()
   kinds.value = m.kinds || []
   load()
 })

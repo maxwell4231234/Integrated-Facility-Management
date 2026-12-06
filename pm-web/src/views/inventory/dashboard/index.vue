@@ -101,7 +101,7 @@ const formatNum = (v) => Number(v || 0).toLocaleString('zh-CN', { maximumFractio
 onMounted(async () => {
   loading.value = true
   try {
-    data.value = (await dashboard()).data
+    data.value = await dashboard()
   } finally {
     loading.value = false
   }

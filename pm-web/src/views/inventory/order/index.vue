@@ -179,8 +179,8 @@ async function load() {
   loading.value = true
   try {
     const res = await orderPage(query)
-    rows.value = res.data.list
-    total.value = res.data.total
+    rows.value = res.list || []
+    total.value = Number(res.total || 0)
   } finally {
     loading.value = false
   }
@@ -224,7 +224,7 @@ async function onSave() {
 }
 
 async function view(row) {
-  detail.value = (await orderGet(row.id)).data
+  detail.value = await orderGet(row.id)
   detailVisible.value = true
 }
 
@@ -250,11 +250,11 @@ async function onVoid(row) {
 }
 
 onMounted(async () => {
-  const m = (await meta()).data
+  const m = await meta()
   inTypes.value = m.inTypes || []
   outTypes.value = m.outTypes || []
-  warehouses.value = (await warehouseAll()).data || []
-  const mp = (await materialPage({ page: 1, size: 500 })).data
+  warehouses.value = (await warehouseAll()) || []
+  const mp = await materialPage({ page: 1, size: 500 })
   materials.value = mp.list || []
   load()
 })

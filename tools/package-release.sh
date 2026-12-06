@@ -175,5 +175,8 @@ echo
 echo " 升级已有部署（先备份，再传包）："
 echo "   ssh user@host 'sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup'"
 echo "   scp release/$PKG_NAME.tar.gz user@host:/tmp/"
-echo "   ssh user@host 'tar -xzf /tmp/$PKG_NAME.tar.gz -C /tmp && sudo /opt/pm-portal/deploy/debian/upgrade.sh /tmp/$PKG_NAME'"
+# 注意：要用**包里的** upgrade.sh，不能用 /opt 上那份。
+# 旧脚本的 MIGRATIONS 列表是它出厂时写死的，新版本新增的 sql/11、sql/12 它不认识，
+# 跑完会漏建表；1.2.0 升级就是这么漏掉仓库/任务模块 14 张表的。
+echo "   ssh user@host 'tar -xzf /tmp/$PKG_NAME.tar.gz -C /tmp && sudo /tmp/$PKG_NAME/deploy/debian/upgrade.sh /tmp/$PKG_NAME'"
 echo "==============================================="

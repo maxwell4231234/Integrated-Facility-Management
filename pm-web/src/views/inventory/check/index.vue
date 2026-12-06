@@ -137,8 +137,8 @@ async function load() {
   loading.value = true
   try {
     const res = await checkPage(query)
-    rows.value = res.data.list
-    total.value = res.data.total
+    rows.value = res.list || []
+    total.value = Number(res.total || 0)
   } finally {
     loading.value = false
   }
@@ -174,7 +174,7 @@ async function edit(row) {
   detailVisible.value = true
   editable.value = row.status === 'DRAFT'
   try {
-    detail.value = (await checkGet(row.id)).data
+    detail.value = await checkGet(row.id)
   } finally {
     detailLoading.value = false
   }
@@ -189,7 +189,7 @@ async function onSaveItems() {
       }))
     })
     ElMessage.success('实盘已保存')
-    detail.value = (await checkGet(detail.value.id)).data
+    detail.value = await checkGet(detail.value.id)
     load()
   } finally {
     saving.value = false
@@ -210,7 +210,7 @@ async function onSubmit() {
 }
 
 onMounted(async () => {
-  warehouses.value = (await warehouseAll()).data || []
+  warehouses.value = (await warehouseAll()) || []
   load()
 })
 </script>

@@ -92,8 +92,8 @@ async function load() {
   loading.value = true
   try {
     const res = await stockPage(query)
-    rows.value = res.data.list
-    total.value = res.data.total
+    rows.value = res.list || []
+    total.value = Number(res.total || 0)
   } finally {
     loading.value = false
   }
@@ -109,14 +109,14 @@ async function showFlows(row) {
   flowLoading.value = true
   try {
     const res = await stockFlows({ materialId: row.materialId, warehouseId: row.warehouseId, page: 1, size: 100 })
-    flows.value = res.data.list
+    flows.value = res.list || []
   } finally {
     flowLoading.value = false
   }
 }
 
 onMounted(async () => {
-  warehouses.value = (await warehouseAll()).data || []
+  warehouses.value = (await warehouseAll()) || []
   load()
 })
 </script>
