@@ -3,6 +3,10 @@
 -- 执行：mysql -uroot -p < 01-schema-mysql.sql
 -- 约定：单库；表前缀分模块 sys_ / mnt_ / trn_ / ctr_ / prj_ / sch_ / doc_
 --       公共字段 id / created_by / created_at / updated_by / updated_at / deleted / version
+--
+-- ⚠️ 工程任务（tsk_）本文件已含；仓库管理（inv_）在 11-inventory.sql 里，
+--    建库后要补跑：mysql -uroot -p pm_portal < 11-inventory.sql
+--    12-task.sql 与本文的 tsk_ 定义重复，跑一遍也无害（全是 IF NOT EXISTS）。
 -- =====================================================================
 
 CREATE DATABASE IF NOT EXISTS pm_portal DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;

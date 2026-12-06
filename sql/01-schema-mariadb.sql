@@ -3,6 +3,12 @@
 -- 执行：sudo mariadb < 01-schema-mariadb.sql
 -- 约定：单库；表前缀分模块 sys_ / mnt_ / trn_ / ctr_ / prj_ / sch_ / doc_
 --       公共字段 id / created_by / created_at / updated_by / updated_at / deleted / version
+--
+-- ⚠️ 本文件只到维保报告模块为止。仓库管理（inv_）和工程任务（tsk_）是后加的，
+--    分别在 11-inventory.sql 和 12-task.sql 里，建库后必须补跑：
+--        sudo mariadb pm_portal < 11-inventory.sql
+--        sudo mariadb pm_portal < 12-task.sql
+--    用 deploy/debian/install.sh 装会自动补跑，手工导入别漏这两步。
 -- =====================================================================
 
 CREATE DATABASE IF NOT EXISTS pm_portal DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;

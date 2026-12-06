@@ -408,6 +408,7 @@ case "$DB_MODE" in
     [ -f "$SQL_FILE" ] || die "缺少 01-schema-mariadb.sql"
     if [ "$DRY_RUN" = "yes" ]; then
       echo "    ${YEL}(dry)${RST} mariadb < $SQL_FILE"
+      echo "    ${YEL}(dry)${RST} mariadb pm_portal < sql/11-inventory.sql, sql/12-task.sql"
     else
       if mariadb -N -B -e "SHOW DATABASES LIKE 'pm_portal'" | grep -q pm_portal; then
         ok "库 pm_portal 已存在，跳过导入（避免误清数据）"
@@ -415,6 +416,17 @@ case "$DB_MODE" in
         mariadb < "$SQL_FILE" || die "建库失败，检查 $SQL_FILE"
         ok "已导入 $SQL_FILE（$(grep -c '^CREATE TABLE' "$SQL_FILE") 张表）"
       fi
+      # 01-schema-mariadb.sql 只到维保报告模块为止；仓库管理（11）和工程任务（12）
+      # 是后加的增量脚本，必须补跑，否则新模块启动后查表即报错。
+      # 两个脚本全是 CREATE TABLE IF NOT EXISTS，库已存在时跑也是安全的。
+      SQL_SRC_DIR="$APP_DIR/sql"
+      [ -d "$SQL_SRC_DIR" ] || SQL_SRC_DIR="$BUNDLE_DIR/sql"
+      shopt -s nullglob
+      for f in "$SQL_SRC_DIR"/11-*.sql "$SQL_SRC_DIR"/12-*.sql; do
+        mariadb pm_portal < "$f" || die "增量脚本执行失败：$f"
+        ok "已补跑增量 $(basename "$f")"
+      done
+      shopt -u nullglob
       PASS_IN_ENV="$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d= -f2- || true)"
       if [ -n "${PASS_IN_ENV:-}" ]; then
         mariadb -e "CREATE USER IF NOT EXISTS 'pm'@'localhost' IDENTIFIED BY '$PASS_IN_ENV';
