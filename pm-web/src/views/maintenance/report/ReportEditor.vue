@@ -45,8 +45,9 @@
       <el-button :icon="Picture" @click="batchPick('single')">＋ 单张</el-button>
       <el-button :icon="View" @click="openPreview">预览</el-button>
       <el-button :icon="Printer" @click="printReport">打印</el-button>
-      <el-button :icon="Document" type="primary" :loading="exporting" @click="exportPdf">导出 PDF</el-button>
-      <el-button :icon="Select" type="success" :loading="saving" @click="save">保存</el-button>
+      <el-button :icon="Select" type="success" :loading="saving" @click="save">
+        {{ saving ? savingHint : '保存' }}
+      </el-button>
     </div>
 
     <!-- ==================== 填报区 ==================== -->
@@ -68,7 +69,7 @@
         @extra-change="scheduleStretch"
       />
       <div class="canvas-tip">
-        点「保存」会把报告内容、项目 json 和照片一起存到服务器报告包；点「导出 PDF」生成的文件会自动存进同一个文件夹。
+        点「保存」会把报告内容、项目 json、照片和 PDF 一起存到服务器报告包（PDF 由当前页面渲染生成，会随保存自动更新）。
         打印请单独用「打印」按钮，纸张 A4、边距「无」、勾选「背景图形」。
       </div>
     </div>
@@ -119,7 +120,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import html2canvas from 'html2canvas'
 import {
-  Document,
   Picture,
   Printer,
   Select,
@@ -161,7 +161,8 @@ const router = useRouter()
 const templates = ref([])
 const loading = ref(false)
 const saving = ref(false)
-const exporting = ref(false)
+/** 保存过程分几步（入库 → 照片 → json → PDF），按钮上实时显示当前在做什么 */
+const savingHint = ref('')
 const logo = ref('')
 
 const canvasRef = ref(null)
@@ -718,14 +719,15 @@ function buildPayload(status) {
   }
 }
 
-// 保存 = 报告文本入库 + 项目 json 落报告包 + 有改动的照片落报告包。
-// json 与照片都用固定名/固定槽位，重复保存即覆盖（已存在则更新替代）。
+// 保存 = 报告文本入库 + 照片落报告包 + 项目 json 落报告包 + 当前页面渲染成 PDF 落报告包。
+// 四样都用固定名/固定槽位，重复保存即覆盖（已存在则更新替代），所以列表页「查看」永远看到最新一版。
 async function save() {
   if (!model.sysCode || !model.tplCode) {
     ElMessage.warning('请先选择设备系统和保养类别')
     return
   }
   saving.value = true
+  savingHint.value = '保存中…'
   try {
     const payload = buildPayload(model.status)
     if (model.id) {
@@ -741,7 +743,23 @@ async function save() {
     }
     const photoCount = await syncPhotos()
     await saveProjectJson()
-    ElMessage.success(`已保存：报告内容、项目文件，及 ${photoCount} 张照片`)
+
+    // PDF 放在最后：此时报告已入库、照片已同步，页面就是最终形态
+    let pdfError = ''
+    try {
+      savingHint.value = '生成 PDF…'
+      const pdfBlob = await buildPdfBlob()
+      await bundleSavePdf(model.id, pdfBlob)
+    } catch (e) {
+      // PDF 失败不能回滚已保存的内容，也不能让用户误以为整份报告没存上
+      pdfError = e?.message || String(e)
+    }
+
+    if (pdfError) {
+      ElMessage.warning(`报告已保存（含 ${photoCount} 张照片），但 PDF 生成失败：${pdfError}。下次保存会自动重试。`)
+    } else {
+      ElMessage.success(`已保存：报告内容、项目文件、${photoCount} 张照片，PDF 已更新`)
+    }
   } catch (e) {
     // 1009 = 乐观锁冲突：别人先保存了，本地这份没写进去。
     // 必须让用户知道，否则会以为存上了。给「重新加载 / 保留本地」两个选择。
@@ -761,6 +779,7 @@ async function save() {
     // 其它错误拦截器已经弹过提示，这里不重复
   } finally {
     saving.value = false
+    savingHint.value = ''
   }
 }
 
@@ -908,86 +927,55 @@ function printReport() {
 }
 
 /**
- * 导出 PDF：逐页渲染成 A4 → 下载到本地 → 自动上传到报告包目录（固定名 report.pdf，已存在则覆盖）。
- * 报告包就是项目 json、照片所在的同一个文件夹。
+ * 把当前页面渲染成 PDF（纯内存，不下载）。
+ *
+ * 逐页 html2canvas 截图 → jsPDF 拼成 A4。保存时调用，结果直接传服务器报告包，
+ * 所以「保存」之后在列表页就能直接查看这份 PDF。
  */
-async function exportPdf() {
-  if (!model.sysCode || !model.tplCode) {
-    ElMessage.warning('请先选择设备系统和保养类别')
-    return
+async function buildPdfBlob() {
+  previewVisible.value = false
+  await nextTick()
+  // 确保内置仿宋字体加载完成再截图，否则 html2canvas 会回退到系统字体，
+  // 导致 PDF 里的字间距/字形和页面预览不一致
+  await ensureFontsLoaded()
+  stretchContainer(printRef.value?.root)
+  doStretch()
+  await nextTick()
+
+  const root = printRef.value?.root
+  const pages = root ? [...root.querySelectorAll('.page')] : []
+  if (!pages.length) {
+    throw new Error('没有可渲染的页面')
   }
-  // 没保存过就没有报告包目录，先自动建一份，避免用户自己猜「为什么没上传」
-  if (!model.id) {
-    await save()
-  }
-  if (!model.id) return
 
-  exporting.value = true
-  try {
-    previewVisible.value = false
-    await nextTick()
-    // 确保内置仿宋字体加载完成再截图，否则 html2canvas 会回退到系统字体，
-    // 导致导出的字间距/字形和预览不一致
-    await ensureFontsLoaded()
-    stretchContainer(printRef.value?.root)
-    doStretch()
-    await nextTick()
-
-    const root = printRef.value?.root
-    const pages = root ? [...root.querySelectorAll('.page')] : []
-    if (!pages.length) {
-      ElMessage.warning('没有可导出的页面')
-      return
-    }
-
-    const { jsPDF } = await import('jspdf')
-    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
-    for (let i = 0; i < pages.length; i++) {
-      const canvas = await html2canvas(pages[i], {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        // 打印容器平时固定在 left:-20000px 离屏。html2canvas 是在克隆文档里渲染，
-        // 在 onclone 里把它挪回正常流即可，真实页面不会闪一下。
-        onclone: (doc) => {
-          const c = doc.getElementById('wb-report-print')
-          if (c) {
-            c.style.position = 'static'
-            c.style.left = 'auto'
-            c.style.top = 'auto'
-            c.style.zIndex = 'auto'
-          }
-          doc.querySelectorAll('#wb-report-print .page').forEach((p) => {
-            p.style.margin = '0'
-            p.style.boxShadow = 'none'
-          })
+  const { jsPDF } = await import('jspdf')
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
+  for (let i = 0; i < pages.length; i++) {
+    const canvas = await html2canvas(pages[i], {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+      // 打印容器平时固定在 left:-20000px 离屏。html2canvas 是在克隆文档里渲染，
+      // 在 onclone 里把它挪回正常流即可，真实页面不会闪一下。
+      onclone: (doc) => {
+        const c = doc.getElementById('wb-report-print')
+        if (c) {
+          c.style.position = 'static'
+          c.style.left = 'auto'
+          c.style.top = 'auto'
+          c.style.zIndex = 'auto'
         }
-      })
-      if (i > 0) pdf.addPage()
-      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297)
-    }
-    const pdfBlob = pdf.output('blob')
-    const name = `维保报告_${model.titlePrefix || model.sysCode}_${model.reportMonth}月.pdf`
-
-    // 1) 先下载到本机
-    const url = URL.createObjectURL(pdfBlob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
-
-    // 2) 文件导出完成，自动上传存档（report.pdf 已存在就更新替代）
-    await bundleSavePdf(model.id, pdfBlob)
-    ElMessage.success(`已导出 ${name}，并自动保存到报告包（覆盖旧 PDF）`)
-  } catch (e) {
-    ElMessage.error(`导出失败：${e.message || e}`)
-  } finally {
-    exporting.value = false
+        doc.querySelectorAll('#wb-report-print .page').forEach((p) => {
+          p.style.margin = '0'
+          p.style.boxShadow = 'none'
+        })
+      }
+    })
+    if (i > 0) pdf.addPage()
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297)
   }
+  return pdf.output('blob')
 }
 
 // ---------------------------------------------------------------- 生命周期

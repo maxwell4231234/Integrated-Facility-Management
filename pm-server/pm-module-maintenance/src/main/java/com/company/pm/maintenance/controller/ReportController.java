@@ -86,6 +86,11 @@ public class ReportController {
         return R.ok();
     }
 
+    /**
+     * 复制报告为新草稿。
+     * 注意：列表页的「复制」按钮已于 1.1.1 下线（改为「查看」打开归档 PDF），
+     * 本接口作为通用能力保留，如需重新开放入口直接调用即可。
+     */
     @PostMapping("/{id}/duplicate")
     @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_report")

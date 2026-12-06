@@ -9,7 +9,7 @@ export const reportUpdate = (id, data) => request.put(`/maintenance/reports/${id
 export const reportDelete = (id) => request.delete(`/maintenance/reports/${id}`)
 export const reportStatus = (id, status) =>
   request.post(`/maintenance/reports/${id}/status`, null, { params: { status } })
-export const reportDuplicate = (id) => request.post(`/maintenance/reports/${id}/duplicate`)
+// 复制报告：列表页入口已下线（改为「查看」打开归档 PDF），后端 /duplicate 接口仍保留可用
 export const reportPrefillByWork = (workId) => request.get(`/maintenance/reports/prefill/work/${workId}`)
 
 // ---------- 报告包（照片 / 项目 json / 导出 pdf 同目录） ----------

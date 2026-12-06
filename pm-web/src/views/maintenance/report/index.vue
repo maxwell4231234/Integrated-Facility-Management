@@ -3,7 +3,7 @@
     <div class="page-head">
       <div class="head-left">
         <h2>维保报告</h2>
-        <span class="sub">按设备系统套模板填写 A4 记录表，可直接打印或另存为 PDF</span>
+        <span class="sub">按设备系统套模板填写 A4 记录表，保存时自动生成 PDF 存档，可随时查看</span>
       </div>
       <div class="head-right">
         <el-button v-if="canTemplate" @click="$router.push('/maintenance/reports/templates')">模板配置</el-button>
@@ -63,7 +63,7 @@
       <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
           <el-button v-if="canWrite" link type="primary" @click="$router.push(`/maintenance/reports/${row.id}`)">编辑</el-button>
-          <el-button v-if="canWrite" link type="primary" @click="onDuplicate(row)">复制</el-button>
+          <el-button link type="primary" @click="onView(row)">查看</el-button>
           <el-button v-if="canWrite && row.status !== 'DONE'" link type="success" @click="onFinalize(row)">定稿</el-button>
           <el-button v-else-if="canDelete" link @click="onReopen(row)">撤回</el-button>
           <el-button v-if="canDelete" link type="danger" @click="onDelete(row)">删除</el-button>
@@ -86,6 +86,25 @@
         @size-change="search"
       />
     </div>
+
+    <!-- ==================== PDF 查看 ==================== -->
+    <el-dialog
+      v-model="pdfVisible"
+      :title="pdfTitle"
+      width="900px"
+      top="4vh"
+      destroy-on-close
+      class="pdf-dialog"
+      @closed="closePdf"
+    >
+      <div v-loading="pdfLoading" class="pdf-box">
+        <iframe v-if="pdfUrl" :src="pdfUrl" class="pdf-frame" title="报告 PDF" />
+      </div>
+      <template #footer>
+        <span class="pdf-tip">这是保存报告时生成并存档的 PDF 原件</span>
+        <el-button @click="pdfVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -96,8 +115,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import {
+  bundleFileBlob,
+  bundleFiles,
   reportDelete,
-  reportDuplicate,
   reportOptions,
   reportPage,
   reportStatus
@@ -156,12 +176,6 @@ function openNew() {
   router.push('/maintenance/reports/new')
 }
 
-async function onDuplicate(row) {
-  const id = await reportDuplicate(row.id)
-  ElMessage.success('已复制一份草稿')
-  router.push(`/maintenance/reports/${id}`)
-}
-
 async function onFinalize(row) {
   await ElMessageBox.confirm(`确定把「${row.devName || row.sysName}」的报告定稿？定稿后仍可撤回修改。`, '定稿', {
     type: 'warning'
@@ -183,6 +197,49 @@ async function onDelete(row) {
   ElMessage.success('已删除')
   if (rows.value.length === 1 && query.page > 1) query.page--
   load()
+}
+
+// ---------------------------------------------------------------- 查看 PDF
+
+const pdfVisible = ref(false)
+const pdfLoading = ref(false)
+const pdfUrl = ref('')
+const pdfTitle = ref('')
+
+/**
+ * 查看报告 PDF：取保存时归档在报告包里的 report.pdf。
+ *
+ * 后端文件接口要带 Authorization 头，不能直接 <a href> 打开，
+ * 所以先按 blob 取回来再交给 iframe。取不到（老报告还没保存过）就提示去保存一次。
+ */
+async function onView(row) {
+  pdfTitle.value = `${row.devName || row.sysName || '维保报告'} · ${row.reportYear} 年 ${row.reportMonth} 月`
+  pdfVisible.value = true
+  pdfLoading.value = true
+  pdfUrl.value = ''
+  try {
+    const files = await bundleFiles(row.id)
+    if (!(files || []).some((f) => f.kind === 'pdf')) {
+      pdfVisible.value = false
+      ElMessage.warning('这份报告还没有生成 PDF，请打开报告点一次「保存」')
+      return
+    }
+    const blob = await bundleFileBlob(row.id, 'report.pdf')
+    pdfUrl.value = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
+  } catch (e) {
+    pdfVisible.value = false
+    ElMessage.error(`打开 PDF 失败：${e?.message || e}`)
+  } finally {
+    pdfLoading.value = false
+  }
+}
+
+/** 关窗时释放 blob URL，否则每看一份就漏一份内存 */
+function closePdf() {
+  if (pdfUrl.value) {
+    URL.revokeObjectURL(pdfUrl.value)
+    pdfUrl.value = ''
+  }
 }
 
 onMounted(async () => {
@@ -252,5 +309,27 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+/* PDF 查看弹窗 */
+.pdf-box {
+  height: 76vh;
+  background: #f5f6f8;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.pdf-tip {
+  float: left;
+  color: #909399;
+  font-size: 12.5px;
+  line-height: 32px;
 }
 </style>
