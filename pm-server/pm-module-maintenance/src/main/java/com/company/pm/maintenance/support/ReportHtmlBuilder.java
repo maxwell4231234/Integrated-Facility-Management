@@ -58,6 +58,23 @@ public final class ReportHtmlBuilder {
     /** 单页最多 6 格；照片页 JSON 里 slots 数量应与之一致 */
     private static final int GRID_SLOTS = 6;
 
+    /**
+     * 封面标签列的宽度与字号：必须与 report-print.css 里
+     * {@code table.cover-form td.cover-label} 的 width / font-size 一致，
+     * 否则 {@link LabelJustifier} 算出的空隙对不上，标签会顶出列宽或撑不满。
+     */
+    private static final double COVER_LABEL_MM = 46;
+    private static final double COVER_LABEL_PT = 13;
+
+    /**
+     * 分散对齐的目标宽度要留一点余量，不能正好等于列宽。
+     *
+     * <p>原因：{@link LabelJustifier} 按字体度量算出的宽度与渲染器实际排出的宽度
+     * 会有零点几毫米的差（小数取整、字距累加），一旦算出「正好 46mm」而列宽也是 46mm，
+     * 冒号就会被挤到下一行。留 0.6mm 后所有标签都稳稳落在一行里。
+     */
+    private static final double COVER_LABEL_SPREAD_MM = COVER_LABEL_MM - 0.6;
+
     private static final String CSS = loadCss();
 
     private ReportHtmlBuilder() {
@@ -109,6 +126,8 @@ public final class ReportHtmlBuilder {
         sb.append("<div class=\"cover-title\">").append(titleHtml(r)).append("</div>\n");
 
         sb.append("<table class=\"cover-form\">\n");
+        // 固定列宽：标签 46mm + 下划线 84mm = 130mm（与前端 .cover-form 的 width 一致）
+        sb.append("<colgroup><col style=\"width:46mm\"/><col style=\"width:84mm\"/></colgroup>\n");
         coverRow(sb, "存档部门：", r.getArchiveDept());
         gapRow(sb);
         coverRow(sb, "存档日期：", dateText(r.getArchiveDate()));
@@ -128,7 +147,9 @@ public final class ReportHtmlBuilder {
     }
 
     private static void coverRow(StringBuilder sb, String label, String value) {
-        sb.append("<tr><td class=\"cover-label\">").append(esc(label)).append("</td>");
+        sb.append("<tr><td class=\"cover-label\">")
+                .append(LabelJustifier.spread(label, COVER_LABEL_SPREAD_MM, COVER_LABEL_PT))
+                .append("</td>");
         sb.append("<td class=\"cover-line\">").append(esc(nz(value))).append("</td></tr>\n");
     }
 

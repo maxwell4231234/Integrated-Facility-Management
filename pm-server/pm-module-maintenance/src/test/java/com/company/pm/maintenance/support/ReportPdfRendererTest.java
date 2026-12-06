@@ -130,6 +130,51 @@ class ReportPdfRendererTest {
         }
     }
 
+    /**
+     * 带 OPPO 审核人时封面多一行，5 个标签仍要等宽分散。
+     *
+     * <p>分散对齐是靠插等宽 spacer 实现的，抽出来的文本里字与字之间会有空白，
+     * 所以「标签存在」要按去空白后的文本判断；反过来，「标签被撑开」又必须靠
+     * 空白存在来证明——两个断言方向相反，正好把这件事卡死。
+     */
+    @Test
+    void coverWithOppoReviewer() throws Exception {
+        MntReport r = sample();
+        r.setOppo(1);
+        r.setOppoReviewer("钱总");
+        byte[] pdf = ReportPdfRenderer.render(ReportHtmlBuilder.build(r, items(3), Map.of()));
+        try (PDDocument doc = PDDocument.load(pdf)) {
+            assertEquals(3, doc.getNumberOfPages());
+            String text = new PDFTextStripper().getText(doc);
+
+            String flat = text.replaceAll("\\s+", "");
+            for (String label : List.of("存档部门", "存档日期", "存档人", "审核人", "OPPO审核人")) {
+                assertTrue(flat.contains(label), "缺标签「" + label + "」：" + text);
+            }
+            assertTrue(flat.contains("钱总"));
+
+            // OPPO 要连写，不能被拆成 O P P O
+            assertTrue(!spread(text, "OPPO"), "OPPO 被逐字拆开了：" + text);
+            // 其余四个标签必须逐字撑开，否则就是又回到右对齐挤在一起了
+            assertTrue(spread(text, "存档部门"), "「存档部门」没分散对齐：" + text);
+            assertTrue(spread(text, "存档日期"), "「存档日期」没分散对齐：" + text);
+            assertTrue(spread(text, "审核人"), "「审核人」没分散对齐：" + text);
+        }
+        dump("cover-oppo", pdf);
+    }
+
+    /** 文本里 {@code label} 的每个字之间是否都有空白（即被 spacer 撑开过） */
+    private static boolean spread(String text, String label) {
+        StringBuilder re = new StringBuilder();
+        for (char c : label.toCharArray()) {
+            if (re.length() > 0) {
+                re.append("\\s+");
+            }
+            re.append(java.util.regex.Pattern.quote(String.valueOf(c)));
+        }
+        return java.util.regex.Pattern.compile(re.toString()).matcher(text).find();
+    }
+
     /** 坏 JSON 不能把整份报告打死：退回「一页六宫格」 */
     @Test
     void brokenPhotoPagesFallsBack() throws Exception {

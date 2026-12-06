@@ -127,10 +127,15 @@ body {
 /* 封面表单：label + 下划线，用表格两列代替 flex */
 .wb-rpt table.cover-form {
   width: 130mm;
-  margin-left: auto;
-  margin-right: auto;
+  /* 居中用显式左边距：(页身 178mm − 表单 130mm) / 2 = 24mm。
+     不用 margin: auto —— flying-saucer 对 table 的自动外边距不可靠，
+     实测会把表格拉成整幅 178mm，列宽被摊薄，标签就白散了。 */
+  margin-left: 24mm;
+  margin-right: 0;
   border-collapse: collapse;
   margin-top: 14mm;
+  /* 固定列宽，否则标签列会被内容撑大/缩窄，「46mm 分散对齐」就对不齐了 */
+  table-layout: fixed;
 }
 
 .wb-rpt table.cover-form td {
@@ -139,18 +144,28 @@ body {
   vertical-align: bottom;
 }
 
+/*
+ * 标签列：宽度必须与 ReportHtmlBuilder.COVER_LABEL_MM（46mm）、
+ * 字号必须与 COVER_LABEL_PT（13pt）一致 —— LabelJustifier 是按这两个值
+ * 算空隙的，改这里不改那里，标签就会顶出列宽或撑不满。
+ * 分散对齐靠内联 .sp 撑开（见 LabelJustifier），不用 text-align。
+ */
 .wb-rpt table.cover-form td.cover-label {
   width: 46mm;
   font-size: 13pt;
   font-weight: bold;
-  text-align: center;
-  letter-spacing: 0.15em;
   white-space: nowrap;
+}
+
+/* 标签内部的等宽空隙（宽度由 Java 按字体度量算好写在 style 上） */
+.wb-rpt .sp {
+  display: inline-block;
 }
 
 .wb-rpt table.cover-form td.cover-line {
   border-bottom: 1px solid #000;
-  padding: 0 2mm 1mm 2mm;
+  /* 左内边距 3mm = 前端 .cover-line 的 margin-left，保证下划线起点一致 */
+  padding: 0 2mm 1mm 3mm;
   font-size: 13pt;
   text-align: center;
   height: 9mm;

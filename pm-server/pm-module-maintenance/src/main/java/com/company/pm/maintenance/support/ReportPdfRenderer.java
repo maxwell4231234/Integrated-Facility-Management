@@ -23,7 +23,8 @@ public final class ReportPdfRenderer {
     /** CSS 里 font-family 引用的名字，必须与注册名一致 */
     public static final String FONT_FAMILY = "FangSong";
 
-    private static final String FONT_RESOURCE = "/fonts/ZhuqueFangsong-Regular.ttf";
+    /** 字体在 classpath 里的位置；{@link LabelJustifier} 量字宽也用同一个文件 */
+    public static final String FONT_RESOURCE = "/fonts/ZhuqueFangsong-Regular.ttf";
 
     private ReportPdfRenderer() {
     }
