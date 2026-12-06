@@ -15,6 +15,23 @@ export const reportPrefillByWork = (workId) => request.get(`/maintenance/reports
 // ---------- 报告包（照片 / 项目 json / 导出 pdf 同目录） ----------
 export const bundleFiles = (id) => request.get(`/maintenance/reports/${id}/bundle/files`)
 export const bundlePhotos = (id) => request.get(`/maintenance/reports/${id}/bundle/photos`)
+// 取包内文件二进制：拦截器对 responseType=blob 直接返回 axios response，调用方取 .data
+// 注意后端鉴权失败是 HTTP 200 + {"code":1005} 的 JSON body，blob 拦截器不检查 code，
+// 所以这里要把「拿回来是 JSON」识别成失败，避免把错误体当图片渲染成裂图。
+export const bundleFileBlob = async (id, name) => {
+  const resp = await request.get(
+    `/maintenance/reports/${id}/bundle/files/${encodeURIComponent(name)}`,
+    { responseType: 'blob' }
+  )
+  const blob = resp.data
+  if (blob && blob.type && blob.type.includes('application/json')) {
+    const text = await blob.text()
+    let msg = '文件读取失败'
+    try { msg = JSON.parse(text).message || msg } catch { /* 保留默认文案 */ }
+    throw new Error(msg)
+  }
+  return blob
+}
 export const bundleUploadPhoto = (id, pageNo, slotNo, file) => {
   const fd = new FormData()
   fd.append('file', file)

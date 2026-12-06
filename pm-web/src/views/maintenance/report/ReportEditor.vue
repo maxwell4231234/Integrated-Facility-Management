@@ -43,12 +43,10 @@
 
       <el-button :icon="Picture" @click="batchPick('grid6')">＋ 六宫格</el-button>
       <el-button :icon="Picture" @click="batchPick('single')">＋ 单张</el-button>
-      <el-button :icon="FolderOpened" @click="importProject">打开项目</el-button>
-      <el-button :icon="FolderChecked" @click="exportProject">存项目</el-button>
       <el-button :icon="View" @click="openPreview">预览</el-button>
-      <el-button :icon="Printer" type="primary" @click="printReport">打印 / 导出 PDF</el-button>
-      <el-button :icon="Select" type="success" :loading="saving" @click="save(false)">保存</el-button>
-      <el-button v-if="model.status !== 'DONE'" @click="save(true)">保存并定稿</el-button>
+      <el-button :icon="Printer" @click="printReport">打印</el-button>
+      <el-button :icon="Document" type="primary" :loading="exporting" @click="exportPdf">导出 PDF</el-button>
+      <el-button :icon="Select" type="success" :loading="saving" @click="save">保存</el-button>
     </div>
 
     <!-- ==================== 填报区 ==================== -->
@@ -70,8 +68,8 @@
         @extra-change="scheduleStretch"
       />
       <div class="canvas-tip">
-        导出时在打印对话框里选择「另存为 PDF」，纸张 A4、边距「无」、勾选「背景图形」。
-        照片、项目文件、导出 PDF 都保存在服务器的报告包目录里，换电脑也能看到。
+        点「保存」会把报告内容、项目 json 和照片一起存到服务器报告包；点「导出 PDF」生成的文件会自动存进同一个文件夹。
+        打印请单独用「打印」按钮，纸张 A4、边距「无」、勾选「背景图形」。
       </div>
     </div>
 
@@ -95,7 +93,7 @@
           <span class="pv-zoom">{{ Math.round(pvScale * 100) }}%</span>
           <el-button size="small" @click="zoomPreview(0.1)">＋</el-button>
           <div class="sp"></div>
-          <el-button size="small" type="primary" @click="printReport">打印 / 导出 PDF</el-button>
+          <el-button size="small" @click="printReport">打印</el-button>
           <el-button size="small" @click="previewVisible = false">关闭</el-button>
         </div>
       </template>
@@ -121,8 +119,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import html2canvas from 'html2canvas'
 import {
-  FolderChecked,
-  FolderOpened,
+  Document,
   Picture,
   Printer,
   Select,
@@ -138,6 +135,7 @@ import {
   bundlePhotos,
   bundleUploadPhoto,
   bundleDeletePhoto,
+  bundleFileBlob,
   bundleSaveJson,
   bundleSavePdf
 } from '@/api/report'
@@ -150,6 +148,7 @@ const router = useRouter()
 const templates = ref([])
 const loading = ref(false)
 const saving = ref(false)
+const exporting = ref(false)
 const logo = ref('')
 
 const canvasRef = ref(null)
@@ -406,26 +405,56 @@ async function prefillFromWork(workId) {
 
 // ---------------------------------------------------------------- 照片（存服务端报告包）
 
-// photos 的值现在是对应格子的「显示 URL」（服务端地址或本地 dataURL），不再整包塞 localStorage。
-// 服务端照片在 save 之后才可寻址，所以上传后先存 dataURL 显示，保存时统一上传到服务端。
+// photos 的值统一是「可直接给 <img src> 的字符串」：
+//   · 未保存的新照片 = 压缩后的 dataURL
+//   · 服务端已有照片 = 带 token 拉回来的 blob objectURL
+// 不能直接用服务端 URL 当 img src：浏览器加载 img 不会带 Authorization 头，会被 1005 挡掉。
+
+const objectUrls = new Set()
+
+function revokeObjectUrls() {
+  objectUrls.forEach((u) => URL.revokeObjectURL(u))
+  objectUrls.clear()
+}
 
 function loadPhotos() {
-  // 有 id 时从服务端拉照片索引，没 id 时清空（新报告还没有照片）
+  revokeObjectUrls()
   if (!model.id) {
     photos.value = {}
     return
   }
   bundlePhotos(model.id)
-    .then((list) => {
+    .then(async (list) => {
       const map = {}
-      ;(list || []).forEach((p) => {
-        map[`${p.pageNo}-${p.slotNo}`] = p.url
-      })
+      for (const p of list || []) {
+        const name = p.bundleName
+        if (!name) continue
+        try {
+          const blob = await bundleFileBlob(model.id, name)
+          const u = URL.createObjectURL(blob)
+          objectUrls.add(u)
+          map[`${p.pageNo}-${p.slotNo}`] = u
+        } catch {
+          /* 单张照片读不到就留空格子，不阻断整份报告 */
+        }
+      }
       photos.value = map
     })
     .catch(() => {
       photos.value = {}
     })
+}
+
+// dataURL → File。上传的是压缩后的内容，保证服务端与屏幕显示一致、体积可控
+function dataUrlToFile(dataUrl, originalName) {
+  const [head, b64] = String(dataUrl).split(',')
+  const mime = (head.match(/:(.*?);/) || [])[1] || 'image/jpeg'
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'
+  const bin = atob(b64)
+  const arr = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+  const base = String(originalName || 'photo').replace(/\.[^.]+$/, '')
+  return new File([arr], `${base}.${ext}`, { type: mime })
 }
 
 function compressImage(file) {
@@ -503,7 +532,7 @@ function pickPhoto(pi, si) {
     if (!f) return
     const data = await compressImage(f)
     photos.value = { ...photos.value, [`${pi}-${si}`]: data }
-    dirtyPhotos.value[`${pi}-${si}`] = f
+    dirtyPhotos.value = { ...dirtyPhotos.value, [`${pi}-${si}`]: dataUrlToFile(data, f.name) }
   }
   inp.click()
 }
@@ -512,7 +541,7 @@ function clearPhoto(pi, si) {
   const next = { ...photos.value }
   delete next[`${pi}-${si}`]
   photos.value = next
-  dirtyPhotos.value[`${pi}-${si}`] = null
+  dirtyPhotos.value = { ...dirtyPhotos.value, [`${pi}-${si}`]: null }
 }
 
 function allocateSlots(type, count) {
@@ -553,7 +582,7 @@ function batchPick(type) {
       const t = targets[i]
       if (t && d) {
         next[`${t.pi}-${t.si}`] = d
-        dirty[`${t.pi}-${t.si}`] = files[i]
+        dirty[`${t.pi}-${t.si}`] = dataUrlToFile(d, files[i].name)
         ok++
       }
     })
@@ -671,157 +700,84 @@ function buildPayload(status) {
   }
 }
 
-async function save(finalize) {
+// 保存 = 报告文本入库 + 项目 json 落报告包 + 有改动的照片落报告包。
+// json 与照片都用固定名/固定槽位，重复保存即覆盖（已存在则更新替代）。
+async function save() {
   if (!model.sysCode || !model.tplCode) {
     ElMessage.warning('请先选择设备系统和保养类别')
     return
   }
   saving.value = true
   try {
-    const status = finalize ? 'DONE' : model.status
+    const payload = buildPayload(model.status)
     if (model.id) {
-      await reportUpdate(model.id, buildPayload(status))
+      await reportUpdate(model.id, payload)
     } else {
-      const id = await reportCreate(buildPayload(status))
+      const id = await reportCreate(payload)
       model.id = id
       router.replace(`/maintenance/reports/${id}`)
     }
-    await syncPhotos()
-    model.status = status
-    ElMessage.success(finalize ? '已保存并定稿' : '已保存')
+    const photoCount = await syncPhotos()
+    await saveProjectJson()
+    ElMessage.success(`已保存：报告内容、项目文件，及 ${photoCount} 张照片`)
   } finally {
     saving.value = false
   }
 }
 
-// 把本地改动同步到服务端报告包：dirty 里有值就上传，null 就删，之后清空 dirty
+// 把本地改动同步到报告包：dirty 里有值就上传，null 就删。返回本次上传的照片数。
 async function syncPhotos() {
-  if (!model.id) return
+  if (!model.id) return 0
   const entries = Object.entries(dirtyPhotos.value)
-  if (!entries.length) return
+  let uploaded = 0
+  const errors = []
   for (const [k, file] of entries) {
     const [pi, si] = k.split('-').map(Number)
-    if (file == null) {
-      try {
+    try {
+      if (file == null) {
         await bundleDeletePhoto(model.id, pi, si)
-      } catch {
-        /* 删失败不阻断，下次保存重试 */
+      } else {
+        await bundleUploadPhoto(model.id, pi, si, file)
+        uploaded++
       }
-    } else {
-      try {
-        const vo = await bundleUploadPhoto(model.id, pi, si, file)
-        // 换成服务端地址，之后打印/导出走服务端
-        if (vo && vo.url) photos.value[k] = vo.url
-      } catch {
-        /* 上传失败保留 dataURL 继续显示，下次保存重试 */
-      }
+    } catch {
+      errors.push(k)
     }
   }
-  dirtyPhotos.value = {}
+  // 成功的清掉，失败的留着下次保存重试
+  const rest = {}
+  errors.forEach((k) => { rest[k] = dirtyPhotos.value[k] })
+  dirtyPhotos.value = rest
+  if (errors.length) {
+    ElMessage.warning(`${errors.length} 张照片同步失败，下次保存会自动重试`)
+  }
+  return uploaded
 }
 
-// ---------------------------------------------------------------- 项目文件（含照片）
-
-const PROJECT_APP = 'ifm-maintenance-report'
-
-function exportProject() {
-  if (!model.sysCode || !model.tplCode) {
-    ElMessage.warning('请先选择设备系统和保养类别')
-    return
-  }
+// 项目文件：固定名 report.json，写进与照片、PDF 同一个报告包目录，重复保存覆盖
+async function saveProjectJson() {
+  if (!model.id) return
   const data = {
     app: PROJECT_APP,
     version: 1,
-    exportedAt: new Date().toISOString(),
-    report: { ...buildPayload() }
+    savedAt: new Date().toISOString(),
+    report: { ...buildPayload(model.status) },
+    photoPages: model.photoPages.map((p) => ({
+      type: p.type,
+      slots: p.slots.map((s) => ({ cap: s.cap || '' }))
+    })),
+    // 只记槽位 → 包内文件名的映射，照片本体在同目录里，不把 base64 塞进 json
+    photos: Object.keys(photos.value).reduce((acc, k) => {
+      const [p, s] = k.split('-').map(Number)
+      acc[k] = `photo-${String(p + 1).padStart(2, '0')}-${String(s + 1).padStart(2, '0')}`
+      return acc
+    }, {})
   }
-  // 照片已在服务端，本地 json 只带报告文本；照片数据走服务端报告包
-  const name = `维保报告_${model.titlePrefix || model.sysCode}_${model.reportMonth}月.json`
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' })
-
-  // 下载到本机
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 5000)
-
-  // 同时存到服务端报告包目录
-  if (model.id) {
-    bundleSaveJson(model.id, blob)
-      .then(() => ElMessage.success(`已导出：${name}，并保存到报告包`))
-      .catch(() => ElMessage.success(`已导出：${name}`))
-  } else {
-    ElMessage.success(`已导出：${name}`)
-  }
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  await bundleSaveJson(model.id, blob)
 }
 
-function importProject() {
-  const inp = document.createElement('input')
-  inp.type = 'file'
-  inp.accept = '.json,application/json'
-  inp.onchange = () => {
-    const f = inp.files[0]
-    if (!f) return
-    const rd = new FileReader()
-    rd.onload = () => {
-      try {
-        const d = JSON.parse(String(rd.result))
-        if (!d || d.app !== PROJECT_APP) throw new Error('这不是本系统导出的项目文件')
-        const r = d.report || {}
-        Object.assign(model, {
-          sysCode: r.sysCode,
-          tplCode: r.tplCode,
-          titlePrefix: r.titlePrefix || '',
-          reportYear: r.reportYear || model.reportYear,
-          reportMonth: r.reportMonth || model.reportMonth,
-          seq: r.seq || '',
-          devNo: r.devNo || '',
-          devName: r.devName || '',
-          devModel: r.devModel || '',
-          devLoc: r.devLoc || '',
-          careType: r.careType || '',
-          careTime: r.careTime || '',
-          owner: r.owner || '',
-          vendor: r.vendor || '',
-          worker: r.worker || '',
-          items: splitLines(r.itemsText),
-          materials: r.materials || '',
-          testRun: r.testRun || '',
-          remark: r.remark || '',
-          extraItems: splitLines(r.extraItems).length ? splitLines(r.extraItems) : [''],
-          archiveDept: r.archiveDept || '',
-          archiveDate: r.archiveDate || '',
-          archiver: r.archiver || '',
-          reviewer: r.reviewer || '',
-          oppo: !!r.oppo,
-          oppoReviewer: r.oppoReviewer || '',
-          reviewDate: r.reviewDate || '',
-          photoPages: parsePhotoPages(r.photoPages),
-          workId: r.workId || null,
-          itemId: r.itemId || null,
-          eqpId: r.eqpId || null
-        })
-        // 旧版 json 里可能带 photos（dataURL），仅作兼容保留；新流程照片走服务端
-        if (d.photos && typeof d.photos === 'object') {
-          photos.value = d.photos
-        } else {
-          photos.value = {}
-        }
-        dirtyPhotos.value = {}
-        ElMessage.success('已打开项目文件')
-        scheduleStretch()
-      } catch (e) {
-        ElMessage.error(`打开失败：${e.message}`)
-      }
-    }
-    rd.readAsText(f)
-  }
-  inp.click()
-}
+const PROJECT_APP = 'ifm-maintenance-report'
 
 // ---------------------------------------------------------------- 预览
 
@@ -884,47 +840,98 @@ function onPvScroll() {
   }
 }
 
-// ---------------------------------------------------------------- 打印
+// ---------------------------------------------------------------- 打印 / 导出 PDF
 
-async function printReport() {
+/** 纯打印：调起浏览器打印对话框，用户自己选「另存为 PDF」 */
+function printReport() {
   if (!model.sysCode || !model.tplCode) {
     ElMessage.warning('请先选择设备系统和保养类别')
     return
   }
   previewVisible.value = false
-  await nextTick()
-  stretchContainer(printRef.value?.root)
-  await nextTick()
-  await doExportPdf()
-  setTimeout(() => window.print(), 150)
+  nextTick(() => {
+    stretchContainer(printRef.value?.root)
+    setTimeout(() => window.print(), 150)
+  })
 }
 
-// 用 html2canvas 把打印容器逐页转成图片，再合成一份 PDF 存到服务端报告包。
-// 需要依赖 jsPDF；为避免引入过重，这里先实现「每页 PNG 存包」，PDF 合成留待确认。
-async function doExportPdf() {
+/**
+ * 导出 PDF：逐页渲染成 A4 → 下载到本地 → 自动上传到报告包目录（固定名 report.pdf，已存在则覆盖）。
+ * 报告包就是项目 json、照片所在的同一个文件夹。
+ */
+async function exportPdf() {
+  if (!model.sysCode || !model.tplCode) {
+    ElMessage.warning('请先选择设备系统和保养类别')
+    return
+  }
+  // 没保存过就没有报告包目录，先自动建一份，避免用户自己猜「为什么没上传」
+  if (!model.id) {
+    await save()
+  }
   if (!model.id) return
-  const root = printRef.value?.root
-  if (!root) return
-  const pages = root.querySelectorAll('.page')
-  if (!pages.length) return
-  const canvas = await html2canvas(root, {
-    scale: 2,
-    useCORS: true,
-    backgroundColor: '#ffffff',
-    logging: false
-  })
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) return
-  // 单页快照直接转 PDF（多页需要 jsPDF 合成，这里先以单页图片形式归档）
-  const { jsPDF } = await import('jspdf')
-  const pdf = new jsPDF({ unit: 'px', format: [canvas.width, canvas.height] })
-  const dataUrl = canvas.toDataURL('image/png')
-  pdf.addImage(dataUrl, 'PNG', 0, 0, canvas.width, canvas.height)
-  const pdfBlob = pdf.output('blob')
+
+  exporting.value = true
   try {
+    previewVisible.value = false
+    await nextTick()
+    stretchContainer(printRef.value?.root)
+    doStretch()
+    await nextTick()
+
+    const root = printRef.value?.root
+    const pages = root ? [...root.querySelectorAll('.page')] : []
+    if (!pages.length) {
+      ElMessage.warning('没有可导出的页面')
+      return
+    }
+
+    const { jsPDF } = await import('jspdf')
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
+    for (let i = 0; i < pages.length; i++) {
+      const canvas = await html2canvas(pages[i], {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        // 打印容器平时固定在 left:-20000px 离屏。html2canvas 是在克隆文档里渲染，
+        // 在 onclone 里把它挪回正常流即可，真实页面不会闪一下。
+        onclone: (doc) => {
+          const c = doc.getElementById('wb-report-print')
+          if (c) {
+            c.style.position = 'static'
+            c.style.left = 'auto'
+            c.style.top = 'auto'
+            c.style.zIndex = 'auto'
+          }
+          doc.querySelectorAll('#wb-report-print .page').forEach((p) => {
+            p.style.margin = '0'
+            p.style.boxShadow = 'none'
+          })
+        }
+      })
+      if (i > 0) pdf.addPage()
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297)
+    }
+    const pdfBlob = pdf.output('blob')
+    const name = `维保报告_${model.titlePrefix || model.sysCode}_${model.reportMonth}月.pdf`
+
+    // 1) 先下载到本机
+    const url = URL.createObjectURL(pdfBlob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+
+    // 2) 文件导出完成，自动上传存档（report.pdf 已存在就更新替代）
     await bundleSavePdf(model.id, pdfBlob)
-  } catch {
-    /* 存档失败不影响打印 */
+    ElMessage.success(`已导出 ${name}，并自动保存到报告包（覆盖旧 PDF）`)
+  } catch (e) {
+    ElMessage.error(`导出失败：${e.message || e}`)
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -957,6 +964,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   clearTimeout(stretchTimer)
+  revokeObjectUrls()
 })
 </script>
 

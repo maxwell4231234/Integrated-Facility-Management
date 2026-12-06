@@ -220,12 +220,20 @@ public class ReportBundleService {
 
     // ---------------------------------------------------------------- 项目 json / PDF
 
-    /** 「存项目」：把项目文件写到包目录，返回文件名 */
+    /** 「保存」：把项目文件写到包目录，固定名 report.json，重复保存直接覆盖（更新替代） */
     public String saveJson(Long reportId, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            throw BizException.param("项目文件内容为空");
+        }
+        // 轻量校验：必须是 UTF-8 JSON 对象，避免把任意文件塞进包目录
+        String head = new String(bytes, 0, Math.min(bytes.length, 64), java.nio.charset.StandardCharsets.UTF_8).trim();
+        if (!head.startsWith("{")) {
+            throw BizException.param("项目文件不是合法的 JSON");
+        }
         return writeFixed(reportId, JSON_NAME, bytes);
     }
 
-    /** 导出 PDF 后存档 */
+    /** 导出 PDF 后存档：固定名 report.pdf，重复导出直接覆盖（更新替代） */
     public String savePdf(Long reportId, byte[] bytes) {
         if (bytes == null || bytes.length < 5
                 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
@@ -324,14 +332,21 @@ public class ReportBundleService {
         v.setPageNo(p.getPageNo());
         v.setSlotNo(p.getSlotNo());
         v.setFileName(p.getFileName());
+        v.setBundleName(plainName(p.getFilePath()));
         v.setFilePath(p.getFilePath());
         v.setFileSize(p.getFileSize());
         v.setMd5(p.getMd5());
         v.setCaption(p.getCaption());
-        v.setUrl("/maintenance/reports/" + reportId + "/bundle/files/"
-                + enc(p.getFilePath() == null ? "" : p.getFilePath().substring(
-                        p.getFilePath().lastIndexOf('/') + 1)));
+        v.setUrl("/api/maintenance/reports/" + reportId + "/bundle/files/"
+                + enc(plainName(p.getFilePath())));
         return v;
+    }
+
+    private static String plainName(String path) {
+        if (path == null || path.isBlank()) {
+            return "";
+        }
+        return path.substring(path.lastIndexOf('/') + 1);
     }
 
     private BundleFileVo toFileVo(Long reportId, Path p) {
@@ -346,7 +361,7 @@ public class ReportBundleService {
         } catch (IOException e) {
             v.setSize(0L);
         }
-        v.setUrl("/maintenance/reports/" + reportId + "/bundle/files/" + enc(name));
+        v.setUrl("/api/maintenance/reports/" + reportId + "/bundle/files/" + enc(name));
         return v;
     }
 
