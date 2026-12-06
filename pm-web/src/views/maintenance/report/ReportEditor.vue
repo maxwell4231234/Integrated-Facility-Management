@@ -140,7 +140,20 @@ import {
   bundleSavePdf
 } from '@/api/report'
 import { assetGet } from '@/api/equipment'
+import fangsongUrl from '../../../assets/fonts/ZhuqueFangsong-Regular.woff2'
 import './report.css'
+
+// 内置仿宋字体（朱雀仿宋，开源 OFL 许可）。用 JS 注入 @font-face，
+// 因为 woff2 走 rollup 的资源管线（emitFile）而非 vite 的 public 目录拷贝，
+// 拿到的是带 hash 的稳定 URL。预览和导出 PDF 都靠它，保证字间距/字形一致。
+const fangsongFace = new FontFace('FangSong', `url(${fangsongUrl}) format('woff2')`, {
+  style: 'normal',
+  weight: '100 900',
+  display: 'swap'
+})
+fangsongFace.load().then((f) => {
+  document.fonts.add(f)
+}).catch(() => { /* 字体加载失败回退系统字体，不阻断 */ })
 
 const route = useRoute()
 const router = useRouter()
@@ -842,6 +855,19 @@ function onPvScroll() {
 
 // ---------------------------------------------------------------- 打印 / 导出 PDF
 
+/** 确保内置仿宋字体已加载。字体文件较大，首次可能仍在下载，截图前必须等它就绪 */
+async function ensureFontsLoaded() {
+  try {
+    await Promise.race([
+      document.fonts.load('16px "FangSong"'),
+      new Promise((resolve) => setTimeout(resolve, 3000))
+    ])
+    await document.fonts.ready
+  } catch {
+    /* 字体加载失败就退回系统字体，不阻断导出 */
+  }
+}
+
 /** 纯打印：调起浏览器打印对话框，用户自己选「另存为 PDF」 */
 function printReport() {
   if (!model.sysCode || !model.tplCode) {
@@ -874,6 +900,9 @@ async function exportPdf() {
   try {
     previewVisible.value = false
     await nextTick()
+    // 确保内置仿宋字体加载完成再截图，否则 html2canvas 会回退到系统字体，
+    // 导致导出的字间距/字形和预览不一致
+    await ensureFontsLoaded()
     stretchContainer(printRef.value?.root)
     doStretch()
     await nextTick()
