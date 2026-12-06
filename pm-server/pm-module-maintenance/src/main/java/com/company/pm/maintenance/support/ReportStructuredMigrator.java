@@ -109,6 +109,9 @@ public class ReportStructuredMigrator implements ApplicationRunner {
                 }
                 reportMapper.update(null, u);
                 done++;
+                if (done % 500 == 0) {
+                    log.info("检查项迁移进行中：{}/{}", done, rows.size());
+                }
             } catch (Exception e) {
                 failed.add(r.getId());
                 log.warn("报告 {} 检查项迁移失败：{}", r.getId(), e.getMessage());
