@@ -191,6 +191,8 @@ function newGridPage(type = 'grid6') {
 
 const model = reactive({
   id: null,
+  // 乐观锁版本号：载入时从服务端拿，保存时回传。别人先存过就会 1009 冲突。
+  version: null,
   sysCode: '',
   tplCode: '',
   titlePrefix: '',
@@ -315,6 +317,7 @@ async function loadReport(id) {
     const r = await reportGet(id)
     Object.assign(model, {
       id: r.id,
+      version: r.version ?? 0,
       sysCode: r.sysCode,
       tplCode: r.tplCode,
       titlePrefix: r.titlePrefix || '',
@@ -677,6 +680,8 @@ function onResize() {
 
 function buildPayload(status) {
   return {
+    // 回传打开时的版本号，后端据此发现「编辑期间别人保存过」
+    version: model.version,
     sysCode: model.sysCode,
     tplCode: model.tplCode,
     titlePrefix: model.titlePrefix,
@@ -725,14 +730,35 @@ async function save() {
     const payload = buildPayload(model.status)
     if (model.id) {
       await reportUpdate(model.id, payload)
+      // 后端每次成功 update 都会把 version +1，本地跟着走一步，
+      // 否则同一页面连存两次会被自己的旧版本号判成冲突
+      model.version = (model.version || 0) + 1
     } else {
       const id = await reportCreate(payload)
       model.id = id
+      model.version = 0
       router.replace(`/maintenance/reports/${id}`)
     }
     const photoCount = await syncPhotos()
     await saveProjectJson()
     ElMessage.success(`已保存：报告内容、项目文件，及 ${photoCount} 张照片`)
+  } catch (e) {
+    // 1009 = 乐观锁冲突：别人先保存了，本地这份没写进去。
+    // 必须让用户知道，否则会以为存上了。给「重新加载 / 保留本地」两个选择。
+    if (e && e.code === 1009) {
+      try {
+        await ElMessageBox.confirm(
+          '这份报告在你编辑期间已被他人修改。点「重新加载」会放弃本地改动、载入服务器上的最新版本；点「保留本地」则留在当前页面，你可以先把内容复制出去。',
+          '检测到冲突',
+          { type: 'warning', confirmButtonText: '重新加载', cancelButtonText: '保留本地' }
+        )
+        await loadReport(model.id)
+        ElMessage.success('已载入服务器上的最新版本')
+      } catch {
+        /* 用户选择保留本地内容，不做处理 */
+      }
+    }
+    // 其它错误拦截器已经弹过提示，这里不重复
   } finally {
     saving.value = false
   }

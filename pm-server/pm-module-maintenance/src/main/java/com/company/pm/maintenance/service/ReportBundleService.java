@@ -20,6 +20,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -108,6 +109,68 @@ public class ReportBundleService {
         return Files.isDirectory(dir) ? dir : null;
     }
 
+    /**
+     * 报告的业务年月变了，把整个报告包从旧 {@code {yyyy}/{MM}/} 搬到新目录。
+     *
+     * <p>只替换年月前缀，目录名（{@code R{id}_{设备编号}}）原样保留 —— 设备编号改动
+     * 不触发搬迁，避免「改个编号就搬一次文件」。
+     *
+     * <p>顺序是「先搬文件、再改 DB」。若随后的 {@code updateById} 因乐观锁冲突回滚，
+     * 文件已在新位置、DB 仍指旧位置；下次保存时本方法会走「旧目录不存在 → 只改 DB」
+     * 分支自愈，不会丢文件。
+     *
+     * @return 是否真的搬迁了（没有报告包目录、或年月未变时返回 false）
+     */
+    public boolean relocateForYearMonth(MntReport r, Integer year, Integer month) {
+        String cur = r.getBundlePath();
+        if (cur == null || cur.isBlank() || year == null || month == null) {
+            return false;
+        }
+        String dirName = cur.substring(cur.lastIndexOf('/') + 1);
+        String target = MODULE + "/" + BIZ + "/" + year + "/" + String.format("%02d", month) + "/" + dirName;
+        if (target.equals(cur)) {
+            return false;
+        }
+
+        Path oldDir = storage.resolve(cur);
+        Path newDir = storage.resolve(target);
+        if (Files.isDirectory(oldDir)) {
+            try {
+                Files.createDirectories(newDir);
+                try (var it = Files.list(oldDir)) {
+                    for (Path p : it.toList()) {
+                        Files.move(p, newDir.resolve(p.getFileName().toString()),
+                                StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+                Files.deleteIfExists(oldDir);
+                pruneEmptyParents(oldDir);
+            } catch (IOException e) {
+                throw new BizException("报告包迁移失败（" + cur + " → " + target + "）：" + e.getMessage());
+            }
+        }
+
+        // 绕开乐观锁直接改路径：这是「文件已经在哪」的事实同步，不该被业务版本号拦住
+        reportMapper.update(null, new LambdaUpdateWrapper<MntReport>()
+                .eq(MntReport::getId, r.getId())
+                .set(MntReport::getBundlePath, target));
+        r.setBundlePath(target);
+
+        String oldPrefix = cur + "/";
+        String newPrefix = target + "/";
+        List<MntReportPhoto> photos = photoMapper.selectList(new LambdaQueryWrapper<MntReportPhoto>()
+                .eq(MntReportPhoto::getReportId, r.getId()));
+        for (MntReportPhoto p : photos) {
+            String fp = p.getFilePath();
+            if (fp != null && fp.startsWith(oldPrefix)) {
+                p.setFilePath(newPrefix + fp.substring(oldPrefix.length()));
+                photoMapper.updateById(p);
+            }
+        }
+        log.info("报告包已按年月迁移 report={} {} → {}", r.getId(), cur, target);
+        return true;
+    }
+
     private String buildRelPath(MntReport r) {
         int year = r.getReportYear() == null ? LocalDateTime.now().getYear() : r.getReportYear();
         int month = r.getReportMonth() == null ? LocalDateTime.now().getMonthValue() : r.getReportMonth();
@@ -120,6 +183,25 @@ public class ReportBundleService {
         String base = "R" + r.getId();
         String devNo = safe(r.getDevNo(), 40);
         return devNo.isEmpty() ? base : base + "_" + devNo;
+    }
+
+    /**
+     * 搬走一份报告后，顺手清掉因此变空的 {yyyy}/{MM} 目录。
+     * 只往上走到 maintenance/report 为止，非空立即停手（同月还有其他报告时不能删）。
+     */
+    private void pruneEmptyParents(Path dir) {
+        Path root = storage.resolve(MODULE + "/" + BIZ);
+        Path p = dir.getParent();
+        while (p != null && !p.equals(root) && p.startsWith(root)) {
+            try {
+                Files.deleteIfExists(p);
+            } catch (java.nio.file.DirectoryNotEmptyException e) {
+                return;
+            } catch (IOException e) {
+                return;
+            }
+            p = p.getParent();
+        }
     }
 
     // ---------------------------------------------------------------- 照片

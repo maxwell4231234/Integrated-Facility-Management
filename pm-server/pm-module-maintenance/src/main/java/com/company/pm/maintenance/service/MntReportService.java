@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 维保报告：列表、详情、保存、删除、状态流转，以及从维保作业预填。
@@ -143,9 +144,30 @@ public class MntReportService {
             throw BizException.notFound("报告不存在或已删除");
         }
         boolean sysChanged = !r.getSysCode().equals(req.getSysCode()) || !r.getTplCode().equals(req.getTplCode());
+        // 年月变更要跟着搬报告包目录，否则按年月归档会错位（文件还在旧的 {yyyy}/{MM}/ 下）
+        boolean ymChanged = (req.getReportYear() != null && !Objects.equals(r.getReportYear(), req.getReportYear()))
+                || (req.getReportMonth() != null && !Objects.equals(r.getReportMonth(), req.getReportMonth()));
+
         applyTemplateSnapshot(r, req, sysChanged);
         fill(r, req);
-        reportMapper.updateById(r);
+
+        // 先搬文件、再写库：搬迁失败直接抛异常回滚，不会留下「库里是新年月、文件在旧目录」
+        if (ymChanged) {
+            bundleService.relocateForYearMonth(r, r.getReportYear(), r.getReportMonth());
+        }
+
+        // 用「前端打开时持有的版本」做条件更新。若不回传则沿用刚读到的版本（退化为无保护）。
+        // 关键点：不能用 selectById 刚拿到的 version 去比 —— 那样永远是同一份，冲突永远不触发。
+        if (req.getVersion() != null) {
+            r.setVersion(req.getVersion());
+        }
+
+        int rows = reportMapper.updateById(r);
+        if (rows == 0) {
+            // 乐观锁命中：别人先保存了，version 已变。绝不能静默覆盖，否则用户以为存上了、
+            // 实际内容被丢掉。抛 conflict（1009），前端据此提示「已被他人修改」。
+            throw BizException.conflict("这份报告已被他人修改，请刷新页面后重新编辑");
+        }
     }
 
     @Transactional
@@ -291,8 +313,13 @@ public class MntReportService {
 
     private void fill(MntReport r, ReportSaveRequest req) {
         r.setTitlePrefix(req.getTitlePrefix());
-        r.setReportYear(req.getReportYear());
-        r.setReportMonth(req.getReportMonth());
+        // 年月允许不传（局部保存场景）：不传就保持原值，别把已有报告的年月清空
+        if (req.getReportYear() != null) {
+            r.setReportYear(req.getReportYear());
+        }
+        if (req.getReportMonth() != null) {
+            r.setReportMonth(req.getReportMonth());
+        }
         if (req.getStatus() != null && !req.getStatus().isBlank()) {
             r.setStatus(req.getStatus());
         }

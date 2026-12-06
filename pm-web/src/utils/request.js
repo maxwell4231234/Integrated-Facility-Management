@@ -61,6 +61,13 @@ service.interceptors.response.use(
       redirectLogin()
       throw new Error(data.message)
     }
+    // 1009 冲突（乐观锁）：调用方可能要给用户「重新加载」的选项，所以带上 code 再抛
+    if (data.code === 1009) {
+      const e = new Error(data.message || '数据已被他人修改，请刷新后重试')
+      e.code = 1009
+      ElMessage.error(e.message)
+      throw e
+    }
     ElMessage.error(data.message || '请求失败')
     throw new Error(data.message || '请求失败')
   },

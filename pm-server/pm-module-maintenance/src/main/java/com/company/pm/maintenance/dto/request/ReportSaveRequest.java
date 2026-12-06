@@ -20,6 +20,13 @@ public class ReportSaveRequest {
     @NotBlank(message = "保养类别不能为空")
     private String tplCode;
 
+    /**
+     * 乐观锁版本号：前端打开报告时从详情接口拿到，保存时原样回传。
+     * 后端用它做条件更新（WHERE version=?），不一致说明期间有人保存过，返回 1009 冲突。
+     * 不传（老客户端）则退化为「不检查版本」，不会破坏兼容性。
+     */
+    private Integer version;
+
     @Size(max = 64)
     private String titlePrefix;
 
@@ -54,17 +61,19 @@ public class ReportSaveRequest {
     @Size(max = 64)
     private String worker;
 
-    @Size(max = 2000)
+    // 以下 6 个长文本字段在库里是 TEXT（约 16K 汉字），这里留 20000 只是防滥用，
+    // 不再是「数据库列宽的副本」。早前 DTO 上限是列宽的 2 倍导致 Data too long，已改列类型根治。
+    @Size(max = 20000)
     private String materials;
-    @Size(max = 2000)
+    @Size(max = 20000)
     private String testRun;
-    @Size(max = 1000)
+    @Size(max = 20000)
     private String remark;
-    @Size(max = 4000)
+    @Size(max = 20000)
     private String extraItems;
 
     /** 检查项快照，一项一行；新建时不传则按模板填 */
-    @Size(max = 4000)
+    @Size(max = 20000)
     private String itemsText;
 
     @Size(max = 64)
@@ -79,7 +88,7 @@ public class ReportSaveRequest {
     private String oppoReviewer;
     private LocalDate reviewDate;
 
-    @Size(max = 4000)
+    @Size(max = 20000)
     private String photoPages;
 
     private Long workId;

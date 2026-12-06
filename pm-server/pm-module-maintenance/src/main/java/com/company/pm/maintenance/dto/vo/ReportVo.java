@@ -13,6 +13,9 @@ public class ReportVo {
 
     private Long id;
 
+    /** 乐观锁版本号：前端编辑期间持有，保存时回传，用来发现「别人已经改过」 */
+    private Integer version;
+
     private String sysCode;
     private String sysName;
     private String tplCode;
