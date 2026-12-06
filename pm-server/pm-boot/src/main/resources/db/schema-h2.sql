@@ -946,3 +946,246 @@ CREATE TABLE IF NOT EXISTS mnt_report_photo (
 );
 CREATE INDEX IF NOT EXISTS idx_rpt_photo_report ON mnt_report_photo (report_id);
 CREATE INDEX IF NOT EXISTS idx_report_work ON mnt_report (work_id);
+
+-- ============================================================
+-- 仓库管理模块（inv_）—— 2026-12-06 新增
+-- 口径：库存流水是唯一真相，库存台账是派生聚合；单据只增不改，DONE 后只能红冲。
+-- 借用/领用不区分，仅作出库 biz_type 标签；货位可选，无货位按库房聚合。
+-- ============================================================
+
+-- 库房
+CREATE TABLE IF NOT EXISTS inv_warehouse (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code       VARCHAR(32)  NOT NULL,
+    name       VARCHAR(64)  NOT NULL,
+    manager    VARCHAR(64),
+    phone      VARCHAR(32),
+    address    VARCHAR(200),
+    remark     VARCHAR(500),
+    active     TINYINT DEFAULT 1,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_inv_wh_code UNIQUE (code),
+    CONSTRAINT uk_inv_wh_name UNIQUE (name)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_wh_active ON inv_warehouse (active);
+
+-- 货位（库房下，可选；code 在库内唯一）
+CREATE TABLE IF NOT EXISTS inv_location (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    warehouse_id BIGINT       NOT NULL,
+    code         VARCHAR(32)  NOT NULL,
+    name         VARCHAR(64),
+    sort_no      INT DEFAULT 1,
+    active       TINYINT DEFAULT 1,
+    created_by   BIGINT,
+    created_at   DATETIME,
+    updated_by   BIGINT,
+    updated_at   DATETIME,
+    deleted      TINYINT DEFAULT 0,
+    version      INT     DEFAULT 0,
+    CONSTRAINT uk_inv_loc_code UNIQUE (warehouse_id, code)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_loc_wh ON inv_location (warehouse_id);
+
+-- 物料分类（自关联树）
+CREATE TABLE IF NOT EXISTS inv_category (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    parent_id  BIGINT DEFAULT 0,
+    code       VARCHAR(32) NOT NULL,
+    name       VARCHAR(64) NOT NULL,
+    sort_no    INT DEFAULT 1,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_inv_cat_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_cat_parent ON inv_category (parent_id);
+
+-- 供应商
+CREATE TABLE IF NOT EXISTS inv_supplier (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code       VARCHAR(32)  NOT NULL,
+    name       VARCHAR(128) NOT NULL,
+    contact    VARCHAR(64),
+    phone      VARCHAR(32),
+    address    VARCHAR(200),
+    tax_no     VARCHAR(64),
+    remark     VARCHAR(500),
+    active     TINYINT DEFAULT 1,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_inv_sup_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_sup_active ON inv_supplier (active);
+
+-- 物料档案（一物一码）
+CREATE TABLE IF NOT EXISTS inv_material (
+    id                   BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code                 VARCHAR(32)  NOT NULL,
+    name                 VARCHAR(128) NOT NULL,
+    category_id          BIGINT,
+    kind                 VARCHAR(16) DEFAULT 'MATERIAL',
+    spec                 VARCHAR(128),
+    unit                 VARCHAR(16) DEFAULT '件',
+    ref_price            DECIMAL(12,2),
+    min_stock            DECIMAL(12,2) DEFAULT 0,
+    max_stock            DECIMAL(12,2),
+    shelf_life_days      INT,
+    default_warehouse_id BIGINT,
+    barcode              VARCHAR(64),
+    linked_module        VARCHAR(32),
+    linked_object_id     BIGINT,
+    remark               VARCHAR(500),
+    active               TINYINT DEFAULT 1,
+    created_by           BIGINT,
+    created_at           DATETIME,
+    updated_by           BIGINT,
+    updated_at           DATETIME,
+    deleted              TINYINT DEFAULT 0,
+    version              INT     DEFAULT 0,
+    CONSTRAINT uk_inv_mat_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_mat_kind ON inv_material (kind);
+CREATE INDEX IF NOT EXISTS idx_inv_mat_cat ON inv_material (category_id);
+
+-- 库存台账（派生聚合，qty 由流水回算，不直接手改）
+CREATE TABLE IF NOT EXISTS inv_stock (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    warehouse_id BIGINT        NOT NULL,
+    location_id  BIGINT,
+    material_id  BIGINT        NOT NULL,
+    qty          DECIMAL(12,2) DEFAULT 0,
+    last_in_at   DATETIME,
+    last_out_at  DATETIME,
+    created_by   BIGINT,
+    created_at   DATETIME,
+    updated_by   BIGINT,
+    updated_at   DATETIME,
+    deleted      TINYINT DEFAULT 0,
+    version      INT     DEFAULT 0,
+    CONSTRAINT uk_inv_stock UNIQUE (warehouse_id, location_id, material_id)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_stock_mat ON inv_stock (material_id);
+CREATE INDEX IF NOT EXISTS idx_inv_stock_wh ON inv_stock (warehouse_id);
+
+-- 出入库单（主表；只增不改，DONE 后只能红冲）
+CREATE TABLE IF NOT EXISTS inv_order (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    order_no         VARCHAR(32) NOT NULL,
+    type             VARCHAR(8)  NOT NULL,
+    biz_type         VARCHAR(16) NOT NULL,
+    warehouse_id     BIGINT      NOT NULL,
+    related_order_id BIGINT,
+    supplier_id      BIGINT,
+    operator_id      BIGINT,
+    occur_date       DATE        NOT NULL,
+    status           VARCHAR(8) DEFAULT 'DRAFT',
+    remark           VARCHAR(500),
+    created_by       BIGINT,
+    created_at       DATETIME,
+    updated_by       BIGINT,
+    updated_at       DATETIME,
+    deleted          TINYINT DEFAULT 0,
+    version          INT     DEFAULT 0,
+    CONSTRAINT uk_inv_order_no UNIQUE (order_no)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_order_wh ON inv_order (warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_inv_order_status ON inv_order (status);
+CREATE INDEX IF NOT EXISTS idx_inv_order_date ON inv_order (occur_date);
+
+-- 出入库明细行
+CREATE TABLE IF NOT EXISTS inv_order_item (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    order_id    BIGINT         NOT NULL,
+    material_id BIGINT         NOT NULL,
+    location_id BIGINT,
+    qty         DECIMAL(12,2)  NOT NULL,
+    ref_price   DECIMAL(12,2),
+    note        VARCHAR(200),
+    created_by  BIGINT,
+    created_at  DATETIME,
+    updated_by  BIGINT,
+    updated_at  DATETIME,
+    deleted     TINYINT DEFAULT 0,
+    version     INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_inv_order_item_ord ON inv_order_item (order_id);
+CREATE INDEX IF NOT EXISTS idx_inv_order_item_mat ON inv_order_item (material_id);
+
+-- 库存流水（唯一真相，只增不改）
+CREATE TABLE IF NOT EXISTS inv_stock_flow (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    material_id   BIGINT        NOT NULL,
+    warehouse_id  BIGINT        NOT NULL,
+    location_id   BIGINT,
+    direction     VARCHAR(8)    NOT NULL,
+    qty           DECIMAL(12,2) NOT NULL,
+    before_qty    DECIMAL(12,2) DEFAULT 0,
+    after_qty     DECIMAL(12,2) DEFAULT 0,
+    biz_type      VARCHAR(16)   NOT NULL,
+    order_id      BIGINT,
+    order_item_id BIGINT,
+    occur_date    DATE,
+    created_by    BIGINT,
+    created_at    DATETIME,
+    updated_by    BIGINT,
+    updated_at    DATETIME,
+    deleted       TINYINT DEFAULT 0,
+    version       INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_inv_flow_mat ON inv_stock_flow (material_id);
+CREATE INDEX IF NOT EXISTS idx_inv_flow_order ON inv_stock_flow (order_id);
+CREATE INDEX IF NOT EXISTS idx_inv_flow_date ON inv_stock_flow (occur_date);
+
+-- 盘点单
+CREATE TABLE IF NOT EXISTS inv_check (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    check_no     VARCHAR(32) NOT NULL,
+    warehouse_id BIGINT      NOT NULL,
+    scope        VARCHAR(8) DEFAULT 'ALL',
+    status       VARCHAR(8) DEFAULT 'DRAFT',
+    check_date   DATE        NOT NULL,
+    checker_id   BIGINT,
+    remark       VARCHAR(500),
+    created_by   BIGINT,
+    created_at   DATETIME,
+    updated_by   BIGINT,
+    updated_at   DATETIME,
+    deleted      TINYINT DEFAULT 0,
+    version      INT     DEFAULT 0,
+    CONSTRAINT uk_inv_check_no UNIQUE (check_no)
+);
+CREATE INDEX IF NOT EXISTS idx_inv_check_wh ON inv_check (warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_inv_check_status ON inv_check (status);
+
+-- 盘点明细
+CREATE TABLE IF NOT EXISTS inv_check_item (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    check_id    BIGINT         NOT NULL,
+    material_id BIGINT         NOT NULL,
+    location_id BIGINT,
+    book_qty    DECIMAL(12,2) DEFAULT 0,
+    actual_qty  DECIMAL(12,2),
+    diff_qty    DECIMAL(12,2) DEFAULT 0,
+    reason      VARCHAR(500),
+    created_by  BIGINT,
+    created_at  DATETIME,
+    updated_by  BIGINT,
+    updated_at  DATETIME,
+    deleted     TINYINT DEFAULT 0,
+    version     INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_inv_check_item_cid ON inv_check_item (check_id);
+CREATE INDEX IF NOT EXISTS idx_inv_check_item_mat ON inv_check_item (material_id);

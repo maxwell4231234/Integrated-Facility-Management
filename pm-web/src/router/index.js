@@ -110,6 +110,42 @@ const routes = [
         meta: { title: '排班基础资料', module: 'schedule', action: 'view' }
       },
       {
+        path: 'inventory/dashboard',
+        name: 'inventory-dashboard',
+        component: () => import('@/views/inventory/dashboard/index.vue'),
+        meta: { title: '仓库概览', module: 'inventory', action: 'view' }
+      },
+      {
+        path: 'inventory/material',
+        name: 'inventory-material',
+        component: () => import('@/views/inventory/material/index.vue'),
+        meta: { title: '物料档案', module: 'inventory', action: 'view' }
+      },
+      {
+        path: 'inventory/order',
+        name: 'inventory-order',
+        component: () => import('@/views/inventory/order/index.vue'),
+        meta: { title: '出入库单', module: 'inventory', action: 'view' }
+      },
+      {
+        path: 'inventory/stock',
+        name: 'inventory-stock',
+        component: () => import('@/views/inventory/stock/index.vue'),
+        meta: { title: '库存台账', module: 'inventory', action: 'view' }
+      },
+      {
+        path: 'inventory/check',
+        name: 'inventory-check',
+        component: () => import('@/views/inventory/check/index.vue'),
+        meta: { title: '盘点管理', module: 'inventory', action: 'view' }
+      },
+      {
+        path: 'inventory/base',
+        name: 'inventory-base',
+        component: () => import('@/views/inventory/base/index.vue'),
+        meta: { title: '仓库基础资料', module: 'inventory', action: 'view' }
+      },
+      {
         path: 'system/users',
         name: 'users',
         component: () => import('@/views/system/user/index.vue'),

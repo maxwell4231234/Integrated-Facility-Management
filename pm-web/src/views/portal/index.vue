@@ -198,6 +198,15 @@ const modules = [
     color: 'linear-gradient(135deg,#5b8c85,#3c645f)',
     enabled: true,
     path: '/doc/list'
+  },
+  {
+    code: 'inventory',
+    label: '仓库管理',
+    desc: '库房货位 → 物料档案 → 出入库 → 库存台账 → 盘点与预警',
+    icon: 'Box',
+    color: 'linear-gradient(135deg,#f39c12,#c8771f)',
+    enabled: true,
+    path: '/inventory/dashboard'
   }
 ]
 

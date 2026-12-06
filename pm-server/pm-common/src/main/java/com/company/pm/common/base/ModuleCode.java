@@ -13,6 +13,7 @@ public enum ModuleCode {
     SCHEDULE("schedule", "sch_", 6000, "排班管理"),
     DOC("doc", "doc_", 7000, "作业文件"),
     EQUIPMENT("equipment", "eqp_", 9000, "设备台账"),
+    INVENTORY("inventory", "inv_", 10000, "仓库管理"),
     SYSTEM("system", "sys_", 8000, "系统管理");
 
     private final String code;

@@ -53,10 +53,10 @@ public class DataSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
 
-    /** 七个业务模块，三档授权的授予维度 */
+    /** 八个业务模块，三档授权的授予维度 */
     private static final String[] BIZ_MODULES = {
             "maintenance", "training", "contract", "project",
-            "schedule", "doc", "equipment"
+            "schedule", "doc", "equipment", "inventory"
     };
 
     private final SysUserMapper userMapper;
@@ -212,6 +212,22 @@ public class DataSeeder implements ApplicationRunner {
         seedDict("prj_doc_category", new String[][]{
                 {"SCHEME", "施工方案"}, {"HIDDEN", "隐蔽验收记录"},
                 {"COMPLETION", "竣工资料"}, {"DRAWING", "施工图纸"}, {"OTHER", "其他资料"}
+        });
+
+        // 仓库管理字典
+        seedDict("inv_kind", new String[][]{
+                {"PART", "备件"}, {"MATERIAL", "物料"}, {"TOOL", "工具"}, {"CONSUMABLE", "耗材"}
+        });
+        seedDict("inv_order_in_type", new String[][]{
+                {"PURCHASE", "采购入库"}, {"RETURN", "退料入库"},
+                {"GAIN", "盘盈入库"}, {"OTHER_IN", "其他入库"}
+        });
+        seedDict("inv_order_out_type", new String[][]{
+                {"PICK", "领用出库"}, {"BORROW", "借用出库"}, {"SCRAP", "报损出库"},
+                {"LOSS", "盘亏出库"}, {"OTHER_OUT", "其他出库"}
+        });
+        seedDict("inv_order_status", new String[][]{
+                {"DRAFT", "草稿"}, {"DONE", "已过账"}, {"VOID", "已作废"}
         });
     }
 

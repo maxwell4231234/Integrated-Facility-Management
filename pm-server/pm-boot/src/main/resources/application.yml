@@ -51,6 +51,7 @@ app:
   jobs:
     monthly-generate-cron: "0 0 1 1 * ?"
     overdue-cron: "0 30 0 * * ?"
+    inventory-alert-cron: "0 40 0 * * ?"
     file-gc-cron: "0 0 3 1 * ?"
     cache-clean-cron: "0 30 3 ? * SUN"
   file-gc-protect-days: 7
