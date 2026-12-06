@@ -1,5 +1,6 @@
 package com.company.pm.maintenance.dto.request;
 
+import com.company.pm.maintenance.dto.ReportItem;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -7,6 +8,8 @@ import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 保存维保报告。字段与 A4 表单一一对应，照片不在其中（只存浏览器本地）。
@@ -72,9 +75,30 @@ public class ReportSaveRequest {
     @Size(max = 20000)
     private String extraItems;
 
-    /** 检查项快照，一项一行；新建时不传则按模板填 */
+    /**
+     * 检查项快照，一项一行；新建时不传则按模板填。
+     * <p>传了 {@link #items} 时本字段被忽略（由后端生成，只含模板项名称），
+     * 保留它只为旧前端与回滚后的旧界面能继续按原样提交。
+     */
     @Size(max = 20000)
     private String itemsText;
+
+    /**
+     * 结构化检查项（新前端传）。
+     *
+     * <p>与 {@link #itemsText} 的关系：<b>items 优先</b>。传了 items 就以它为准，
+     * 后端负责生成 items_text / extra_items 两个兼容视图；
+     * 只传 itemsText（旧前端 / 回滚后的界面）时，后端按「一行一项」反解成 items。
+     * 两者都不传则保持原值（新建时用模板兜底）。
+     */
+    private List<ReportItem> items;
+
+    /** 保养时间（结构化）。不传则按 careTime 文本解析；传 null 且 careTime 为空表示清空 */
+    private LocalDateTime careStartAt;
+    private LocalDateTime careEndAt;
+
+    /** 维保人 sys_user.id；手填外部人员时为空，姓名仍走 worker */
+    private Long workerId;
 
     @Size(max = 64)
     private String archiveDept;

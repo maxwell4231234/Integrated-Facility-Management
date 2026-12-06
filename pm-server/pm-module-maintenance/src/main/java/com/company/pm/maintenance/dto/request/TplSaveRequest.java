@@ -56,10 +56,11 @@ public class TplSaveRequest {
         @Size(max = 64, message = "类别名称最多 64 字")
         private String catName;
 
-        @Size(max = 4000)
+        // 库里已是 TEXT（约 16K 汉字），这里只防滥用，不再是列宽副本
+        @Size(max = 20000)
         private String items;
 
-        @Size(max = 2000)
+        @Size(max = 20000)
         private String materials;
 
         private Integer sortNo;

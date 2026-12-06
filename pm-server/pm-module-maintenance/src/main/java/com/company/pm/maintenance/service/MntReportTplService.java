@@ -8,6 +8,7 @@ import com.company.pm.maintenance.entity.MntReportTpl;
 import com.company.pm.maintenance.entity.MntReportTplCat;
 import com.company.pm.maintenance.mapper.MntReportTplCatMapper;
 import com.company.pm.maintenance.mapper.MntReportTplMapper;
+import com.company.pm.maintenance.support.ReportItemConverter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -171,6 +172,9 @@ public class MntReportTplService {
             c.setCatName(rc.getCatName().trim());
             c.setItems(nvl(rc.getItems()));
             c.setMaterials(nvl(rc.getMaterials()));
+            // 结构化视图跟着文本一起更新，否则模板改了检查项、items_json 还是旧的
+            c.setItemsJson(ReportItemConverter.toJson(
+                    ReportItemConverter.fromText(rc.getItems(), null)));
             c.setSortNo(rc.getSortNo() == null ? i : rc.getSortNo());
             if (isNew) {
                 catMapper.insert(c);
@@ -231,7 +235,10 @@ public class MntReportTplService {
                 cat.setTplId(t.getId());
                 cat.setCatCode(c.catCode());
                 cat.setCatName(c.catName());
-                cat.setItems(String.join("\n", c.items()));
+                String itemsText = String.join("\n", c.items());
+                cat.setItems(itemsText);
+                cat.setItemsJson(ReportItemConverter.toJson(
+                        ReportItemConverter.fromText(itemsText, null)));
                 cat.setMaterials(c.materials());
                 cat.setSortNo(j++);
                 catMapper.insert(cat);

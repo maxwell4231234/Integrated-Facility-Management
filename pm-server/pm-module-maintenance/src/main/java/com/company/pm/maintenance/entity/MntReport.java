@@ -1,5 +1,7 @@
 package com.company.pm.maintenance.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.company.pm.common.base.BaseEntity;
 import lombok.Data;
@@ -66,10 +68,19 @@ public class MntReport extends BaseEntity {
      */
     private String itemsJson;
 
-    /** 保养时间（结构化）。care_time 保留作为展示文本，解析不了的历史数据不能丢 */
+    /**
+     * 保养时间（结构化）。care_time 保留作为展示文本，解析不了的历史数据不能丢。
+     * <p>{@code IGNORED} 策略：默认的 NOT_NULL 会跳过 null 字段，导致「清空日期」存不进去。
+     */
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
     private LocalDateTime careStartAt;
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
     private LocalDateTime careEndAt;
-    /** 维保人 sys_user.id；外部维保单位人员为空，姓名仍在 worker 字段 */
+    /**
+     * 维保人 sys_user.id；外部维保单位人员为空，姓名仍在 worker 字段。
+     * <p>同样要允许被清空（改成手填外部人员时）。
+     */
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
     private Long workerId;
 
     private String archiveDept;

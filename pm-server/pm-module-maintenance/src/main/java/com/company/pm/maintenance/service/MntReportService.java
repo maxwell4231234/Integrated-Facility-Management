@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.company.pm.common.api.PageResult;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.maintenance.constant.MntConstants;
+import com.company.pm.maintenance.dto.ReportItem;
 import com.company.pm.maintenance.dto.query.ReportQuery;
 import com.company.pm.maintenance.dto.request.ReportSaveRequest;
 import com.company.pm.maintenance.dto.vo.ReportTplVo;
@@ -15,13 +16,14 @@ import com.company.pm.maintenance.entity.MntWork;
 import com.company.pm.maintenance.mapper.MntItemMapper;
 import com.company.pm.maintenance.mapper.MntReportMapper;
 import com.company.pm.maintenance.mapper.MntWorkMapper;
+import com.company.pm.maintenance.support.CareTimeParser;
+import com.company.pm.maintenance.support.ReportItemConverter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -258,6 +260,7 @@ public class MntReportService {
             out.put("careType", cat == null ? "" : cat.getCatName());
             out.put("materials", cat == null ? "" : cat.getMaterials());
             out.put("itemsText", cat == null ? "" : cat.getItems());
+            out.put("items", cat == null ? List.of() : ReportItemConverter.fromText(cat.getItems(), null));
         }
 
         // 保养时间：按计划日期生成「3.02」这种写法，落库前用户可改
@@ -331,16 +334,15 @@ public class MntReportService {
         r.setCareTime(req.getCareTime());
         r.setOwner(req.getOwner());
         r.setVendor(req.getVendor());
+        // 先按「旧姓名 vs 新姓名」判断维保人有没有换，再覆盖 worker，否则比较永远是相等
+        fillWorkerId(r, req);
         r.setWorker(req.getWorker());
         if (req.getMaterials() != null) {
             r.setMaterials(req.getMaterials());
         }
         r.setTestRun(req.getTestRun());
         r.setRemark(req.getRemark());
-        r.setExtraItems(req.getExtraItems());
-        if (req.getItemsText() != null && !req.getItemsText().isBlank()) {
-            r.setItemsText(req.getItemsText());
-        }
+        fillCareTime(r, req);
         r.setArchiveDept(req.getArchiveDept());
         r.setArchiveDate(req.getArchiveDate());
         r.setArchiver(req.getArchiver());
@@ -352,20 +354,86 @@ public class MntReportService {
         r.setWorkId(req.getWorkId());
         r.setItemId(req.getItemId());
         r.setEqpId(req.getEqpId());
+        resolveItems(r, req);
+    }
+
+    /**
+     * 检查项落库：以结构化 items 为真源，同时生成两个兼容视图。
+     *
+     * <p>优先级：{@code req.items} → {@code itemsText + extraItems}（旧前端）→ 库里已有的 json（局部保存）
+     * → 模板文本（新建兜底）。
+     *
+     * <p>双写为什么这么分：{@code items_text} 只放模板项、{@code extra_items} 只放补充项，
+     * 合起来才是全部。这样回滚到旧 jar 后，旧编辑器「模板项区 + 补充项区」与回滚前完全一致，
+     * 且旧编辑器保存时也按同样的拆分回传，读写闭环不会重复。
+     */
+    private void resolveItems(MntReport r, ReportSaveRequest req) {
+        List<ReportItem> items;
+        if (req.getItems() != null) {
+            try {
+                items = ReportItemConverter.normalize(req.getItems());
+            } catch (IllegalArgumentException e) {
+                throw BizException.param(e.getMessage());
+            }
+        } else if (hasText(req.getItemsText()) || hasText(req.getExtraItems())) {
+            items = ReportItemConverter.fromText(req.getItemsText(), req.getExtraItems());
+        } else if (hasText(r.getItemsJson())) {
+            items = ReportItemConverter.fromJson(r.getItemsJson());
+        } else {
+            items = ReportItemConverter.fromText(r.getItemsText(), null);
+        }
+        r.setItemsJson(ReportItemConverter.toJson(items));
+        r.setItemsText(ReportItemConverter.namesOf(items, ReportItem.SOURCE_TPL));
+        r.setExtraItems(ReportItemConverter.namesOf(items, ReportItem.SOURCE_EXTRA));
+    }
+
+    /**
+     * 保养时间：传了结构化时间就用它，否则按 care_time 文本解析。
+     * care_time 为 null（局部保存没带这个字段）时保持原值，不能被悄悄清掉。
+     */
+    private void fillCareTime(MntReport r, ReportSaveRequest req) {
+        if (req.getCareStartAt() != null) {
+            r.setCareStartAt(req.getCareStartAt());
+            r.setCareEndAt(req.getCareEndAt());
+            return;
+        }
+        if (req.getCareTime() != null) {
+            CareTimeParser.Range range = CareTimeParser.parse(req.getCareTime(), r.getReportYear());
+            r.setCareStartAt(range == null ? null : range.start());
+            r.setCareEndAt(range == null ? null : range.end());
+        }
+    }
+
+    /**
+     * 维保人 id：前端从人员列表里选中就传；只改了姓名没传 id，说明换了人，
+     * 旧的 id 已经不对应当前姓名，必须清掉，否则统计会把工单算到别人头上。
+     */
+    private void fillWorkerId(MntReport r, ReportSaveRequest req) {
+        if (req.getWorkerId() != null) {
+            r.setWorkerId(req.getWorkerId());
+        } else if (!Objects.equals(r.getWorker(), req.getWorker())) {
+            r.setWorkerId(null);
+        }
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
     }
 
     private ReportVo toVo(MntReport r) {
         ReportVo vo = new ReportVo();
         org.springframework.beans.BeanUtils.copyProperties(r, vo);
         vo.setStatusLabel(MntConstants.reportStatusLabel(r.getStatus()));
-        vo.setItems(splitLines(r.getItemsText()));
+        vo.setItems(itemsOf(r));
         return vo;
     }
 
-    private static List<String> splitLines(String text) {
-        if (text == null || text.isBlank()) {
-            return List.of();
+    /** 读检查项：json 坏了或迁移器还没跑过时退回文本视图，保证报告永远打得开 */
+    private static List<ReportItem> itemsOf(MntReport r) {
+        List<ReportItem> items = ReportItemConverter.fromJson(r.getItemsJson());
+        if (!items.isEmpty()) {
+            return items;
         }
-        return Arrays.stream(text.split("\\R")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        return ReportItemConverter.fromText(r.getItemsText(), r.getExtraItems());
     }
 }

@@ -1,5 +1,6 @@
 package com.company.pm.maintenance.dto.vo;
 
+import com.company.pm.maintenance.dto.ReportItem;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -45,9 +46,16 @@ public class ReportVo {
     private String materials;
     private String testRun;
     private String remark;
+    /** 补充检查项（只读兼容视图，由 items 里的 extra 项生成） */
     private String extraItems;
-    /** 检查项快照，一项一行 */
+    /** 检查项纯文本视图（只含模板项名称，一行一个），打印与旧版本读取用 */
     private String itemsText;
+
+    /** 保养时间（结构化）；careTime 是展示文本，两者由后端保持一致 */
+    private LocalDateTime careStartAt;
+    private LocalDateTime careEndAt;
+    /** 维保人 sys_user.id；外部人员为空 */
+    private Long workerId;
 
     private String archiveDept;
     private LocalDate archiveDate;
@@ -68,6 +76,6 @@ public class ReportVo {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
-    /** 当前模板的检查项（按模板实时取，保证模板改了报告跟着变） */
-    private List<String> items = new ArrayList<>();
+    /** 结构化检查项：填报与渲染的真源，照片通过 item.id 关联 */
+    private List<ReportItem> items = new ArrayList<>();
 }
