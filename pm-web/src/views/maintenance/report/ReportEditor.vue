@@ -118,7 +118,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import html2canvas from 'html2canvas'
 import {
   Picture,
   Printer,
@@ -137,7 +136,7 @@ import {
   bundleDeletePhoto,
   bundleFileBlob,
   bundleSaveJson,
-  bundleSavePdf
+  bundleGeneratePdf
 } from '@/api/report'
 import { assetGet } from '@/api/equipment'
 import fangsongUrl from '../../../assets/fonts/ZhuqueFangsong-Regular.woff2'
@@ -744,12 +743,11 @@ async function save() {
     const photoCount = await syncPhotos()
     await saveProjectJson()
 
-    // PDF 放在最后：此时报告已入库、照片已同步，页面就是最终形态
+    // PDF 放在最后：此时报告已入库、照片已同步，后端按最终数据渲染
     let pdfError = ''
     try {
       savingHint.value = '生成 PDF…'
-      const pdfBlob = await buildPdfBlob()
-      await bundleSavePdf(model.id, pdfBlob)
+      await generatePdf()
     } catch (e) {
       // PDF 失败不能回滚已保存的内容，也不能让用户误以为整份报告没存上
       pdfError = e?.message || String(e)
@@ -898,20 +896,7 @@ function onPvScroll() {
   }
 }
 
-// ---------------------------------------------------------------- 打印 / 导出 PDF
-
-/** 确保内置仿宋字体已加载。字体文件较大，首次可能仍在下载，截图前必须等它就绪 */
-async function ensureFontsLoaded() {
-  try {
-    await Promise.race([
-      document.fonts.load('16px "FangSong"'),
-      new Promise((resolve) => setTimeout(resolve, 3000))
-    ])
-    await document.fonts.ready
-  } catch {
-    /* 字体加载失败就退回系统字体，不阻断导出 */
-  }
-}
+// ---------------------------------------------------------------- 打印
 
 /** 纯打印：调起浏览器打印对话框，用户自己选「另存为 PDF」 */
 function printReport() {
@@ -927,55 +912,16 @@ function printReport() {
 }
 
 /**
- * 把当前页面渲染成 PDF（纯内存，不下载）。
+ * 生成 PDF —— 交给后端。
  *
- * 逐页 html2canvas 截图 → jsPDF 拼成 A4。保存时调用，结果直接传服务器报告包，
- * 所以「保存」之后在列表页就能直接查看这份 PDF。
+ * PDF 不再由浏览器渲染：前端渲染受浏览器版本、系统字体、缩放比例影响，
+ * 同一份报告在不同机器上导出的结果可能不一样。后端按报告数据渲染，
+ * 结果只取决于数据本身，谁在什么时候生成都一样。
+ *
+ * 这里只负责「按正确顺序触发」：报告入库 → 照片同步 → 项目 json → 生成 PDF。
  */
-async function buildPdfBlob() {
-  previewVisible.value = false
-  await nextTick()
-  // 确保内置仿宋字体加载完成再截图，否则 html2canvas 会回退到系统字体，
-  // 导致 PDF 里的字间距/字形和页面预览不一致
-  await ensureFontsLoaded()
-  stretchContainer(printRef.value?.root)
-  doStretch()
-  await nextTick()
-
-  const root = printRef.value?.root
-  const pages = root ? [...root.querySelectorAll('.page')] : []
-  if (!pages.length) {
-    throw new Error('没有可渲染的页面')
-  }
-
-  const { jsPDF } = await import('jspdf')
-  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
-  for (let i = 0; i < pages.length; i++) {
-    const canvas = await html2canvas(pages[i], {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-      logging: false,
-      // 打印容器平时固定在 left:-20000px 离屏。html2canvas 是在克隆文档里渲染，
-      // 在 onclone 里把它挪回正常流即可，真实页面不会闪一下。
-      onclone: (doc) => {
-        const c = doc.getElementById('wb-report-print')
-        if (c) {
-          c.style.position = 'static'
-          c.style.left = 'auto'
-          c.style.top = 'auto'
-          c.style.zIndex = 'auto'
-        }
-        doc.querySelectorAll('#wb-report-print .page').forEach((p) => {
-          p.style.margin = '0'
-          p.style.boxShadow = 'none'
-        })
-      }
-    })
-    if (i > 0) pdf.addPage()
-    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297)
-  }
-  return pdf.output('blob')
+async function generatePdf() {
+  await bundleGeneratePdf(model.id)
 }
 
 // ---------------------------------------------------------------- 生命周期

@@ -29,5 +29,17 @@
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!--
+          服务端 PDF 渲染：报告 PDF 由后端生成，不再依赖前端浏览器。
+          纯 Java（flying-saucer + PDFBox），无外部可执行文件、无系统依赖，
+          同一份数据在任何机器上渲染结果一致。
+          只支持 CSS 2.1 + 少量 CSS3：**不支持 flex / grid**，版式见 resources/report/report-print.css
+        -->
+        <dependency>
+            <groupId>com.openhtmltopdf</groupId>
+            <artifactId>openhtmltopdf-pdfbox</artifactId>
+            <version>1.0.10</version>
+        </dependency>
     </dependencies>
 </project>

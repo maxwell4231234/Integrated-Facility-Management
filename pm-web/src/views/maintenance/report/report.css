@@ -6,8 +6,11 @@
  * 尺寸与「工程运维维保报告生成器」原工具保持一致：A4 210×296mm。
  *
  * 内置仿宋字体（朱雀仿宋，SIL OFL 1.1 开源）由 ReportEditor.vue 用 JS 注入
- * @font-face，这里只声明 font-family 引用它。字体名统一叫 FangSong，
- * 预览和导出 PDF（html2canvas 同浏览器渲染）用同一个字体，字间距/字形一致。
+ * @font-face，这里只声明 font-family 引用它。预览与打印用同一个字体，字间距/字形一致。
+ *
+ * 注意：这份 CSS 只服务浏览器里的预览与打印。导出 PDF 由后端渲染，
+ * 版式实现在 pm-server 的 resources/report/report-print.css（openhtmltopdf 不支持
+ * flex/grid，那份是表格 + 绝对定位的等价实现）。改版式时两边要一起改。
  * ========================================================================== */
 
 .wb-rpt {

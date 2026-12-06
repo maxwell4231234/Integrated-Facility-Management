@@ -46,11 +46,12 @@ export const bundleSaveJson = (id, blob) => {
   fd.append('file', blob, 'report.json')
   return request.post(`/maintenance/reports/${id}/bundle/json`, fd)
 }
-export const bundleSavePdf = (id, blob) => {
-  const fd = new FormData()
-  fd.append('file', blob, 'report.pdf')
-  return request.post(`/maintenance/reports/${id}/bundle/pdf`, fd)
-}
+/**
+ * 生成报告 PDF（后端渲染并归档，无请求体）。
+ * PDF 由服务端按报告数据渲染，所以同一份报告在任何客户端生成的结果都一致。
+ * 调用前必须先把报告、照片、json 存好。
+ */
+export const bundleGeneratePdf = (id) => request.post(`/maintenance/reports/${id}/bundle/pdf`)
 
 // ---------- 设备模板 ----------
 export const tplList = () => request.get('/maintenance/report-templates')

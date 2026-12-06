@@ -5,18 +5,28 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.storage.FileStorageService;
 import com.company.pm.common.storage.UploadPolicy;
+import com.company.pm.maintenance.dto.ReportItem;
 import com.company.pm.maintenance.dto.vo.BundleFileVo;
 import com.company.pm.maintenance.dto.vo.ReportPhotoVo;
 import com.company.pm.maintenance.entity.MntReport;
 import com.company.pm.maintenance.entity.MntReportPhoto;
 import com.company.pm.maintenance.mapper.MntReportMapper;
 import com.company.pm.maintenance.mapper.MntReportPhotoMapper;
+import com.company.pm.maintenance.support.ReportHtmlBuilder;
+import com.company.pm.maintenance.support.ReportItemConverter;
+import com.company.pm.maintenance.support.ReportPdfRenderer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.DigestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,8 +37,11 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 维保报告包：一份报告一个目录，照片、项目 json、导出 pdf 全部放在里面。
@@ -315,13 +328,135 @@ public class ReportBundleService {
         return writeFixed(reportId, JSON_NAME, bytes);
     }
 
-    /** 导出 PDF 后存档：固定名 report.pdf，重复导出直接覆盖（更新替代） */
-    public String savePdf(Long reportId, byte[] bytes) {
-        if (bytes == null || bytes.length < 5
-                || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
-            throw BizException.param("上传内容不是有效的 PDF");
+    /**
+     * 生成报告 PDF 并归档：固定名 {@code report.pdf}，重复生成直接覆盖（更新替代）。
+     *
+     * <p>PDF <b>由后端渲染</b>，不再接收前端上传的字节。原因是前端渲染受浏览器版本、
+     * 字体、缩放比例影响，同一个人的同一份报告在不同机器上导出的结果可能不一样；
+     * 后端渲染只取决于数据本身，任何客户端、任何时间生成的结果都一致。
+     *
+     * <p>照片、检查项、版式全部从库里取，所以调用前必须先把报告和照片存好
+     * （前端保存顺序：入库 → 照片 → json → 本方法）。
+     */
+    public String generatePdf(Long reportId) {
+        MntReport r = requireReport(reportId);
+        List<ReportItem> items = itemsForPrint(r);
+        Map<String, ReportHtmlBuilder.Photo> photos = loadPhotosForPrint(reportId);
+
+        String html = ReportHtmlBuilder.build(r, items, photos);
+        byte[] pdf = ReportPdfRenderer.render(html);
+
+        log.info("报告 {} PDF 生成完成：{} 字节，检查项 {} 条，照片 {} 张",
+                reportId, pdf.length, items.size(), photos.size());
+        return writeFixed(reportId, PDF_NAME, pdf);
+    }
+
+    /**
+     * 取检查项：优先 items_json，解析不了退回文本视图。
+     * 与 {@code MntReportService.itemsOf} 同一套降级思路 —— 报告永远要能出 PDF。
+     */
+    private List<ReportItem> itemsForPrint(MntReport r) {
+        if (r.getItemsJson() != null && !r.getItemsJson().isBlank()) {
+            try {
+                List<ReportItem> items = ReportItemConverter.fromJson(r.getItemsJson());
+                if (!items.isEmpty()) {
+                    return items;
+                }
+            } catch (RuntimeException e) {
+                log.warn("报告 {} 的 items_json 解析失败，PDF 退回文本视图：{}", r.getId(), e.getMessage());
+            }
         }
-        return writeFixed(reportId, PDF_NAME, bytes);
+        return ReportItemConverter.fromText(r.getItemsText(), r.getExtraItems());
+    }
+
+    /** 读报告包里的照片，key = 页序号-格序号（都从 0 起），与前端 photos 的键一致 */
+    private Map<String, ReportHtmlBuilder.Photo> loadPhotosForPrint(Long reportId) {
+        List<MntReportPhoto> rows = photoMapper.selectList(new LambdaQueryWrapper<MntReportPhoto>()
+                .eq(MntReportPhoto::getReportId, reportId));
+        Map<String, ReportHtmlBuilder.Photo> out = new HashMap<>(rows.size() * 2);
+        for (MntReportPhoto p : rows) {
+            String where = "第 " + (p.getPageNo() + 1) + " 页第 " + (p.getSlotNo() + 1) + " 格";
+            try {
+                Path file = storage.resolve(p.getFilePath());
+                if (!Files.isRegularFile(file)) {
+                    log.warn("报告 {} {} 照片文件不存在，PDF 中留空：{}", reportId, where, p.getFilePath());
+                    continue;
+                }
+                ReportHtmlBuilder.Photo photo = toPrintPhoto(Files.readAllBytes(file), p);
+                if (photo != null) {
+                    out.put(p.getPageNo() + "-" + p.getSlotNo(), photo);
+                }
+            } catch (IOException | RuntimeException e) {
+                log.warn("报告 {} {} 照片读取失败，PDF 中留空：{}", reportId, where, e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 转成可嵌入 PDF 的图片。PDF 只认 JPEG / PNG，所以 gif / bmp / webp 一律转 PNG。
+     * 解不出来的（如缺少 WebP 解码器）返回 null，该格留空而不是让整份 PDF 失败。
+     */
+    private ReportHtmlBuilder.Photo toPrintPhoto(byte[] bytes, MntReportPhoto row) {
+        int[] size = imageSize(bytes);
+        if (size == null) {
+            log.warn("照片格式无法解码，PDF 中留空：{}", row.getFilePath());
+            return null;
+        }
+        String ext = extOf(row.getFilePath());
+        if ("jpg".equals(ext) || "jpeg".equals(ext)) {
+            return new ReportHtmlBuilder.Photo(bytes, "image/jpeg", size[0], size[1]);
+        }
+        if ("png".equals(ext)) {
+            return new ReportHtmlBuilder.Photo(bytes, "image/png", size[0], size[1]);
+        }
+        byte[] png = toPng(bytes);
+        return png == null ? null : new ReportHtmlBuilder.Photo(png, "image/png", size[0], size[1]);
+    }
+
+    /** 只读图片头拿宽高，不解码整张图（一页六张原图，全解码很吃内存） */
+    private static int[] imageSize(byte[] bytes) {
+        try (ImageInputStream iis = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            if (iis == null) {
+                return null;
+            }
+            Iterator<ImageReader> it = ImageIO.getImageReaders(iis);
+            if (!it.hasNext()) {
+                return null;
+            }
+            ImageReader reader = it.next();
+            try {
+                reader.setInput(iis, true, true);
+                int w = reader.getWidth(0);
+                int h = reader.getHeight(0);
+                return w > 0 && h > 0 ? new int[]{w, h} : null;
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static byte[] toPng(byte[] bytes) {
+        try {
+            BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
+            if (img == null) {
+                return null;
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream(bytes.length);
+            return ImageIO.write(img, "png", out) ? out.toByteArray() : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String extOf(String path) {
+        if (path == null) {
+            return "";
+        }
+        int i = path.lastIndexOf('.');
+        return i < 0 ? "" : path.substring(i + 1).toLowerCase(Locale.ROOT);
     }
 
     private String writeFixed(Long reportId, String fileName, byte[] bytes) {

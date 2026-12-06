@@ -1,0 +1,24 @@
+ZhuqueFangsong-Regular.ttf
+==========================
+
+朱雀仿宋（Zhuque Fangsong），technical preview 版本。
+
+许可：SIL Open Font License 1.1（OFL-1.1）
+版权：Copyright (c) Zhuque Fangsong Project Authors
+来源：https://github.com/TrionesType/zhuque
+
+用途：服务端生成维保报告 PDF 时嵌入的中文字体，与前端预览/打印
+（pm-web/src/assets/fonts/ZhuqueFangsong-Regular.woff2）是同一字体，
+保证「屏幕看到的」和「PDF 里的」字形、字距一致。
+
+本文件由 woff2 原文件用 fontTools 转换而来（仅去除 woff2 封装，字形未改动）：
+
+    python3 -c "
+    from fontTools.ttLib import TTFont
+    f = TTFont('ZhuqueFangsong-Regular.woff2'); f.flavor = None
+    f.save('ZhuqueFangsong-Regular.ttf')"
+
+PDF 渲染时按需子集化（只嵌入用到的字形），不会把 8.2MB 全量塞进每份 PDF。
+
+OFL 要求：本字体可随软件分发与嵌入文档，但不得单独售卖；修改后的衍生字体
+不得使用保留字体名（Reserved Font Name）。本项目未修改字形。

@@ -112,13 +112,20 @@ public class ReportBundleController {
         return R.ok(bundleService.saveJson(id, file.getBytes()));
     }
 
-    /** 导出的 PDF 存档 */
+    /**
+     * 生成报告 PDF 并归档。
+     *
+     * <p><b>没有请求体</b>：PDF 由后端渲染，前端不再上传文件。
+     * 这样同一份报告在任何客户端、任何时间生成的结果都一致，
+     * 不受浏览器版本 / 字体 / 缩放比例影响。
+     *
+     * <p>调用前必须先把报告和照片存好（前端保存顺序：入库 → 照片 → json → 本接口）。
+     */
     @PostMapping("/pdf")
     @RequirePermission(module = MntConstants.MODULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "save_pdf", target = "mnt_report")
-    public R<String> savePdf(@PathVariable Long id,
-                             @RequestPart("file") MultipartFile file) throws IOException {
-        return R.ok(bundleService.savePdf(id, file.getBytes()));
+    public R<String> generatePdf(@PathVariable Long id) {
+        return R.ok(bundleService.generatePdf(id));
     }
 
     // ---------------------------------------------------------------- 内部
