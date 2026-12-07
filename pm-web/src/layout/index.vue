@@ -58,6 +58,7 @@
             <span>合同管理</span>
           </template>
           <el-menu-item v-if="can('contract', 'view')" index="/contract/list">合同台账</el-menu-item>
+          <el-menu-item v-if="can('supplier', 'view')" index="/supplier/list">供应商管理</el-menu-item>
         </el-sub-menu>
 
         <el-sub-menu index="project">

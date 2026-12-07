@@ -494,6 +494,7 @@ CREATE TABLE IF NOT EXISTS ctr_contract (
     contract_no      VARCHAR(64)  NOT NULL,
     name             VARCHAR(200) NOT NULL,
     party_b          VARCHAR(200),
+    supplier_id      BIGINT,
     contract_type    VARCHAR(16)  DEFAULT 'SERVICE',
     sign_date        DATE,
     effective_start  DATE,
@@ -519,6 +520,9 @@ CREATE TABLE IF NOT EXISTS ctr_contract (
 CREATE INDEX IF NOT EXISTS idx_ctr_contract_status ON ctr_contract (status);
 CREATE INDEX IF NOT EXISTS idx_ctr_contract_end ON ctr_contract (effective_end);
 CREATE INDEX IF NOT EXISTS idx_ctr_contract_type ON ctr_contract (contract_type);
+-- 供应商模块引入：合同关联供应商（存量库补列，H2 支持 IF NOT EXISTS）
+ALTER TABLE ctr_contract ADD COLUMN IF NOT EXISTS supplier_id BIGINT;
+CREATE INDEX IF NOT EXISTS idx_ctr_sup ON ctr_contract (supplier_id);
 
 -- 合同 ↔ 维保项目关联
 CREATE TABLE IF NOT EXISTS ctr_item_rel (
@@ -1274,3 +1278,119 @@ CREATE TABLE IF NOT EXISTS tsk_progress (
     version    INT     DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_tsk_progress_task ON tsk_progress (task_id);
+
+-- ============================================================
+-- 供应商管理模块（sup_）
+-- ============================================================
+
+-- 供应商主档（一商一码）
+CREATE TABLE IF NOT EXISTS sup_supplier (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code           VARCHAR(32)  NOT NULL,
+    name           VARCHAR(128) NOT NULL,
+    short_name     VARCHAR(64),
+    credit_code    VARCHAR(32),
+    supplier_type  VARCHAR(16)  NOT NULL DEFAULT 'SERVICE',
+    status         VARCHAR(16)  NOT NULL DEFAULT 'PENDING',
+    level          VARCHAR(8),
+    contact        VARCHAR(64),
+    phone          VARCHAR(32),
+    email          VARCHAR(128),
+    address        VARCHAR(200),
+    tax_no         VARCHAR(64),
+    bank_name      VARCHAR(128),
+    bank_account   VARCHAR(64),
+    category_scope VARCHAR(500),
+    cooperate_start DATE,
+    enter_date     DATE,
+    active         TINYINT NOT NULL DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sup_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_sup_status ON sup_supplier (status);
+CREATE INDEX IF NOT EXISTS idx_sup_type ON sup_supplier (supplier_type);
+CREATE INDEX IF NOT EXISTS idx_sup_name ON sup_supplier (name);
+CREATE INDEX IF NOT EXISTS idx_sup_credit ON sup_supplier (credit_code);
+
+-- 资质证照
+CREATE TABLE IF NOT EXISTS sup_qualification (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    supplier_id BIGINT       NOT NULL,
+    qual_type   VARCHAR(32)  NOT NULL,
+    qual_name   VARCHAR(128) NOT NULL,
+    qual_no     VARCHAR(64),
+    issue_date  DATE,
+    expire_date DATE,
+    file_path   VARCHAR(300),
+    file_name   VARCHAR(200),
+    remark      VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_supq_sup ON sup_qualification (supplier_id);
+CREATE INDEX IF NOT EXISTS idx_supq_expire ON sup_qualification (expire_date);
+
+-- 联系人
+CREATE TABLE IF NOT EXISTS sup_contact (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    supplier_id BIGINT      NOT NULL,
+    name        VARCHAR(64) NOT NULL,
+    position    VARCHAR(64),
+    phone       VARCHAR(32),
+    email       VARCHAR(128),
+    is_primary  TINYINT     NOT NULL DEFAULT 0,
+    remark      VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_supc_sup_name UNIQUE (supplier_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_supc_sup ON sup_contact (supplier_id);
+
+-- 履约评价（按年度）
+CREATE TABLE IF NOT EXISTS sup_evaluation (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    supplier_id    BIGINT      NOT NULL,
+    period         VARCHAR(7)  NOT NULL,
+    score_quality  DECIMAL(5,2),
+    score_delivery DECIMAL(5,2),
+    score_service  DECIMAL(5,2),
+    score_price    DECIMAL(5,2),
+    total_score    DECIMAL(5,2),
+    grade          VARCHAR(4),
+    eval_date      DATE,
+    evaluator_id   BIGINT,
+    remark         VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_supe_sup_period UNIQUE (supplier_id, period)
+);
+
+-- 准入状态流转记录（只增不改，无软删除/乐观锁）
+CREATE TABLE IF NOT EXISTS sup_status_log (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    supplier_id BIGINT      NOT NULL,
+    from_status VARCHAR(16),
+    to_status   VARCHAR(16) NOT NULL,
+    reason      VARCHAR(500),
+    operator_id BIGINT,
+    created_at  DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_supsl_sup ON sup_status_log (supplier_id);

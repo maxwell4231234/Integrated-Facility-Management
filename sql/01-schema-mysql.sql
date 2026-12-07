@@ -495,6 +495,7 @@ CREATE TABLE IF NOT EXISTS ctr_contract (
   contract_no      VARCHAR(64)   NOT NULL COMMENT '合同编号，唯一',
   name             VARCHAR(200)  NOT NULL COMMENT '合同名称',
   party_b          VARCHAR(200)  DEFAULT NULL COMMENT '乙方（服务/施工单位）',
+  supplier_id      BIGINT        DEFAULT NULL COMMENT 'sup_supplier.id（可空，兼容历史合同）',
   contract_type    VARCHAR(16)   DEFAULT 'SERVICE' COMMENT '类型：SERVICE 服务 / ENGINEERING 工程 / PURCHASE 采购',
   sign_date        DATE          DEFAULT NULL COMMENT '签订日期',
   effective_start  DATE          DEFAULT NULL COMMENT '生效日期',
@@ -519,7 +520,8 @@ CREATE TABLE IF NOT EXISTS ctr_contract (
   UNIQUE KEY uk_ctr_contract_no (contract_no),
   KEY idx_ctr_contract_status (status),
   KEY idx_ctr_contract_end (effective_end),
-  KEY idx_ctr_contract_type (contract_type)
+  KEY idx_ctr_contract_type (contract_type),
+  KEY idx_ctr_sup (supplier_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '合同台账';
 
 -- 合同 ↔ 维保项目（委外维保）。一个项目同一时间只允许一份有效合同，由 Service 校验
@@ -1006,3 +1008,127 @@ CREATE TABLE IF NOT EXISTS tsk_progress (
   PRIMARY KEY (id),
   KEY idx_tsk_progress_task (task_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '工程任务进度记录';
+
+-- ============================================================
+-- 供应商管理模块（sup_）
+-- ============================================================
+
+-- ---------------- 供应商主档（一商一码） ----------------
+CREATE TABLE IF NOT EXISTS sup_supplier (
+  id             BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+  code           VARCHAR(32)   NOT NULL COMMENT '供应商编码 SUP-0001',
+  name           VARCHAR(128)  NOT NULL COMMENT '供应商全称',
+  short_name     VARCHAR(64)   DEFAULT NULL COMMENT '简称',
+  credit_code    VARCHAR(32)   DEFAULT NULL COMMENT '统一社会信用代码（非空时唯一，由业务校验）',
+  supplier_type  VARCHAR(16)   NOT NULL DEFAULT 'SERVICE'
+                 COMMENT 'SERVICE 服务 / ENGINEERING 工程 / MATERIAL 物资 / LEASE 租赁 / OTHER 其他',
+  status         VARCHAR(16)   NOT NULL DEFAULT 'PENDING'
+                 COMMENT 'PENDING 待准入 / QUALIFIED 合格 / SUSPENDED 暂停 / BLACKLIST 黑名单',
+  level          VARCHAR(8)    DEFAULT NULL COMMENT 'A/B/C/D，由最近年度评价回写',
+  contact        VARCHAR(64)   DEFAULT NULL COMMENT '主联系人（冗余）',
+  phone          VARCHAR(32)   DEFAULT NULL,
+  email          VARCHAR(128)  DEFAULT NULL,
+  address        VARCHAR(200)  DEFAULT NULL,
+  tax_no         VARCHAR(64)   DEFAULT NULL COMMENT '税号',
+  bank_name      VARCHAR(128)  DEFAULT NULL,
+  bank_account   VARCHAR(64)   DEFAULT NULL,
+  category_scope VARCHAR(500)  DEFAULT NULL COMMENT '品类范围（预留，本期只存不校验）',
+  cooperate_start DATE         DEFAULT NULL COMMENT '合作起始日',
+  enter_date     DATE          DEFAULT NULL COMMENT '准入日期',
+  active         TINYINT       NOT NULL DEFAULT 1,
+  remark         VARCHAR(500)  DEFAULT NULL,
+  created_by     BIGINT        DEFAULT NULL,
+  created_at     DATETIME      DEFAULT NULL,
+  updated_by     BIGINT        DEFAULT NULL,
+  updated_at     DATETIME      DEFAULT NULL,
+  deleted        TINYINT       DEFAULT 0,
+  version        INT           DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_sup_code (code),
+  KEY idx_sup_status (status),
+  KEY idx_sup_type (supplier_type),
+  KEY idx_sup_name (name),
+  KEY idx_sup_credit (credit_code)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '供应商主档';
+
+-- ---------------- 资质证照 ----------------
+CREATE TABLE IF NOT EXISTS sup_qualification (
+  id          BIGINT        NOT NULL AUTO_INCREMENT,
+  supplier_id BIGINT        NOT NULL COMMENT 'sup_supplier.id',
+  qual_type   VARCHAR(32)   NOT NULL
+              COMMENT 'BUSINESS_LICENSE 营业执照 / QUAL_CERT 资质证书 / SAFETY_CERT 安全生产许可证 / ISO 体系认证 / OTHER',
+  qual_name   VARCHAR(128)  NOT NULL COMMENT '证照名称',
+  qual_no     VARCHAR(64)   DEFAULT NULL COMMENT '证照编号',
+  issue_date  DATE          DEFAULT NULL,
+  expire_date DATE          DEFAULT NULL COMMENT 'NULL 视为长期有效',
+  file_path   VARCHAR(300)  DEFAULT NULL COMMENT '扫描件相对路径（attachment-root 下）',
+  file_name   VARCHAR(200)  DEFAULT NULL,
+  remark      VARCHAR(500)  DEFAULT NULL,
+  created_by  BIGINT        DEFAULT NULL,
+  created_at  DATETIME      DEFAULT NULL,
+  updated_by  BIGINT        DEFAULT NULL,
+  updated_at  DATETIME      DEFAULT NULL,
+  deleted     TINYINT       DEFAULT 0,
+  version     INT           DEFAULT 0,
+  PRIMARY KEY (id),
+  KEY idx_supq_sup (supplier_id),
+  KEY idx_supq_expire (expire_date)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '供应商资质证照';
+
+-- ---------------- 联系人 ----------------
+CREATE TABLE IF NOT EXISTS sup_contact (
+  id          BIGINT        NOT NULL AUTO_INCREMENT,
+  supplier_id BIGINT        NOT NULL,
+  name        VARCHAR(64)   NOT NULL,
+  position    VARCHAR(64)   DEFAULT NULL,
+  phone       VARCHAR(32)   DEFAULT NULL,
+  email       VARCHAR(128)  DEFAULT NULL,
+  is_primary  TINYINT       NOT NULL DEFAULT 0 COMMENT '1=主联系人，同一供应商下唯一',
+  remark      VARCHAR(500)  DEFAULT NULL,
+  created_by  BIGINT        DEFAULT NULL,
+  created_at  DATETIME      DEFAULT NULL,
+  updated_by  BIGINT        DEFAULT NULL,
+  updated_at  DATETIME      DEFAULT NULL,
+  deleted     TINYINT       DEFAULT 0,
+  version     INT           DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_supc_sup_name (supplier_id, name),
+  KEY idx_supc_sup (supplier_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '供应商联系人';
+
+-- ---------------- 履约评价（按年度） ----------------
+CREATE TABLE IF NOT EXISTS sup_evaluation (
+  id             BIGINT        NOT NULL AUTO_INCREMENT,
+  supplier_id    BIGINT        NOT NULL,
+  period         VARCHAR(7)    NOT NULL COMMENT 'YYYY',
+  score_quality  DECIMAL(5,2)  DEFAULT NULL COMMENT '质量 40%',
+  score_delivery DECIMAL(5,2)  DEFAULT NULL COMMENT '交付 30%',
+  score_service  DECIMAL(5,2)  DEFAULT NULL COMMENT '服务 20%',
+  score_price    DECIMAL(5,2)  DEFAULT NULL COMMENT '价格 10%',
+  total_score    DECIMAL(5,2)  DEFAULT NULL COMMENT '加权总分',
+  grade          VARCHAR(4)    DEFAULT NULL COMMENT 'A/B/C/D',
+  eval_date      DATE          DEFAULT NULL,
+  evaluator_id   BIGINT        DEFAULT NULL,
+  remark         VARCHAR(500)  DEFAULT NULL,
+  created_by     BIGINT        DEFAULT NULL,
+  created_at     DATETIME      DEFAULT NULL,
+  updated_by     BIGINT        DEFAULT NULL,
+  updated_at     DATETIME      DEFAULT NULL,
+  deleted        TINYINT       DEFAULT 0,
+  version        INT           DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_supe_sup_period (supplier_id, period)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '供应商履约评价';
+
+-- ---------------- 准入状态流转记录（只增不改） ----------------
+CREATE TABLE IF NOT EXISTS sup_status_log (
+  id          BIGINT        NOT NULL AUTO_INCREMENT,
+  supplier_id BIGINT        NOT NULL,
+  from_status VARCHAR(16)   DEFAULT NULL,
+  to_status   VARCHAR(16)   NOT NULL,
+  reason      VARCHAR(500)  DEFAULT NULL,
+  operator_id BIGINT        DEFAULT NULL,
+  created_at  DATETIME      DEFAULT NULL,
+  PRIMARY KEY (id),
+  KEY idx_supsl_sup (supplier_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '供应商准入状态流转记录';

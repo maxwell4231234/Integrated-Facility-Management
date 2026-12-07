@@ -86,6 +86,12 @@ const routes = [
         meta: { title: '合同台账', module: 'contract', action: 'view' }
       },
       {
+        path: 'supplier/list',
+        name: 'supplier-list',
+        component: () => import('@/views/supplier/index.vue'),
+        meta: { title: '供应商管理', module: 'supplier', action: 'view' }
+      },
+      {
         path: 'project/list',
         name: 'project-list',
         component: () => import('@/views/project/index.vue'),

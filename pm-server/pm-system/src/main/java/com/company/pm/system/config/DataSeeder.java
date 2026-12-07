@@ -53,10 +53,10 @@ public class DataSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
 
-    /** 九个业务模块，三档授权的授予维度 */
+    /** 十个业务模块，三档授权的授予维度 */
     private static final String[] BIZ_MODULES = {
             "maintenance", "training", "contract", "project",
-            "schedule", "doc", "equipment", "inventory", "task"
+            "schedule", "doc", "equipment", "inventory", "task", "supplier"
     };
 
     private final SysUserMapper userMapper;
@@ -244,6 +244,19 @@ public class DataSeeder implements ApplicationRunner {
         seedDict("tsk_deliverable_type", new String[][]{
                 {"REPORT", "报告"}, {"LIST", "清单"}, {"PHOTO", "照片"},
                 {"DRAWING", "图纸"}, {"DOC", "文档"}, {"OTHER", "其他"}
+        });
+        // 供应商字典
+        seedDict("sup_type", new String[][]{
+                {"SERVICE", "服务类"}, {"ENGINEERING", "工程类"}, {"MATERIAL", "物资类"},
+                {"LEASE", "租赁类"}, {"OTHER", "其他"}
+        });
+        seedDict("sup_status", new String[][]{
+                {"PENDING", "待准入"}, {"QUALIFIED", "合格"},
+                {"SUSPENDED", "暂停"}, {"BLACKLIST", "黑名单"}
+        });
+        seedDict("sup_qual_type", new String[][]{
+                {"BUSINESS_LICENSE", "营业执照"}, {"QUAL_CERT", "资质证书"},
+                {"SAFETY_CERT", "安全生产许可证"}, {"ISO", "体系认证"}, {"OTHER", "其他"}
         });
     }
 

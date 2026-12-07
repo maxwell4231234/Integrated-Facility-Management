@@ -15,6 +15,7 @@ public enum ModuleCode {
     EQUIPMENT("equipment", "eqp_", 9000, "设备台账"),
     INVENTORY("inventory", "inv_", 10000, "仓库管理"),
     TASK("task", "tsk_", 11000, "工程任务管理"),
+    SUPPLIER("supplier", "sup_", 12000, "供应商管理"),
     SYSTEM("system", "sys_", 8000, "系统管理");
 
     private final String code;
