@@ -22,7 +22,10 @@ release/
 Thumbs.db
 
 # ===== 工作区元数据 =====
-.workbuddy/
+# 只放行 memory（项目长期约定 + 每日工作记录），缓存/会话态一律不进仓库。
+# 注意：memory 里不要写口令、密钥、连接串密码——本仓库是公开的。
+.workbuddy/*
+!.workbuddy/memory/
 
 # ===== 日志 / 临时 =====
 *.log
