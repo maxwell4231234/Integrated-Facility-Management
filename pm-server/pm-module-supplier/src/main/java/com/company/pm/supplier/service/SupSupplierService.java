@@ -2,19 +2,27 @@ package com.company.pm.supplier.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.company.pm.common.api.ErrorCode;
 import com.company.pm.common.api.PageResult;
 import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.exception.BizException;
+import com.company.pm.common.manage.ManageAuthService;
+import com.company.pm.common.security.LoginUser;
+import com.company.pm.common.security.UserContext;
 import com.company.pm.common.seq.SeqService;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.supplier.constant.SupConstants;
 import com.company.pm.supplier.dto.query.SupplierQuery;
+import com.company.pm.supplier.dto.request.StatusChangeRequest;
 import com.company.pm.supplier.dto.request.SupplierSaveRequest;
+import com.company.pm.supplier.dto.vo.StatusLogVo;
 import com.company.pm.supplier.dto.vo.SupOption;
 import com.company.pm.supplier.dto.vo.SupplierVo;
 import com.company.pm.supplier.entity.SupQualification;
+import com.company.pm.supplier.entity.SupStatusLog;
 import com.company.pm.supplier.entity.SupSupplier;
 import com.company.pm.supplier.mapper.SupQualificationMapper;
+import com.company.pm.supplier.mapper.SupStatusLogMapper;
 import com.company.pm.supplier.mapper.SupSupplierMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -22,21 +30,25 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 供应商主档：查询（S1）+ CRUD 与编码生成（S2）。
- * 准入状态不在此处修改，只能走 S4 的 /status 接口。
+ * 供应商主档：查询（S1）+ CRUD 与编码生成（S2）+ 准入状态机与流转日志（S4）。
+ * 准入状态不在 CRUD 里修改，只能走 {@link #changeStatus}。
  */
 @Service
 public class SupSupplierService {
 
     private final SupSupplierMapper supplierMapper;
     private final SupQualificationMapper qualificationMapper;
+    private final SupStatusLogMapper statusLogMapper;
     private final SeqService seqService;
+    /** 解除黑名单是管理动作，需管理态；这里按「当前会话」判定 */
+    private final ManageAuthService manageAuthService;
     /**
      * 仅用于删除前的「是否有生效合同」校验。
      * supplier 模块不能依赖 contract 模块（否则与 contract → supplier 形成环），
@@ -46,11 +58,15 @@ public class SupSupplierService {
 
     public SupSupplierService(SupSupplierMapper supplierMapper,
                               SupQualificationMapper qualificationMapper,
+                              SupStatusLogMapper statusLogMapper,
                               SeqService seqService,
+                              ManageAuthService manageAuthService,
                               JdbcTemplate jdbcTemplate) {
         this.supplierMapper = supplierMapper;
         this.qualificationMapper = qualificationMapper;
+        this.statusLogMapper = statusLogMapper;
         this.seqService = seqService;
+        this.manageAuthService = manageAuthService;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -147,6 +163,95 @@ public class SupSupplierService {
                     "该供应商还有 " + activeContracts + " 份生效合同，不能删除，请先终止合同或改为暂停");
         }
         supplierMapper.deleteById(id);
+    }
+
+    // ---------------------------------------------------------------- 准入状态机（S4）
+
+    /**
+     * 准入状态流转。顺序很关键：先校验能不能转，再校验转了会不会出问题，最后才落库。
+     *
+     * <p>白名单见 {@link SupConstants#TRANSITIONS}；<b>PENDING 不能直接进黑名单</b>，
+     * 没准入过的供应商谈不上拉黑，直接删掉即可，这条也挡住了「新建即黑名单」的误操作。
+     */
+    @Transactional
+    public void changeStatus(Long id, StatusChangeRequest req) {
+        SupSupplier s = getEntity(id);
+        String from = s.getStatus();
+        String to = req == null || req.getToStatus() == null ? null : req.getToStatus().trim();
+        String reason = req == null || req.getReason() == null ? null : req.getReason().trim();
+
+        if (!SupConstants.isStatus(to)) {
+            throw BizException.param("目标状态不合法：" + to);
+        }
+        if (!StringUtils.hasText(reason)) {
+            throw BizException.param("状态变更必须填写原因");
+        }
+        if (reason.length() > 500) {
+            throw BizException.param("变更原因不能超过 500 字");
+        }
+        if (from.equals(to)) {
+            throw new BizException(SupConstants.ERR_BAD_TRANSITION,
+                    "供应商已处于「" + SupConstants.statusLabel(from) + "」状态，无需变更");
+        }
+        if (!SupConstants.canTransit(from, to)) {
+            throw new BizException(SupConstants.ERR_BAD_TRANSITION,
+                    "不允许从「" + SupConstants.statusLabel(from) + "」变更为「"
+                            + SupConstants.statusLabel(to) + "」");
+        }
+        // 准入前置：至少一张未过期的营业执照
+        if (SupConstants.STATUS_PENDING.equals(from) && SupConstants.STATUS_QUALIFIED.equals(to)) {
+            requireValidLicense(id);
+        }
+        // 黑名单解除属于管理动作，与「暂停 → 合格」区别对待
+        if (SupConstants.STATUS_BLACKLIST.equals(from) && SupConstants.STATUS_SUSPENDED.equals(to)) {
+            LoginUser user = UserContext.require();
+            if (!manageAuthService.isVerified(user)) {
+                throw new BizException(ErrorCode.MANAGE_PWD_REQUIRED, "解除黑名单需要管理密码验证");
+            }
+        }
+
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(s, 4000));
+        AuditContext.setTargetId(id);
+
+        s.setStatus(to);
+        // 准入日期只记「首次准入」，暂停后恢复不覆盖，否则合作起始时间会被改写
+        if (SupConstants.STATUS_QUALIFIED.equals(to) && s.getEnterDate() == null) {
+            s.setEnterDate(LocalDate.now());
+        }
+        supplierMapper.updateById(s);
+
+        SupStatusLog log = new SupStatusLog();
+        log.setSupplierId(id);
+        log.setFromStatus(from);
+        log.setToStatus(to);
+        log.setReason(reason);
+        log.setOperatorId(UserContext.userId());
+        log.setOperatorName(UserContext.realName());
+        log.setCreatedAt(LocalDateTime.now());
+        statusLogMapper.insert(log);
+    }
+
+    /** 流转历史，新的在前（前端时间线从上往下读） */
+    public List<StatusLogVo> listStatusLogs(Long id) {
+        getEntity(id);
+        return statusLogMapper.selectList(new LambdaQueryWrapper<SupStatusLog>()
+                        .eq(SupStatusLog::getSupplierId, id)
+                        .orderByDesc(SupStatusLog::getId))
+                .stream().map(StatusLogVo::of).collect(Collectors.toList());
+    }
+
+    /** 准入前置：营业执照必须存在且未过期（无到期日 = 长期有效） */
+    private void requireValidLicense(Long supplierId) {
+        LocalDate today = LocalDate.now();
+        Long valid = qualificationMapper.selectCount(new LambdaQueryWrapper<SupQualification>()
+                .eq(SupQualification::getSupplierId, supplierId)
+                .eq(SupQualification::getQualType, SupConstants.QUAL_BUSINESS_LICENSE)
+                .and(w -> w.isNull(SupQualification::getExpireDate)
+                        .or().ge(SupQualification::getExpireDate, today)));
+        if (valid == null || valid == 0) {
+            throw new BizException(SupConstants.ERR_NO_LICENSE,
+                    "准入前必须录入有效的营业执照（已过期或无记录都不行）");
+        }
     }
 
     /**

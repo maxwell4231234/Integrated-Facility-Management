@@ -60,9 +60,10 @@
       <el-table-column label="合作起始" width="110" align="center">
         <template #default="{ row }">{{ row.cooperateStart || '—' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="196" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="showDetail(row)">详情</el-button>
+          <el-button v-if="canAudit" link type="warning" @click="openStatus(row)">状态</el-button>
           <el-button v-if="canWrite" link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button v-if="canDelete" link type="danger" @click="remove(row)">删除</el-button>
         </template>
@@ -80,6 +81,10 @@
       <template v-if="current.id">
         <el-tabs v-model="detailTab">
           <el-tab-pane label="基本信息" name="base">
+            <div v-if="canAudit" class="tab-bar">
+              <span class="hint">准入状态只能在此流转，每次变更都会记下原因与操作人。</span>
+              <el-button type="warning" size="small" @click="openStatus(current)">变更准入状态</el-button>
+            </div>
             <el-descriptions :column="2" border size="small">
               <el-descriptions-item label="编码">{{ current.code }}</el-descriptions-item>
               <el-descriptions-item label="准入状态">
@@ -181,10 +186,65 @@
               </el-table-column>
             </el-table>
           </el-tab-pane>
+          <el-tab-pane :label="`状态流转 (${logs.length})`" name="log">
+            <div class="tab-bar">
+              <span class="hint">只增不改。谁在什么时候、因为什么改了准入状态，都在这儿。</span>
+            </div>
+            <el-timeline v-if="logs.length" class="log-line">
+              <el-timeline-item v-for="l in logs" :key="l.id" :timestamp="fmtTime(l.createdAt)"
+                                placement="top" :type="statusTag(l.toStatus)">
+                <div class="log-head">
+                  <el-tag size="small" :type="statusTag(l.fromStatus)">{{ l.fromStatusLabel }}</el-tag>
+                  <span class="arrow">→</span>
+                  <el-tag size="small" :type="statusTag(l.toStatus)">{{ l.toStatusLabel }}</el-tag>
+                  <span class="ct ml8">操作人：{{ l.operatorName || '—' }}</span>
+                </div>
+                <div class="log-reason">{{ l.reason || '未填写原因' }}</div>
+              </el-timeline-item>
+            </el-timeline>
+            <el-empty v-else description="暂无流转记录" />
+          </el-tab-pane>
         </el-tabs>
       </template>
       <el-empty v-else description="暂未选择供应商" />
     </el-drawer>
+
+    <!-- 准入状态流转 -->
+    <el-dialog v-model="statusVisible" title="变更准入状态" width="520px" destroy-on-close>
+      <div class="status-head">
+        <span class="ct">当前</span>
+        <el-tag size="small" :type="statusTag(statusTarget.status)">{{ statusTarget.statusLabel }}</el-tag>
+        <span class="ct" style="margin-left: 12px">{{ statusTarget.name }}</span>
+      </div>
+      <el-form :model="statusForm" label-width="88px">
+        <el-form-item label="变更为" required>
+          <el-select v-model="statusForm.toStatus" placeholder="请选择目标状态" style="width: 100%">
+            <el-option v-for="s in nextStatuses" :key="s" :label="statuses[s]" :value="s" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="变更原因" required>
+          <el-input v-model="statusForm.reason" type="textarea" :rows="3" maxlength="500"
+                    show-word-limit :placeholder="reasonHint" />
+        </el-form-item>
+      </el-form>
+      <div class="status-tip">
+        <div v-if="statusTarget.status === 'PENDING' && statusForm.toStatus === 'QUALIFIED'">
+          准入前需有<b>未过期</b>的营业执照，否则后端会直接拒绝（12005）。
+        </div>
+        <div v-if="statusTarget.status === 'BLACKLIST' && statusForm.toStatus === 'SUSPENDED'">
+          解除黑名单属于管理动作，提交时会要求输入<b>全局管理密码</b>。
+        </div>
+        <div v-if="statusTarget.status === 'QUALIFIED'">
+          暂停或拉黑不影响已签合同的履约，只影响新合同引用。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="statusVisible = false">取消</el-button>
+        <el-button type="primary" :loading="statusSaving" :disabled="!statusForm.toStatus" @click="submitStatus">
+          确认变更
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 主档表单 -->
     <el-dialog v-model="formVisible" :title="editId ? '编辑供应商' : '新增供应商'" width="720px" destroy-on-close>
@@ -351,13 +411,16 @@ import { Plus, Search, Upload } from '@element-plus/icons-vue'
 import {
   contactCreate, contactDelete, contactList, contactSetPrimary, contactUpdate,
   qualBlobUrl, qualCreate, qualDelete, qualDownload, qualList, qualUpdate, qualUpload,
-  supplierCheck, supplierCreate, supplierDelete, supplierGet, supplierPage, supplierUpdate
+  supplierChangeStatus, supplierCheck, supplierCreate, supplierDelete, supplierGet, supplierPage,
+  supplierStatusLogs, supplierUpdate
 } from '@/api/supplier'
 import { useUserStore } from '@/store/user'
 
 const userStore = useUserStore()
 const canWrite = computed(() => userStore.hasPerm('supplier', 'write'))
 const canDelete = computed(() => userStore.hasPerm('supplier', 'delete'))
+// 准入审批只给管理员：能录供应商不等于能批自己录的
+const canAudit = computed(() => userStore.hasPerm('supplier', 'audit'))
 
 // 字典与后端 SupConstants 保持一致；后续可切 dictStore
 const types = {
@@ -409,6 +472,77 @@ async function showDetail(row) {
   current.value = await supplierGet(row.id)
   loadQuals()
   loadContacts()
+  loadLogs()
+}
+
+// ---------------------------------------------------------------- 状态流转
+
+// 与后端 SupConstants.TRANSITIONS 保持一致。前端只是不给用户点错，
+// 真正的白名单校验在后端，两边不同步时以后端为准。
+const transitions = {
+  PENDING: ['QUALIFIED'],
+  QUALIFIED: ['SUSPENDED', 'BLACKLIST'],
+  SUSPENDED: ['QUALIFIED', 'BLACKLIST'],
+  BLACKLIST: ['SUSPENDED']
+}
+
+const statusVisible = ref(false)
+const statusSaving = ref(false)
+const statusTarget = ref({})
+const statusForm = reactive({ toStatus: null, reason: '' })
+const nextStatuses = computed(() => transitions[statusTarget.value.status] || [])
+
+const reasonHint = computed(() => ({
+  QUALIFIED: '例：营业执照、资质证书审核通过，准予准入',
+  SUSPENDED: '例：连续两次交付逾期，暂停新合同，待整改复查',
+  BLACKLIST: '例：提供虚假资质材料，列入黑名单'
+}[statusForm.toStatus] || '请填写本次状态变更的依据'))
+
+async function openStatus(row) {
+  statusTarget.value = row
+  statusForm.toStatus = null
+  statusForm.reason = ''
+  // 详情抽屉里点进来的只有 id，补齐展示需要的字段
+  if (!row.status && row.id) {
+    statusTarget.value = await supplierGet(row.id)
+  }
+  statusVisible.value = true
+}
+
+async function submitStatus() {
+  if (!statusForm.toStatus) return
+  if (!statusForm.reason || !statusForm.reason.trim()) {
+    ElMessage.warning('请填写变更原因')
+    return
+  }
+  statusSaving.value = true
+  try {
+    await supplierChangeStatus(statusTarget.value.id, {
+      toStatus: statusForm.toStatus,
+      reason: statusForm.reason.trim()
+    })
+    ElMessage.success(`已变更为「${statuses[statusForm.toStatus]}」`)
+    statusVisible.value = false
+    if (current.value.id === statusTarget.value.id) {
+      current.value = await supplierGet(current.value.id)
+      loadLogs()
+    }
+    load()
+  } finally {
+    statusSaving.value = false
+  }
+}
+
+const logs = ref([])
+
+async function loadLogs() {
+  if (!current.value.id) return
+  logs.value = (await supplierStatusLogs(current.value.id)) || []
+}
+
+function fmtTime(v) {
+  if (!v) return ''
+  return String(v).replace('T', ' ').slice(0, 16)
 }
 
 // ---------------------------------------------------------------- 资质证照
@@ -696,4 +830,10 @@ onMounted(load)
 .tab-bar .hint { color: #909399; font-size: 12px; flex: 1; }
 .tag-mini { margin-left: 6px; }
 .ml8 { margin-left: 8px; }
+.status-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.status-tip { color: #909399; font-size: 12px; line-height: 1.7; padding-left: 88px; }
+.log-line { padding-left: 2px; margin-top: 4px; }
+.log-head { display: flex; align-items: center; gap: 6px; }
+.log-head .arrow { color: #909399; }
+.log-reason { color: #606266; font-size: 13px; margin-top: 4px; }
 </style>

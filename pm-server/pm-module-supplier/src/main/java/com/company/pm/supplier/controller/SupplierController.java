@@ -7,7 +7,9 @@ import com.company.pm.common.api.PageResult;
 import com.company.pm.common.api.R;
 import com.company.pm.supplier.constant.SupConstants;
 import com.company.pm.supplier.dto.query.SupplierQuery;
+import com.company.pm.supplier.dto.request.StatusChangeRequest;
 import com.company.pm.supplier.dto.request.SupplierSaveRequest;
+import com.company.pm.supplier.dto.vo.StatusLogVo;
 import com.company.pm.supplier.dto.vo.SupOption;
 import com.company.pm.supplier.dto.vo.SupplierVo;
 import com.company.pm.supplier.service.SupSupplierService;
@@ -87,5 +89,24 @@ public class SupplierController {
     public R<Void> delete(@PathVariable Long id) {
         supplierService.delete(id);
         return R.ok();
+    }
+
+    /**
+     * 准入状态流转。用 audit 而不是 write：准入是主数据审批，
+     * 合同经办能录供应商但不能批自己录的，维护与审批分开。
+     */
+    @PostMapping("/{id}/status")
+    @RequirePermission(module = SupConstants.MODULE, action = "audit")
+    @AuditLog(module = SupConstants.MODULE, action = "status", target = "sup_supplier")
+    public R<Void> changeStatus(@PathVariable Long id, @RequestBody StatusChangeRequest req) {
+        supplierService.changeStatus(id, req);
+        return R.ok();
+    }
+
+    /** 流转历史，新的在前 */
+    @GetMapping("/{id}/status-logs")
+    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    public R<List<StatusLogVo>> statusLogs(@PathVariable Long id) {
+        return R.ok(supplierService.listStatusLogs(id));
     }
 }

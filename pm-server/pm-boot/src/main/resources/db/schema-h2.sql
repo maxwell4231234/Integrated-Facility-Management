@@ -1391,6 +1391,10 @@ CREATE TABLE IF NOT EXISTS sup_status_log (
     to_status   VARCHAR(16) NOT NULL,
     reason      VARCHAR(500),
     operator_id BIGINT,
+    operator_name VARCHAR(64),
     created_at  DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_supsl_sup ON sup_status_log (supplier_id);
+
+-- 已有开发库补列（H2 支持 ADD COLUMN IF NOT EXISTS，重复执行无副作用）
+ALTER TABLE sup_status_log ADD COLUMN IF NOT EXISTS operator_name VARCHAR(64);

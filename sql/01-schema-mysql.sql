@@ -1128,6 +1128,7 @@ CREATE TABLE IF NOT EXISTS sup_status_log (
   to_status   VARCHAR(16)   NOT NULL,
   reason      VARCHAR(500)  DEFAULT NULL,
   operator_id BIGINT        DEFAULT NULL,
+  operator_name VARCHAR(64) DEFAULT NULL COMMENT '操作人姓名快照',
   created_at  DATETIME      DEFAULT NULL,
   PRIMARY KEY (id),
   KEY idx_supsl_sup (supplier_id)

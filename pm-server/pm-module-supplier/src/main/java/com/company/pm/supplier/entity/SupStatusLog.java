@@ -22,5 +22,7 @@ public class SupStatusLog {
     private String toStatus;
     private String reason;
     private Long operatorId;
+    /** 操作人姓名快照（不跟随用户改名），与 sys_audit_log.user_name 一致的做法 */
+    private String operatorName;
     private LocalDateTime createdAt;
 }

@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS sup_status_log (
   to_status   VARCHAR(16)   NOT NULL,
   reason      VARCHAR(500)  DEFAULT NULL,
   operator_id BIGINT        DEFAULT NULL,
+  operator_name VARCHAR(64) DEFAULT NULL COMMENT '操作人姓名快照',
   created_at  DATETIME      DEFAULT NULL,
   PRIMARY KEY (id),
   KEY idx_supsl_sup (supplier_id)
@@ -145,6 +146,23 @@ END$$
 DELIMITER ;
 CALL pm_add_ctr_supplier_id();
 DROP PROCEDURE IF EXISTS pm_add_ctr_supplier_id;
+
+-- 日志表补「操作人姓名快照」；旧库该表已存在，CREATE TABLE IF NOT EXISTS 不会补列
+DROP PROCEDURE IF EXISTS pm_add_supsl_operator_name;
+DELIMITER $$
+CREATE PROCEDURE pm_add_supsl_operator_name()
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = 'sup_status_log'
+                   AND COLUMN_NAME = 'operator_name') THEN
+    ALTER TABLE sup_status_log
+      ADD COLUMN operator_name VARCHAR(64) DEFAULT NULL COMMENT '操作人姓名快照';
+  END IF;
+END$$
+DELIMITER ;
+CALL pm_add_supsl_operator_name();
+DROP PROCEDURE IF EXISTS pm_add_supsl_operator_name;
 
 -- ============================================================
 -- 数据迁移：inv_supplier -> sup_supplier
