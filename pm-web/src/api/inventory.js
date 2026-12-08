@@ -24,11 +24,10 @@ export const categoryUpdate = (id, data) => request.put(`/inventory/categories/$
 export const categoryDelete = (id) => request.delete(`/inventory/categories/${id}`)
 
 // ---------- 供应商 ----------
-export const supplierPage = (params) => request.get('/inventory/suppliers', { params })
+// 供应商已升格为独立主数据模块：新建/编辑/删除一律走 /api/supplier/suppliers（见 api/supplier.js）。
+// 这里只留「下拉选项」，因为出入库单和物料要在仓库上下文里选供应商；
+// 后端 /api/inventory/suppliers/all 现在直接读主档，只返回合格（QUALIFIED）的。
 export const supplierAll = () => request.get('/inventory/suppliers/all')
-export const supplierCreate = (data) => request.post('/inventory/suppliers', data)
-export const supplierUpdate = (id, data) => request.put(`/inventory/suppliers/${id}`, data)
-export const supplierDelete = (id) => request.delete(`/inventory/suppliers/${id}`)
 
 // ---------- 物料 ----------
 export const materialPage = (params) => request.get('/inventory/materials', { params })
