@@ -189,6 +189,21 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
 -- ============================================================
+-- 编码序列播种：sup_supplier_code
+-- 供应商编码由后端按 sys_seq 生成（SUP-0001 起），但迁移过来的存量已经把
+-- SUP-0001 这类编码占用了。不播种的话，新建第一条就撞 uk_sup_code，
+-- 接口直接 500（生产 1.2.2 上线后第一件事就是这个）。
+-- 取存量里最大的 SUP-NNNN 作为起点；已存在序列则只升不降，可重复执行。
+-- ============================================================
+INSERT INTO sys_seq (seq_key, seq_date, cur_val)
+SELECT 'sup_supplier_code', DATE '2020-01-01',
+       COALESCE(MAX(CAST(SUBSTRING(code, 5) AS UNSIGNED)), 0)
+  FROM sup_supplier
+ WHERE code REGEXP '^SUP-[0-9]+$'
+HAVING COUNT(*) > 0
+ON DUPLICATE KEY UPDATE cur_val = GREATEST(sys_seq.cur_val, VALUES(cur_val));
+
+-- ============================================================
 -- 迁移后校验（人工执行，三项都要通过）
 -- ============================================================
 -- ① 行数一致
