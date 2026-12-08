@@ -27,7 +27,7 @@ RELEASE_ROOT="$REPO_ROOT/release"
 JAVA_HOME="${JAVA_HOME:-$HOME/.toolchain/jdk-17.0.21.1+2}"
 MVN_BIN="${MVN_BIN:-$HOME/.local/toolchain/maven/bin/mvn}"
 # 本地默认离线（-o，快且不联网）；CI 里没有本地仓库缓存，把 MVN_FLAGS 设为空走在线
-MVN_FLAGS="${MVN_FLAGS:--o}"
+MVN_FLAGS="${MVN_FLAGS--o}"   # 注意是 ${VAR-默认值}，用 :- 的话空字符串也会回落成 -o
 
 BUMP=yes
 BUILD=yes
