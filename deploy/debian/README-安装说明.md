@@ -39,9 +39,13 @@ pm-portal-1.0.0/
 │   ├── index.html
 │   └── assets/
 ├── sql/
-│   ├── 01-schema-mysql.sql       建库脚本（MySQL 8.x）
-│   ├── 01-schema-mariadb.sql     建库脚本（MariaDB 10.6+ / Debian 13 自带）
-│   └── 02-migrate-schedule-demand.sql  排班模块增量脚本（一般无需执行）
+│   ├── 01-schema-mariadb.sql     基础结构（MariaDB 10.6+ / Debian 13 自带）—— 只有基础表
+│   ├── 01-schema-mysql.sql       基础结构（MySQL 8.x 外部实例用）
+│   ├── migrations.conf           ★ 增量脚本清单：装库和升级都按它执行，唯一权威
+│   ├── 08-file-storage.sql       文件存储（mnt_report_photo 等）
+│   ├── 11-inventory.sql          仓库管理建表
+│   ├── 12-task.sql               工程任务建表
+│   └── 13-supplier.sql           供应商管理建表 + inv_supplier 存量迁移
 ├── deploy/debian/
 │   ├── install.sh                一键安装（本文档第五章）
 │   ├── upgrade.sh                升级（含自动回滚）
@@ -232,8 +236,12 @@ sudo ./deploy/debian/install.sh --db mariadb --port 8080
 额外做的事：
 - `apt install mariadb-server mariadb-client`
 - `systemctl enable --now mariadb`
-- 导入 `sql/01-schema-mariadb.sql`（31 张表）
+- 导入 `sql/01-schema-mariadb.sql`（基础 42 张表），再按 `sql/migrations.conf`
+  顺序补跑增量脚本（文件存储 / 仓库 / 工程任务 / 供应商 …），最终 60 张表左右
 - 建库账号 `pm@localhost`，随机密码写入 `/etc/pm-portal/pm.env`
+
+> **别再只导 01-schema**：它只到维保报告模块为止，后加模块都在 `sql/NN-*.sql` 里。
+> 唯一权威清单是 `sql/migrations.conf`，`install.sh` 和 `upgrade.sh` 都读它。
 
 > 如果 MariaDB 里**已存在** `pm_portal` 库，脚本会跳过导入，避免覆盖生产数据。
 > 想强制重建：先 `mariadb -e "DROP DATABASE pm_portal"` 再重跑。
@@ -241,14 +249,22 @@ sudo ./deploy/debian/install.sh --db mariadb --port 8080
 ### 5.4 安装（已有 MySQL 8）
 
 ```bash
-# 先在 MySQL 实例上建库建表
+# 1) 在建好的库上导入基础结构
 mysql -h<host> -u<user> -p < sql/01-schema-mysql.sql
 
-# 再安装，指定连接信息（交互式写入 pm.env）
+# 2) 按清单补跑增量脚本（01-schema-mysql.sql 缺 inv_ 等表，必须补）
+cd sql && for f in $(grep -vE '^[[:space:]]*(#|$)' migrations.conf); do
+  mysql -h<host> -u<user> -p pm_portal < "$f"
+done
+
+# 3) 再安装，指定连接信息（交互式写入 pm.env）
 sudo ./deploy/debian/install.sh --db mysql --port 8080
 sudo vim /etc/pm-portal/pm.env     # 填 DB_HOST/DB_PORT/DB_USER/DB_PASSWORD
 sudo systemctl restart pm-server
 ```
+
+> 所有增量脚本都是幂等的（`IF NOT EXISTS` / 条件 ALTER / `NOT EXISTS` 去重），
+> 重复执行不会破坏存量数据，所以第 2 步多跑几遍也无妨。
 
 ### 5.5 常用参数
 

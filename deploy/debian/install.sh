@@ -416,17 +416,48 @@ case "$DB_MODE" in
         mariadb < "$SQL_FILE" || die "建库失败，检查 $SQL_FILE"
         ok "已导入 $SQL_FILE（$(grep -c '^CREATE TABLE' "$SQL_FILE") 张表）"
       fi
-      # 01-schema-mariadb.sql 只到维保报告模块为止；仓库管理（11）和工程任务（12）
-      # 是后加的增量脚本，必须补跑，否则新模块启动后查表即报错。
-      # 两个脚本全是 CREATE TABLE IF NOT EXISTS，库已存在时跑也是安全的。
+      # 01-schema-mariadb.sql 只到维保报告模块为止；仓库管理（11）、工程任务（12）、
+      # 供应商管理（13）、文件存储（08）等后加模块都在增量脚本里，必须补跑，
+      # 否则新模块启动后查表即报「table doesn't exist」。
+      # 跑哪些由 sql/migrations.conf 决定 —— 与 upgrade.sh 共用同一份清单，
+      # 以前两边各写一遍，结果装库漏了 08 的 mnt_report_photo、升级漏了 11/12/13。
+      # 清单内脚本全部幂等，库已存在时跑也安全。
       SQL_SRC_DIR="$APP_DIR/sql"
       [ -d "$SQL_SRC_DIR" ] || SQL_SRC_DIR="$BUNDLE_DIR/sql"
-      shopt -s nullglob
-      for f in "$SQL_SRC_DIR"/11-*.sql "$SQL_SRC_DIR"/12-*.sql; do
-        mariadb pm_portal < "$f" || die "增量脚本执行失败：$f"
-        ok "已补跑增量 $(basename "$f")"
+      MIG_LIST="$SQL_SRC_DIR/migrations.conf"
+      if [ -f "$MIG_LIST" ]; then
+        while IFS= read -r _m <&3; do
+          _m="${_m%%#*}"
+          _m="$(printf '%s' "$_m" | tr -d ' \t\r')"
+          [ -n "$_m" ] || continue
+          if [ ! -f "$SQL_SRC_DIR/$_m" ]; then
+            warn "migrations.conf 里登记了 $_m，但包内没有这个文件（打包是否漏拷）"
+            continue
+          fi
+          mariadb pm_portal < "$SQL_SRC_DIR/$_m" || die "增量脚本执行失败：$_m"
+          ok "已补跑增量 $_m"
+        done 3< "$MIG_LIST"
+      else
+        warn "包内缺 sql/migrations.conf，按编号兜底补跑 11 起的模块增量脚本"
+        shopt -s nullglob
+        for f in "$SQL_SRC_DIR"/1[1-9]-*.sql; do
+          mariadb pm_portal < "$f" || die "增量脚本执行失败：$(basename "$f")"
+          ok "已补跑增量 $(basename "$f")"
+        done
+        shopt -u nullglob
+      fi
+      # 装完对账：各模块表前缀必须都在，缺一个就说明增量链断了（这个检查是被漏表坑出来的）
+      _all="$(mariadb -N -B pm_portal -e \
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='pm_portal'" 2>/dev/null || echo 0)"
+      ok "库 pm_portal 共 ${_all} 张表"
+      for _p in inv_ tsk_ sup_; do
+        _n="$(mariadb -N -B pm_portal -e \
+          "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='pm_portal' AND table_name LIKE '${_p}%'" \
+          2>/dev/null || echo 0)"
+        if [ "${_n:-0}" -eq 0 ]; then
+          warn "库内没有 ${_p}* 表 —— 增量脚本没跑全，对应模块打开会报 table doesn't exist"
+        fi
       done
-      shopt -u nullglob
       PASS_IN_ENV="$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d= -f2- || true)"
       if [ -n "${PASS_IN_ENV:-}" ]; then
         mariadb -e "CREATE USER IF NOT EXISTS 'pm'@'localhost' IDENTIFIED BY '$PASS_IN_ENV';
@@ -440,6 +471,9 @@ case "$DB_MODE" in
     warn "MySQL 8 需要外部实例：Debian 13 官方源里没有 MySQL 8（只有 MariaDB）"
     say "         请确认 $ENV_FILE 中 DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD 正确"
     say "         并在该实例上手工导入：mysql -h<host> -u<user> -p < $APP_DIR/sql/01-schema-mysql.sql"
+    say "         ⚠️ 01-schema-mysql.sql 不含仓库表（inv_）和部分增量表，必须再按清单补跑："
+    say "            cd $APP_DIR/sql && for f in \$(grep -vE '^[[:space:]]*(#|\$)' migrations.conf); do"
+    say "              mysql -h<host> -u<user> -p pm_portal < \$f; done"
     say "         导入完再执行：sudo systemctl restart pm-server"
     ;;
 esac

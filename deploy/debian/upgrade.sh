@@ -10,7 +10,7 @@
 #   做的事：
 #     1. 检查（安装包完整、版本不同、磁盘够、包内 jar 可读）
 #     2. 备份当前 jar / web / VERSION（服务运行中即可）
-#     3. 停服务 → 快照数据库（此刻才一致）→ 执行 sql/02,07,08,09,10,11,12 增量
+#     3. 停服务 → 快照数据库（此刻才一致）→ 执行 sql/02,07,08,09,10,11,12,13 增量
 #     4. 替换 jar 与 web，同步 sql/ 与 deploy/，保留 pm.env 不动
 #     5. 启动并轮询 /api/health；90 秒不通自动回滚（连数据库一起回）
 #
@@ -212,15 +212,33 @@ fi
 
 # 结构增量：H2 由程序启动时对齐，MySQL/MariaDB 才需要执行
 shopt -s nullglob
-# 02-* 结构增量、07-* 数据范围、08-* 文件存储、09-* 长文本列、10-* 报告结构化、
-# 11-* 仓库管理建表、12-* 工程任务建表，都是 MySQL/MariaDB 方言，H2 靠程序启动对齐。
-# 11/12 全是 CREATE TABLE IF NOT EXISTS，可重复执行，老库补表不会动存量数据。
-MIGRATIONS=("$SRC"/sql/02-*.sql "$SRC"/sql/07-*.sql "$SRC"/sql/08-*.sql "$SRC"/sql/09-*.sql
-            "$SRC"/sql/10-*.sql "$SRC"/sql/11-*.sql "$SRC"/sql/12-*.sql)
 PERM_MIGRATIONS=("$SRC"/sql/06-*.sql)
 shopt -u nullglob
+
+# 跑哪些增量脚本，以 sql/migrations.conf 为唯一来源（与 install.sh 共用同一份清单）。
+# 以前这份清单在两个脚本里各写一遍，结果升级漏 11/12、装库漏 08 —— 现在只有一份。
+MIGRATIONS=()
+MIG_LIST="$SRC/sql/migrations.conf"
+if [ -f "$MIG_LIST" ]; then
+  while IFS= read -r _m <&3; do
+    _m="${_m%%#*}"
+    _m="$(printf '%s' "$_m" | tr -d ' \t\r')"
+    [ -n "$_m" ] || continue
+    if [ -f "$SRC/sql/$_m" ]; then
+      MIGRATIONS+=("$SRC/sql/$_m")
+    else
+      warn "migrations.conf 里登记了 $_m，但包内没有这个文件（请检查打包是否漏拷）"
+    fi
+  done 3< "$MIG_LIST"
+else
+  warn "包内缺 sql/migrations.conf，退回按编号扫 11 起的模块增量脚本"
+  shopt -s nullglob
+  MIGRATIONS=("$SRC"/sql/1[1-9]-*.sql)
+  shopt -u nullglob
+fi
+
 if [ ${#MIGRATIONS[@]} -eq 0 ]; then
-  ok "包内无 sql/02-*.sql / 07-*.sql / 08-*.sql / 09-*.sql / 10-*.sql / 11-*.sql / 12-*.sql，无结构变更"
+  ok "无结构增量脚本（migrations.conf 为空或未随包携带），跳过建表"
 elif [ "$PROFILE" = "prod-h2" ]; then
   warn "H2 库结构由程序启动时自动对齐，跳过 ${#MIGRATIONS[@]} 个结构增量脚本"
   warn "若升级说明要求手工执行，请按说明操作"

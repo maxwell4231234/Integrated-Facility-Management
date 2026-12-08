@@ -4,11 +4,17 @@
 -- 约定：单库；表前缀分模块 sys_ / mnt_ / trn_ / ctr_ / prj_ / sch_ / doc_
 --       公共字段 id / created_by / created_at / updated_by / updated_at / deleted / version
 --
--- ⚠️ 本文件只到维保报告模块为止。仓库管理（inv_）和工程任务（tsk_）是后加的，
---    分别在 11-inventory.sql 和 12-task.sql 里，建库后必须补跑：
---        sudo mariadb pm_portal < 11-inventory.sql
---        sudo mariadb pm_portal < 12-task.sql
---    用 deploy/debian/install.sh 装会自动补跑，手工导入别漏这两步。
+-- ⚠️ 本文件**只是基础结构**，不是完整的库。后加模块的表都在
+--    sql/NN-*.sql 增量脚本里（08 文件存储、11 仓库、12 工程任务、13 供应商 …）。
+--    完整清单只有一个来源：sql/migrations.conf，顺序即执行顺序。
+--
+--    手工建库的正确姿势（别只导这一个文件，会缺表）：
+--        sudo mariadb < 01-schema-mariadb.sql
+--        while read -r f; do
+--          case "$f" in ''|'#'*) continue;; esac
+--          sudo mariadb pm_portal < "sql/$f"
+--        done < sql/migrations.conf
+--    或者直接用 deploy/debian/install.sh 装，它会自动补跑清单里的全部脚本。
 -- =====================================================================
 
 CREATE DATABASE IF NOT EXISTS pm_portal DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
