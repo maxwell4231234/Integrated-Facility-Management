@@ -98,12 +98,15 @@ else
     "$BODY" "$(basename "$PKG")" "$(basename "$SUM")")"
 fi
 
-# 构建来源：同一个版本号被重新发布时（每次 push 都会更新），要能看出包来自哪个提交
+# 构建来源：同一个版本号被重新发布时（每次 push 都会更新），要能看出包来自哪个提交。
+# 单独存成 PROV，更新已有 release 时用它替换掉旧的构建块（而不是反复追加）。
+PROV=""
 if [ -n "${GITHUB_SHA:-}" ]; then
-  BODY="$(printf '%s\n\n---\n构建：commit `%s`' "$BODY" "$(printf '%s' "$GITHUB_SHA" | cut -c1-7)")"
+  PROV="$(printf '\n\n---\n构建：commit `%s`' "$(printf '%s' "$GITHUB_SHA" | cut -c1-7)")"
   [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ] && \
-    BODY="$(printf '%s（[workflow run](%s/%s/actions/runs/%s)）' "$BODY" "$GITHUB_SERVER_URL" "${GITHUB_REPOSITORY:-}" "$GITHUB_RUN_ID")"
+    PROV="$(printf '%s（[workflow run](%s/%s/actions/runs/%s)）' "$PROV" "$GITHUB_SERVER_URL" "${GITHUB_REPOSITORY:-}" "$GITHUB_RUN_ID")"
 fi
+BODY="${BODY}${PROV}"
 
 auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
 
@@ -128,6 +131,23 @@ elif [ "$code" = "422" ]; then
   HTML="$(printf '%s' "$rel" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("html_url",""))')"
   [ -n "$REL_ID" ] || { echo "创建 release 失败（422），且取不到已有 release：$json" >&2; exit 1; }
   echo "release 已存在（id=$REL_ID），复用并补传附件"
+
+  # 正文：保留已有说明（可能是人工精修的发布说明），只把旧的「构建：…」块换成这次的
+  if [ -n "$PROV" ]; then
+    old_body="$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("body") or "")')"
+    new_body="$(printf '%s' "$old_body" | python3 -c '
+import sys, re
+s = sys.stdin.read()
+s = re.sub(r"\n\n---\n构建：.*$", "", s, flags=re.S)
+sys.stdout.write(s.rstrip())' )"
+    new_body="${new_body}${PROV}"
+    if [ "$new_body" != "$old_body" ]; then
+      bjson="$(printf '%s' "$new_body" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')"
+      curl -sS -X PATCH "${auth[@]}" -H 'Content-Type: application/json' \
+        -d "{\"body\":$bjson}" "$API/releases/$REL_ID" >/dev/null
+      echo "  已刷新正文的构建信息"
+    fi
+  fi
 else
   echo "创建 release 失败：HTTP $code" >&2
   printf '%s\n' "$json" | head -20 >&2
