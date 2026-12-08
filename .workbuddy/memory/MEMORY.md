@@ -58,6 +58,20 @@ ssh user@host 'tar -xzf /tmp/pm-portal-<ver>.tar.gz -C /tmp && \
 > 自检脚本已抽成 `tools/check-migrations.sh`（打包/pre-push/CI 三处共用同一份），
 > 另有 `.github/workflows/check-migrations.yml` 兜住纯开发机。
 
+## Releases 自动发布（2026-12-08）
+
+**push 到 `main` 就自动出 Release**：`.github/workflows/release.yml`
+→ 迁移自检 → `npm ci` → `mvn package` → `npm run build` → 打 tar.gz
+→ 建/更新 `v<VERSION>` 的 release 并传 `.tar.gz` + `.sha256`。
+
+- 版本号来自 `VERSION`，**只有发布机 bump**；同版本重发会替换附件，正文末尾「构建：commit xxx」跟着更新
+- 用 `secrets.GITHUB_TOKEN`，**不需要个人 PAT**；`tools/publish-release.sh` 只是手工兜底
+- `paths-ignore` 跳过纯文档改动；`concurrency` 取消中间构建
+- **CI 包与本机包 sha 必然不同**（时间戳、Build-Jdk）→ 要部署就从 Release 下包，用 Release 里的 `.sha256`
+
+> CI 踩过的坑：`${MVN_FLAGS:--o}` 用 `:-` 时空字符串也会回落成 `-o`，导致 CI 离线构建失败。
+> 覆盖变量要写 `${VAR-默认值}`（只在未定义时取默认）。
+
 ## 构建命令
 
 ```bash
