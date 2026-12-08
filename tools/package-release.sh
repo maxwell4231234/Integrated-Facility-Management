@@ -26,6 +26,8 @@ RELEASE_ROOT="$REPO_ROOT/release"
 
 JAVA_HOME="${JAVA_HOME:-$HOME/.toolchain/jdk-17.0.21.1+2}"
 MVN_BIN="${MVN_BIN:-$HOME/.local/toolchain/maven/bin/mvn}"
+# 本地默认离线（-o，快且不联网）；CI 里没有本地仓库缓存，把 MVN_FLAGS 设为空走在线
+MVN_FLAGS="${MVN_FLAGS:--o}"
 
 BUMP=yes
 BUILD=yes
@@ -81,7 +83,7 @@ if [ "$BUILD" = "yes" ]; then
   (
     cd "$REPO_ROOT/pm-server"
     JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$(dirname "$MVN_BIN"):$PATH" \
-      "$MVN_BIN" -o -q -DskipTests package
+      "$MVN_BIN" $MVN_FLAGS -q -DskipTests package
   )
   JAR="$REPO_ROOT/pm-server/pm-boot/target/pm-server.jar"
   [ -f "$JAR" ] || { echo "后端产物不存在：$JAR" >&2; exit 1; }

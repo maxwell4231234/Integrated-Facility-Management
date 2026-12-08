@@ -49,3 +49,18 @@ ssh user@host 'tar -xzf /tmp/pm-portal-1.2.4.tar.gz -C /tmp && \
 - 存量供应商迁移只填「准入日期」，**「合作起始」为空**（历史数据没有该字段，界面显示 `—`）
 - 黑名单解除（`BLACKLIST → SUSPENDED`）需先进管理态
 - 未做供应商评分汇总、合同履约率联动
+
+---
+
+## 发布方式（自本版起自动化）
+
+推送 `main` 后 GitHub Actions 会自动执行：
+
+```
+迁移自检 → npm ci → mvn package → npm run build → 打 tar.gz → 更新 Release 附件
+```
+
+- 版本号来自仓库根 `VERSION`；同一版本多次推送会**替换**附件，说明末尾带构建 commit
+- 因此 **Release 上的产物由 CI 构建**，部署请以 Release 里的 `.sha256` 为准
+  （与本地 `package-release.sh` 的产物字节不同：时间戳、Build-Jdk 等）
+- 想手工重发：`./tools/publish-release.sh --notes-file docs/release-notes-<ver>.md`

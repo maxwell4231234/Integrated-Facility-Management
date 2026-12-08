@@ -98,6 +98,13 @@ else
     "$BODY" "$(basename "$PKG")" "$(basename "$SUM")")"
 fi
 
+# 构建来源：同一个版本号被重新发布时（每次 push 都会更新），要能看出包来自哪个提交
+if [ -n "${GITHUB_SHA:-}" ]; then
+  BODY="$(printf '%s\n\n---\n构建：commit `%s`' "$BODY" "$(printf '%s' "$GITHUB_SHA" | cut -c1-7)")"
+  [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ] && \
+    BODY="$(printf '%s（[workflow run](%s/%s/actions/runs/%s)）' "$BODY" "$GITHUB_SERVER_URL" "${GITHUB_REPOSITORY:-}" "$GITHUB_RUN_ID")"
+fi
+
 auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
 
 # ---------- 建 release（已存在则复用） ----------
@@ -144,21 +151,29 @@ upload_one() {
     curl -sS -X DELETE "${auth[@]}" "$API/releases/assets/$existing" >/dev/null
     echo "  已删除同名旧附件 $name"
   fi
-  local r
-  r="$(curl -sS -w '\n%{http_code}' -X POST \
-    -H "Authorization: Bearer $GH_TOKEN" \
-    -H "Accept: application/vnd.github+json" \
-    -H "Content-Type: $ctype" \
-    --data-binary "@$file" \
-    "$UPLOAD?name=$name")"
-  local c; c="$(printf '%s' "$r" | tail -1)"
-  if [ "$c" = "201" ]; then
-    echo "  已上传 $name"
-  else
-    echo "  上传 $name 失败：HTTP $c" >&2
-    printf '%s\n' "$r" | sed '$d' | head -10 >&2
-    return 1
-  fi
+  local r c attempt
+  attempt=1
+  while [ "$attempt" -le 3 ]; do
+    r="$(curl -sS -w '\n%{http_code}' -X POST \
+      -H "Authorization: Bearer $GH_TOKEN" \
+      -H "Accept: application/vnd.github+json" \
+      -H "Content-Type: $ctype" \
+      --data-binary "@$file" \
+      "$UPLOAD?name=$name")"
+    c="$(printf '%s' "$r" | tail -1)"
+    if [ "$c" = "201" ]; then
+      echo "  已上传 $name（$(du -h "$file" | cut -f1)）"
+      return 0
+    fi
+    # 429/502/503 之类的瞬时错误值得重试
+    echo "  第 $attempt 次上传 $name 失败（HTTP $c），重试中…" >&2
+    attempt=$((attempt + 1))
+    sleep 3
+  done
+  echo "  上传 $name 失败：已重试 3 次，最后一次 HTTP $c" >&2
+  printf '%s\n' "$r" | sed '$d' | head -10 >&2
+  echo "  ⚠️ 同名旧附件可能已被删除，请重新运行本脚本补齐" >&2
+  return 1
 }
 
 echo "上传附件："
