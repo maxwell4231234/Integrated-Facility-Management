@@ -23,5 +23,11 @@
             <groupId>com.company.pm</groupId>
             <artifactId>pm-system</artifactId>
         </dependency>
+        <!-- 单据供应商改读主档：只注入 SupLookupService（只读门面）。
+             依赖方向固定为 inventory → supplier，supplier 不反向依赖 inventory。 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-module-supplier</artifactId>
+        </dependency>
     </dependencies>
 </project>

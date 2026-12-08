@@ -209,10 +209,22 @@ public class InvCheckService {
         return req;
     }
 
+    /**
+     * 盘点单号 PD-202612-0001：按月编号，序列也必须按月归零（锚点传当月 1 号）。
+     * 与入库单同一处坑：原先传 now()，每天清零而单号年月不变，每月 2 号起必撞唯一键。
+     */
     private String nextCheckNo() {
-        long seq = seqService.next("inv_check_no", LocalDate.now());
-        return String.format("PD-%s-%04d",
-                LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM")), seq);
+        String head = "PD-" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM")) + "-";
+        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
+        for (int i = 0; i < 1000; i++) {
+            long seq = seqService.next("inv_check_no", monthStart);
+            String no = head + String.format("%04d", seq);
+            if (checkMapper.selectCount(new LambdaQueryWrapper<InvCheck>()
+                    .eq(InvCheck::getCheckNo, no)) == 0) {
+                return no;
+            }
+        }
+        throw BizException.conflict("当月单号已用尽，无法生成新的盘点单号");
     }
 
     private InvCheck getEntity(Long id) {

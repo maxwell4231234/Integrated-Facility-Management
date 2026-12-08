@@ -204,6 +204,51 @@
             </el-timeline>
             <el-empty v-else description="暂无流转记录" />
           </el-tab-pane>
+          <el-tab-pane :label="`履约评价 (${evals.length})`" name="eval">
+            <div class="tab-bar">
+              <span class="hint">加权口径：质量 40% / 交付 30% / 服务 20% / 价格 10%；≥90 A、≥80 B、≥70 C、其余 D。等级回写主档。</span>
+              <el-button v-if="canWrite" type="primary" size="small" :icon="Plus" @click="openEvalCreate">
+                录入评价
+              </el-button>
+            </div>
+            <el-table :data="evals" v-loading="evalLoading" size="small" border empty-text="暂无评价">
+              <el-table-column prop="period" label="周期" width="88" />
+              <el-table-column label="质量" width="66" align="center">
+                <template #default="{ row }">{{ fmtScore(row.scoreQuality) }}</template>
+              </el-table-column>
+              <el-table-column label="交付" width="66" align="center">
+                <template #default="{ row }">{{ fmtScore(row.scoreDelivery) }}</template>
+              </el-table-column>
+              <el-table-column label="服务" width="66" align="center">
+                <template #default="{ row }">{{ fmtScore(row.scoreService) }}</template>
+              </el-table-column>
+              <el-table-column label="价格" width="66" align="center">
+                <template #default="{ row }">{{ fmtScore(row.scorePrice) }}</template>
+              </el-table-column>
+              <el-table-column label="总分" width="70" align="center">
+                <template #default="{ row }"><b>{{ fmtScore(row.totalScore) }}</b></template>
+              </el-table-column>
+              <el-table-column label="等级" width="66" align="center">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="gradeTag(row.grade)">{{ row.grade || '—' }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="评价日" width="100" align="center">
+                <template #default="{ row }">{{ row.evalDate || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="评价人" width="100">
+                <template #default="{ row }">{{ row.evaluatorName || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="备注" min-width="110" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.remark || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="72" align="center">
+                <template #default="{ row }">
+                  <el-button v-if="canDelete" link type="danger" @click="removeEval(row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
         </el-tabs>
       </template>
       <el-empty v-else description="暂未选择供应商" />
@@ -243,6 +288,59 @@
         <el-button type="primary" :loading="statusSaving" :disabled="!statusForm.toStatus" @click="submitStatus">
           确认变更
         </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 履约评价 -->
+    <el-dialog v-model="evalVisible" title="录入履约评价" width="560px" destroy-on-close>
+      <el-form :model="evalForm" label-width="96px">
+        <el-form-item label="评价周期" required>
+          <el-input v-model="evalForm.period" placeholder="2026 或 2026-H1" maxlength="7" style="width: 180px" />
+          <span class="ct ml8">年度填 2026，半年度填 2026-H1</span>
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="质量 40%" required>
+              <el-input-number v-model="evalForm.scoreQuality" :min="0" :max="100" :precision="1"
+                               :step="1" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="交付 30%" required>
+              <el-input-number v-model="evalForm.scoreDelivery" :min="0" :max="100" :precision="1"
+                               :step="1" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="服务 20%" required>
+              <el-input-number v-model="evalForm.scoreService" :min="0" :max="100" :precision="1"
+                               :step="1" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="价格 10%" required>
+              <el-input-number v-model="evalForm.scorePrice" :min="0" :max="100" :precision="1"
+                               :step="1" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="评价日期">
+          <el-date-picker v-model="evalForm.evalDate" type="date" value-format="YYYY-MM-DD"
+                          style="width: 100%" placeholder="留空取当天" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="evalForm.remark" type="textarea" :rows="2" maxlength="500" />
+        </el-form-item>
+      </el-form>
+      <div class="status-tip">
+        <span v-if="evalPreview">
+          试算：总分 <b>{{ evalPreview.total }}</b>，等级 <b>{{ evalPreview.grade }}</b>（以保存后后端计算为准）
+        </span>
+        <span v-else>四项评分填完后显示试算结果。</span>
+      </div>
+      <template #footer>
+        <el-button @click="evalVisible = false">取消</el-button>
+        <el-button type="primary" :loading="evalSaving" @click="saveEval">保存</el-button>
       </template>
     </el-dialog>
 
@@ -410,6 +508,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, Upload } from '@element-plus/icons-vue'
 import {
   contactCreate, contactDelete, contactList, contactSetPrimary, contactUpdate,
+  evalCreate, evalDelete, evalList,
   qualBlobUrl, qualCreate, qualDelete, qualDownload, qualList, qualUpdate, qualUpload,
   supplierChangeStatus, supplierCheck, supplierCreate, supplierDelete, supplierGet, supplierPage,
   supplierStatusLogs, supplierUpdate
@@ -472,7 +571,88 @@ async function showDetail(row) {
   current.value = await supplierGet(row.id)
   loadQuals()
   loadContacts()
+  loadEvals()
   loadLogs()
+}
+
+// ---------------------------------------------------------------- 履约评价
+
+const evalLoading = ref(false)
+const evals = ref([])
+const evalVisible = ref(false)
+const evalSaving = ref(false)
+const evalForm = reactive({})
+
+function gradeTag(g) {
+  return { A: 'success', B: 'primary', C: 'warning', D: 'danger' }[g] || 'info'
+}
+
+function fmtScore(v) {
+  return v == null ? '—' : Number(v).toFixed(1)
+}
+
+// 只用于弹窗里给个即时反馈，落库值一律以后端计算为准
+const evalPreview = computed(() => {
+  const arr = [evalForm.scoreQuality, evalForm.scoreDelivery, evalForm.scoreService, evalForm.scorePrice]
+  if (arr.some((x) => x === null || x === undefined || x === '')) return null
+  const total = arr[0] * 0.4 + arr[1] * 0.3 + arr[2] * 0.2 + arr[3] * 0.1
+  const t = Math.round(total * 100) / 100
+  const grade = t >= 90 ? 'A' : t >= 80 ? 'B' : t >= 70 ? 'C' : 'D'
+  return { total: t.toFixed(2), grade }
+})
+
+async function loadEvals() {
+  if (!current.value.id) return
+  evalLoading.value = true
+  try {
+    evals.value = (await evalList(current.value.id)) || []
+  } finally {
+    evalLoading.value = false
+  }
+}
+
+function openEvalCreate() {
+  Object.assign(evalForm, {
+    period: String(new Date().getFullYear()),
+    scoreQuality: null, scoreDelivery: null, scoreService: null, scorePrice: null,
+    evalDate: null, remark: ''
+  })
+  evalVisible.value = true
+}
+
+async function saveEval() {
+  const p = (evalForm.period || '').trim()
+  if (!/^\d{4}(-H[12])?$/.test(p)) {
+    ElMessage.warning('评价周期格式应为 2026 或 2026-H1 / 2026-H2')
+    return
+  }
+  if ([evalForm.scoreQuality, evalForm.scoreDelivery, evalForm.scoreService, evalForm.scorePrice]
+    .some((x) => x === null || x === undefined)) {
+    ElMessage.warning('四项评分都要填')
+    return
+  }
+  evalSaving.value = true
+  try {
+    await evalCreate({ ...evalForm, period: p, supplierId: current.value.id })
+    ElMessage.success('评价已保存，主档等级已回写')
+    evalVisible.value = false
+    await loadEvals()
+    // level 变了，主档与列表都要刷新
+    current.value = await supplierGet(current.value.id)
+    load()
+  } finally {
+    evalSaving.value = false
+  }
+}
+
+async function removeEval(row) {
+  await ElMessageBox.confirm(`确定删除 ${row.period} 的评价吗？删除后主档等级会按剩余最新一期重算。`, '删除确认',
+    { type: 'warning' })
+  await evalDelete(row.id)
+  ElMessage.success('已删除')
+  await loadEvals()
+  current.value = await supplierGet(current.value.id)
+  load()
 }
 
 // ---------------------------------------------------------------- 状态流转

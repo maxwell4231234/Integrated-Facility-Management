@@ -30,6 +30,9 @@ import com.company.pm.contract.mapper.CtrContractMapper;
 import com.company.pm.contract.mapper.CtrItemRelMapper;
 import com.company.pm.maintenance.entity.MntItem;
 import com.company.pm.maintenance.service.MntItemService;
+import com.company.pm.supplier.constant.SupConstants;
+import com.company.pm.supplier.dto.vo.SupOption;
+import com.company.pm.supplier.service.SupLookupService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,16 +76,20 @@ public class CtrContractService {
     private final SeqService seqService;
     private final ArchiveService archiveService;
     private final FileStorageService storageService;
+    /** 只读门面：取供应商名称/编码，不直接访问 supplier 的 mapper */
+    private final SupLookupService supLookupService;
 
     public CtrContractService(CtrContractMapper contractMapper, CtrItemRelMapper relMapper,
                               MntItemService itemService, SeqService seqService,
-                              ArchiveService archiveService, FileStorageService storageService) {
+                              ArchiveService archiveService, FileStorageService storageService,
+                              SupLookupService supLookupService) {
         this.contractMapper = contractMapper;
         this.relMapper = relMapper;
         this.itemService = itemService;
         this.seqService = seqService;
         this.archiveService = archiveService;
         this.storageService = storageService;
+        this.supLookupService = supLookupService;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -108,6 +115,8 @@ public class CtrContractService {
                     .or().like(CtrContract::getContact, kw));
         }
         w.eq(StringUtils.hasText(q.getType()), CtrContract::getType, q.getType());
+        // 按乙方供应商筛选：历史合同 supplier_id 为 null，不会被选中（预期行为）
+        w.eq(q.getSupplierId() != null, CtrContract::getSupplierId, q.getSupplierId());
 
         // 状态按「展示状态」过滤：ACTIVE / EXPIRED 都要排除已终止
         String status = q.getStatus();
@@ -161,7 +170,7 @@ public class CtrContractService {
         checkNoUnique(no, null);
         validate(req);
         CtrContract c = new CtrContract();
-        apply(c, req);
+        apply(c, req, resolveSupplier(req.getSupplierId(), null));
         c.setContractNo(no);
         c.setStatus(CtrConstants.calcStatus(CtrConstants.STATUS_ACTIVE, c.getEffectiveEnd(), LocalDate.now()));
         contractMapper.insert(c);
@@ -182,7 +191,7 @@ public class CtrContractService {
         validate(req);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(c)).get(0), 4000));
         AuditContext.setTargetId(id);
-        apply(c, req);
+        apply(c, req, resolveSupplier(req.getSupplierId(), c.getSupplierId()));
         c.setContractNo(no);
         c.setStatus(CtrConstants.calcStatus(c.getStatus(), c.getEffectiveEnd(), LocalDate.now()));
         contractMapper.updateById(c);
@@ -619,9 +628,32 @@ public class CtrContractService {
         }
     }
 
-    private void apply(CtrContract c, ContractSaveRequest req) {
+    /**
+     * 解析乙方供应商。传 null 表示用手填的 partyB（兼容历史合同）。
+     *
+     * <p>只在「新选或换供应商」时拦黑名单：已有合同若挂的供应商后来被拉黑，
+     * 编辑其它字段不应该被卡住，否则老合同就没法改了。
+     */
+    private SupOption resolveSupplier(Long supplierId, Long currentSupplierId) {
+        if (supplierId == null) {
+            return null;
+        }
+        SupOption opt = supLookupService.get(supplierId);
+        if (opt == null) {
+            throw BizException.param("乙方供应商不存在或已删除，请重新选择");
+        }
+        boolean changed = !supplierId.equals(currentSupplierId);
+        if (changed && SupConstants.STATUS_BLACKLIST.equals(opt.getStatus())) {
+            throw BizException.conflict("供应商「" + opt.getName() + "」已列入黑名单，不能关联新合同");
+        }
+        return opt;
+    }
+
+    private void apply(CtrContract c, ContractSaveRequest req, SupOption supplier) {
         c.setName(req.getName().trim());
-        c.setPartyB(req.getPartyB());
+        // 选了供应商就以主档名称为准（D6）；否则用前端手填值
+        c.setPartyB(supplier != null ? supplier.getName() : req.getPartyB());
+        c.setSupplierId(supplier != null ? supplier.getId() : null);
         c.setType(CtrConstants.isType(req.getType()) ? req.getType() : CtrConstants.TYPE_SERVICE);
         c.setSignDate(req.getSignDate());
         c.setEffectiveStart(req.getEffectiveStart());
@@ -656,6 +688,8 @@ public class CtrContractService {
         List<Long> ids = list.stream().map(CtrContract::getId).collect(Collectors.toList());
         Map<Long, List<String>> itemNames = itemNamesOf(ids);
         Map<Long, List<CtrItemRel>> rels = relMap(ids);
+        Map<Long, SupOption> supMap = supLookupService.optionMapOf(
+                list.stream().map(CtrContract::getSupplierId).filter(Objects::nonNull).toList());
         List<ContractVo> vos = new ArrayList<>();
         for (CtrContract c : list) {
             String st = CtrConstants.calcStatus(c.getStatus(), c.getEffectiveEnd(), today);
@@ -665,6 +699,12 @@ public class CtrContractService {
             vo.setContractNo(c.getContractNo());
             vo.setName(c.getName());
             vo.setPartyB(c.getPartyB());
+            vo.setSupplierId(c.getSupplierId());
+            SupOption sup = c.getSupplierId() == null ? null : supMap.get(c.getSupplierId());
+            if (sup != null) {
+                vo.setSupplierCode(sup.getCode());
+                vo.setSupplierName(sup.getName());
+            }
             vo.setType(c.getType());
             vo.setTypeLabel(CtrConstants.typeLabel(c.getType()));
             vo.setSignDate(c.getSignDate());

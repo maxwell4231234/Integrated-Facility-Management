@@ -19,6 +19,8 @@ public class ContractQuery extends PageQuery {
     private String status;
     /** >0 时只看 N 天内到期（未终止、未过期） */
     private Integer expiringDays;
+    /** 按乙方供应商筛选（历史合同无 supplier_id，不会被选中） */
+    private Long supplierId;
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     private LocalDate startFrom;

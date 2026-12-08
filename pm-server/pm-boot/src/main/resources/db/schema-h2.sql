@@ -1373,6 +1373,7 @@ CREATE TABLE IF NOT EXISTS sup_evaluation (
     grade          VARCHAR(4),
     eval_date      DATE,
     evaluator_id   BIGINT,
+    evaluator_name VARCHAR(64),
     remark         VARCHAR(500),
     created_by BIGINT,
     created_at DATETIME,
@@ -1398,3 +1399,4 @@ CREATE INDEX IF NOT EXISTS idx_supsl_sup ON sup_status_log (supplier_id);
 
 -- 已有开发库补列（H2 支持 ADD COLUMN IF NOT EXISTS，重复执行无副作用）
 ALTER TABLE sup_status_log ADD COLUMN IF NOT EXISTS operator_name VARCHAR(64);
+ALTER TABLE sup_evaluation ADD COLUMN IF NOT EXISTS evaluator_name VARCHAR(64);

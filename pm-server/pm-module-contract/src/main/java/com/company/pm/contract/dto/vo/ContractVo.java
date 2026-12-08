@@ -17,6 +17,10 @@ public class ContractVo {
     private String contractNo;
     private String name;
     private String partyB;
+    /** 乙方对应的供应商（历史合同为空） */
+    private Long supplierId;
+    private String supplierCode;
+    private String supplierName;
     private String type;
     private String typeLabel;
     private LocalDate signDate;

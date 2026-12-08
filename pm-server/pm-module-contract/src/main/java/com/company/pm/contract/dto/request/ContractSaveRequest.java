@@ -23,6 +23,12 @@ public class ContractSaveRequest {
     @Size(max = 200)
     private String partyB;
 
+    /**
+     * 乙方供应商主档 id。选了供应商就以后端读到的名称为准回填 partyB（防止前端传错名）；
+     * 留空 = 手填乙方，兼容没有主档的历史合同。
+     */
+    private Long supplierId;
+
     /** SERVICE / ENGINEERING / PURCHASE */
     private String type;
 

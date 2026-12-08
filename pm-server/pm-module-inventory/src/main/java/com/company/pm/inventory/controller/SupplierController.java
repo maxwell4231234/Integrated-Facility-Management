@@ -1,70 +1,39 @@
 package com.company.pm.inventory.controller;
 
-import com.company.pm.common.annotation.AuditLog;
-import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
-import com.company.pm.common.api.PageResult;
 import com.company.pm.common.api.R;
 import com.company.pm.inventory.constant.InvConstants;
-import com.company.pm.inventory.dto.query.BaseQuery;
-import com.company.pm.inventory.dto.request.SupplierSaveRequest;
-import com.company.pm.inventory.entity.InvSupplier;
-import com.company.pm.inventory.service.InvSupplierService;
-import org.springframework.web.bind.annotation.DeleteMapping;
+import com.company.pm.supplier.dto.vo.SupOption;
+import com.company.pm.supplier.service.SupLookupService;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 供应商 CRUD */
+/**
+ * 供应商下拉（只读）。
+ *
+ * <p>供应商已归口到主数据模块（sup_supplier），仓库不再有自己的供应商表：
+ * 原来这里的增删改会写入 inv_supplier，与主档形成两套数据，已下线。
+ * 维护入口统一在「合同管理 → 供应商管理」，本接口只保留给仍需要填供应商的单据表单。
+ *
+ * <p>只返回 {@code QUALIFIED} 且启用的供应商 —— 待准入/暂停/黑名单不该出现在新单据里。
+ * 历史单据的名称展示走 SupLookupService 的名称映射，不受本接口过滤影响。
+ */
 @RestController("invSupplierController")
 @RequestMapping("/api/inventory/suppliers")
 public class SupplierController {
 
-    private final InvSupplierService supplierService;
+    private final SupLookupService supLookupService;
 
-    public SupplierController(InvSupplierService supplierService) {
-        this.supplierService = supplierService;
-    }
-
-    @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
-    public R<PageResult<InvSupplier>> page(BaseQuery q) {
-        return R.ok(supplierService.page(q));
+    public SupplierController(SupLookupService supLookupService) {
+        this.supLookupService = supLookupService;
     }
 
     @GetMapping("/all")
     @RequirePermission(module = InvConstants.MODULE, action = "view")
-    public R<List<InvSupplier>> all() {
-        return R.ok(supplierService.listAll());
-    }
-
-    @PostMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
-    @AuditLog(module = InvConstants.MODULE, action = "create", target = "inv_supplier")
-    public R<Long> create(@RequestBody SupplierSaveRequest req) {
-        return R.ok(supplierService.create(req));
-    }
-
-    @PutMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
-    @AuditLog(module = InvConstants.MODULE, action = "update", target = "inv_supplier")
-    public R<Void> update(@PathVariable Long id, @RequestBody SupplierSaveRequest req) {
-        supplierService.update(id, req);
-        return R.ok();
-    }
-
-    @DeleteMapping("/{id}")
-    @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
-    @AuditLog(module = InvConstants.MODULE, action = "delete", target = "inv_supplier")
-    public R<Void> delete(@PathVariable Long id) {
-        supplierService.delete(id);
-        return R.ok();
+    public R<List<SupOption>> all() {
+        return R.ok(supLookupService.qualifiedOptions());
     }
 }

@@ -18,7 +18,7 @@ import java.time.LocalDate;
 public class SupEvaluation extends BaseEntity {
 
     private Long supplierId;
-    /** YYYY */
+    /** YYYY 或 YYYY-H1 / YYYY-H2；同供应商同周期唯一 */
     private String period;
     /** 质量，权重 40% */
     private BigDecimal scoreQuality;
@@ -33,5 +33,7 @@ public class SupEvaluation extends BaseEntity {
     private String grade;
     private LocalDate evalDate;
     private Long evaluatorId;
+    /** 评价人姓名快照，改名不改历史 */
+    private String evaluatorName;
     private String remark;
 }

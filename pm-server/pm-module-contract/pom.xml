@@ -28,5 +28,11 @@
             <groupId>com.company.pm</groupId>
             <artifactId>pm-module-maintenance</artifactId>
         </dependency>
+        <!-- 乙方选供应商：只注入 SupLookupService（只读门面），不直接访问 supplier 的 mapper。
+             依赖方向固定为 contract → supplier，supplier 不反向依赖 contract。 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-module-supplier</artifactId>
+        </dependency>
     </dependencies>
 </project>

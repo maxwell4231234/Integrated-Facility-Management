@@ -53,6 +53,10 @@
       <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 112px" @change="search">
         <el-option v-for="s in statuses" :key="s.value" :label="s.label" :value="s.value" />
       </el-select>
+      <el-select v-model="query.supplierId" placeholder="全部供应商" clearable filterable style="width: 168px"
+                 @change="search">
+        <el-option v-for="s in supplierOpts" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
+      </el-select>
       <el-select v-model="query.expiringDays" placeholder="到期档位" clearable style="width: 124px" @change="search">
         <el-option v-for="b in expiryBuckets" :key="b.days" :label="b.label" :value="b.days" />
       </el-select>
@@ -69,7 +73,9 @@
       <el-table-column label="合同名称" min-width="172">
         <template #default="{ row }">
           <div class="nm">{{ row.name }}</div>
-          <div class="ct" :title="row.partyB">{{ row.partyB || '—' }}</div>
+          <div class="ct" :title="row.partyB">
+            <span v-if="row.supplierCode" class="sup-code">{{ row.supplierCode }}</span>{{ row.partyB || '—' }}
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="类型" width="74" align="center">
@@ -142,9 +148,18 @@
         <el-form-item label="合同名称" prop="name">
           <el-input v-model="form.name" maxlength="200" show-word-limit />
         </el-form-item>
-        <el-form-item label="乙方">
-          <el-input v-model="form.partyB" placeholder="服务 / 施工单位" />
-        </el-form-item>
+        <div class="grid2">
+          <el-form-item label="乙方供应商">
+            <el-select v-model="form.supplierId" filterable clearable placeholder="选供应商（不选则手填）"
+                       style="width: 100%" @change="onSupplierChange">
+              <el-option v-for="s in supplierOpts" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="乙方名称">
+            <el-input v-model="form.partyB" :disabled="!!form.supplierId"
+                      :placeholder="form.supplierId ? '由供应商主档带出' : '服务 / 施工单位'" />
+          </el-form-item>
+        </div>
         <div class="grid3">
           <el-form-item label="签订日期">
             <el-date-picker v-model="form.signDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
@@ -261,6 +276,9 @@
         <el-descriptions-item label="合同编号">{{ detail.contractNo }}</el-descriptions-item>
         <el-descriptions-item label="合同名称">{{ detail.name }}</el-descriptions-item>
         <el-descriptions-item label="乙方">{{ detail.partyB || '—' }}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.supplierId" label="供应商">
+          {{ detail.supplierCode || '—' }} {{ detail.supplierName || '' }}
+        </el-descriptions-item>
         <el-descriptions-item label="类型">{{ detail.typeLabel }}</el-descriptions-item>
         <el-descriptions-item label="签订日期">{{ detail.signDate || '—' }}</el-descriptions-item>
         <el-descriptions-item label="生效区间">{{ detail.effectiveLabel }}</el-descriptions-item>
@@ -292,6 +310,7 @@ import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import * as api from '@/api/contract'
 import { itemOptions } from '@/api/maintenance'
+import { supplierAll } from '@/api/supplier'
 
 const userStore = useUserStore()
 const canWrite = computed(() => userStore.hasPerm('contract', 'write'))
@@ -314,8 +333,10 @@ const expiryBuckets = ref([{ days: 90, label: '90 天内' }, { days: 30, label: 
 
 const query = reactive({
   page: 1, size: 20, keyword: '', type: null, status: null, expiringDays: null,
-  startFrom: null, startTo: null
+  supplierId: null, startFrom: null, startTo: null
 })
+/** 乙方供应商下拉（只含合格且启用的，后端 /supplier/suppliers/all 默认口径） */
+const supplierOpts = ref([])
 const startRange = ref(null)
 
 const money = (v) => Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -380,6 +401,7 @@ function onReset() {
   query.type = null
   query.status = null
   query.expiringDays = null
+  query.supplierId = null
   query.startFrom = null
   query.startTo = null
   startRange.value = null
@@ -403,7 +425,7 @@ async function onRefreshStatus() {
 const formVisible = ref(false)
 const formRef = ref()
 const form = reactive({
-  id: null, contractNo: '', name: '', partyB: '', type: 'SERVICE',
+  id: null, contractNo: '', name: '', partyB: '', supplierId: null, type: 'SERVICE',
   signDate: null, effectiveStart: null, effectiveEnd: null,
   amount: 0, payMethod: null, contact: '', phone: '', remark: '', itemIds: []
 })
@@ -426,6 +448,7 @@ async function openForm(row) {
   if (row) {
     Object.assign(form, {
       id: row.id, contractNo: row.contractNo, name: row.name, partyB: row.partyB || '',
+      supplierId: row.supplierId ? Number(row.supplierId) : null,
       type: row.type || 'SERVICE', signDate: row.signDate, effectiveStart: row.effectiveStart,
       effectiveEnd: row.effectiveEnd, amount: Number(row.amount || 0),
       payMethod: row.payMethod, contact: row.contact || '', phone: row.phone || '',
@@ -433,7 +456,7 @@ async function openForm(row) {
     })
   } else {
     Object.assign(form, {
-      id: null, contractNo: '', name: '', partyB: '', type: 'SERVICE',
+      id: null, contractNo: '', name: '', partyB: '', supplierId: null, type: 'SERVICE',
       signDate: null, effectiveStart: null, effectiveEnd: null,
       amount: 0, payMethod: null, contact: '', phone: '', remark: '', itemIds: []
     })
@@ -450,7 +473,7 @@ async function onSave() {
   try {
     const payload = {
       contractNo: form.contractNo?.trim() || null,
-      name: form.name, partyB: form.partyB, type: form.type,
+      name: form.name, partyB: form.partyB, supplierId: form.supplierId, type: form.type,
       signDate: form.signDate, effectiveStart: form.effectiveStart, effectiveEnd: form.effectiveEnd,
       amount: form.amount, payMethod: form.payMethod,
       contact: form.contact, phone: form.phone, remark: form.remark,
@@ -621,8 +644,23 @@ function onExport() {
   api.exportLedger(query)
 }
 
+function onSupplierChange(id) {
+  const s = supplierOpts.value.find((x) => x.id === id)
+  if (s) form.partyB = s.name
+}
+
+async function loadSuppliers() {
+  try {
+    supplierOpts.value = (await supplierAll() || []).map((s) => ({ ...s, id: Number(s.id) }))
+  } catch (e) {
+    // 没有 supplier:view 权限或接口异常时降级：仍可手填乙方，不阻塞合同页
+    supplierOpts.value = []
+  }
+}
+
 onMounted(async () => {
   await loadMeta()
+  await loadSuppliers()
   await loadDash()
   if (canWrite.value) {
     try {
@@ -765,6 +803,16 @@ onMounted(async () => {
   justify-content: flex-end;
   margin-top: 12px;
 }
+.sup-code {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+}
+
 .grid2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

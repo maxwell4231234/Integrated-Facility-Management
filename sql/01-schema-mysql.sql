@@ -1109,6 +1109,7 @@ CREATE TABLE IF NOT EXISTS sup_evaluation (
   grade          VARCHAR(4)    DEFAULT NULL COMMENT 'A/B/C/D',
   eval_date      DATE          DEFAULT NULL,
   evaluator_id   BIGINT        DEFAULT NULL,
+  evaluator_name VARCHAR(64)   DEFAULT NULL COMMENT '评价人姓名快照',
   remark         VARCHAR(500)  DEFAULT NULL,
   created_by     BIGINT        DEFAULT NULL,
   created_at     DATETIME      DEFAULT NULL,

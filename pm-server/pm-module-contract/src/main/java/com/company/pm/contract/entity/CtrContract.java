@@ -1,5 +1,6 @@
 package com.company.pm.contract.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.company.pm.common.base.BaseEntity;
@@ -22,8 +23,13 @@ public class CtrContract extends BaseEntity {
     private String contractNo;
     /** 合同名称 */
     private String name;
-    /** 乙方（服务/施工单位） */
+    /** 乙方（服务/施工单位）。选供应商时由后端用供应商名称回填，历史合同保留原手填值 */
     private String partyB;
+    /** 乙方对应的供应商主档 id（sup_supplier）。历史合同为 null，不强行回填 */
+    // ALWAYS：编辑时把乙方从「供应商」改回「手填」需要能把 supplier_id 写回 NULL，
+    // 而 MyBatis-Plus 默认忽略 null 字段。三处 updateById 都是先读整行再更新，不会误清。
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long supplierId;
     /** 类型：SERVICE / ENGINEERING / PURCHASE；列名用 contract_type 规避关键字 */
     @TableField("contract_type")
     private String type;

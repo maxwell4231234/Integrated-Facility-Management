@@ -6,12 +6,11 @@ import com.company.pm.inventory.dto.vo.DashboardVo;
 import com.company.pm.inventory.entity.InvMaterial;
 import com.company.pm.inventory.entity.InvStock;
 import com.company.pm.inventory.entity.InvStockFlow;
-import com.company.pm.inventory.entity.InvSupplier;
 import com.company.pm.inventory.entity.InvWarehouse;
 import com.company.pm.inventory.mapper.InvMaterialMapper;
 import com.company.pm.inventory.mapper.InvStockFlowMapper;
 import com.company.pm.inventory.mapper.InvStockMapper;
-import com.company.pm.inventory.mapper.InvSupplierMapper;
+import com.company.pm.supplier.service.SupLookupService;
 import com.company.pm.inventory.mapper.InvWarehouseMapper;
 import org.springframework.stereotype.Service;
 
@@ -29,16 +28,17 @@ public class InvDashboardService {
     private static final int EXPIRE_WINDOW_DAYS = 30;
 
     private final InvMaterialMapper materialMapper;
-    private final InvSupplierMapper supplierMapper;
+    /** 供应商数改从主档统计（inv_supplier 已迁入 sup_supplier） */
+    private final SupLookupService supLookupService;
     private final InvWarehouseMapper warehouseMapper;
     private final InvStockMapper stockMapper;
     private final InvStockFlowMapper flowMapper;
 
-    public InvDashboardService(InvMaterialMapper materialMapper, InvSupplierMapper supplierMapper,
+    public InvDashboardService(InvMaterialMapper materialMapper, SupLookupService supLookupService,
                                InvWarehouseMapper warehouseMapper, InvStockMapper stockMapper,
                                InvStockFlowMapper flowMapper) {
         this.materialMapper = materialMapper;
-        this.supplierMapper = supplierMapper;
+        this.supLookupService = supLookupService;
         this.warehouseMapper = warehouseMapper;
         this.stockMapper = stockMapper;
         this.flowMapper = flowMapper;
@@ -47,7 +47,7 @@ public class InvDashboardService {
     public DashboardVo dashboard() {
         DashboardVo vo = new DashboardVo();
         vo.setMaterialCount(materialMapper.selectCount(null));
-        vo.setSupplierCount(supplierMapper.selectCount(null));
+        vo.setSupplierCount(supLookupService.countAll());
         vo.setWarehouseCount(warehouseMapper.selectCount(null));
 
         LocalDate today = LocalDate.now();

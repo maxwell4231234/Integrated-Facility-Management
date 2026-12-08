@@ -15,15 +15,15 @@ import com.company.pm.inventory.entity.InvOrder;
 import com.company.pm.inventory.entity.InvOrderItem;
 import com.company.pm.inventory.entity.InvStock;
 import com.company.pm.inventory.entity.InvStockFlow;
-import com.company.pm.inventory.entity.InvSupplier;
 import com.company.pm.inventory.entity.InvWarehouse;
 import com.company.pm.inventory.mapper.InvMaterialMapper;
 import com.company.pm.inventory.mapper.InvOrderItemMapper;
 import com.company.pm.inventory.mapper.InvOrderMapper;
 import com.company.pm.inventory.mapper.InvStockFlowMapper;
 import com.company.pm.inventory.mapper.InvStockMapper;
-import com.company.pm.inventory.mapper.InvSupplierMapper;
 import com.company.pm.inventory.mapper.InvWarehouseMapper;
+import com.company.pm.supplier.dto.vo.SupOption;
+import com.company.pm.supplier.service.SupLookupService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -54,20 +54,21 @@ public class InvOrderService {
     private final InvStockFlowMapper flowMapper;
     private final InvMaterialMapper materialMapper;
     private final InvWarehouseMapper warehouseMapper;
-    private final InvSupplierMapper supplierMapper;
+    /** 供应商名称改读主档（inv_supplier 已迁入 sup_supplier，只读门面拿名字） */
+    private final SupLookupService supLookupService;
     private final SeqService seqService;
 
     public InvOrderService(InvOrderMapper orderMapper, InvOrderItemMapper itemMapper,
                            InvStockMapper stockMapper, InvStockFlowMapper flowMapper,
                            InvMaterialMapper materialMapper, InvWarehouseMapper warehouseMapper,
-                           InvSupplierMapper supplierMapper, SeqService seqService) {
+                           SupLookupService supLookupService, SeqService seqService) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
         this.stockMapper = stockMapper;
         this.flowMapper = flowMapper;
         this.materialMapper = materialMapper;
         this.warehouseMapper = warehouseMapper;
-        this.supplierMapper = supplierMapper;
+        this.supLookupService = supLookupService;
         this.seqService = seqService;
     }
 
@@ -268,11 +269,27 @@ public class InvOrderService {
         return InvConstants.BIZ_OTHER_OUT;
     }
 
+    /**
+     * 单号 RK-202612-0001：按月编号，所以序列也必须按月归零（锚点传当月 1 号）。
+     *
+     * <p>原先传的是 {@code LocalDate.now()}，序列每天清零，而单号里的年月不变 ——
+     * 结果是每月 2 号起第一张入库单必然撞 uk_inv_order_no。
+     * 再加一层「库里已占用就继续取下一个」的兜底，覆盖历史数据与序列被重置过的情况。
+     */
     private String nextOrderNo(String type) {
         String prefix = InvConstants.TYPE_IN.equals(type) ? "RK" : "CK";
-        long seq = seqService.next("inv_order_no:" + prefix, LocalDate.now());
-        return String.format("%s-%s-%04d", prefix,
-                LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM")), seq);
+        String head = prefix + "-"
+                + LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM")) + "-";
+        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
+        for (int i = 0; i < 1000; i++) {
+            long seq = seqService.next("inv_order_no:" + prefix, monthStart);
+            String no = head + String.format("%04d", seq);
+            if (orderMapper.selectCount(new LambdaQueryWrapper<InvOrder>()
+                    .eq(InvOrder::getOrderNo, no)) == 0) {
+                return no;
+            }
+        }
+        throw BizException.conflict("当月单号已用尽，无法生成新的单据号");
     }
 
     private InvOrder getEntity(Long id) {
@@ -289,6 +306,10 @@ public class InvOrderService {
         }
         if (req.getWarehouseId() == null) {
             throw BizException.param("库房不能为空");
+        }
+        // 供应商改读主档后，这里挡住前端传错 id：否则单据会静默存一个查不到名字的 supplier_id
+        if (req.getSupplierId() != null && supLookupService.get(req.getSupplierId()) == null) {
+            throw BizException.param("供应商不存在或已删除，请重新选择");
         }
         if (req.getItems() == null || req.getItems().isEmpty()) {
             throw BizException.param("明细行不能为空");
@@ -311,10 +332,9 @@ public class InvOrderService {
         for (InvWarehouse w : warehouseMapper.selectList(null)) {
             whNames.put(w.getId(), w.getName());
         }
-        Map<Long, String> supNames = new HashMap<>();
-        for (InvSupplier s : supplierMapper.selectList(null)) {
-            supNames.put(s.getId(), s.getName());
-        }
+        // 只取本页涉及的供应商，不再整表拉；包含各状态，保证历史单据名字不丢
+        Map<Long, SupOption> supMap = supLookupService.optionMapOf(
+                list.stream().map(InvOrder::getSupplierId).filter(java.util.Objects::nonNull).toList());
         Map<Long, String> matMap = new HashMap<>();
         Map<Long, String> matUnit = new HashMap<>();
         for (InvMaterial m : materialMapper.selectList(null)) {
@@ -339,7 +359,8 @@ public class InvOrderService {
             vo.setWarehouseName(whNames.get(o.getWarehouseId()));
             vo.setRelatedOrderId(o.getRelatedOrderId());
             vo.setSupplierId(o.getSupplierId());
-            vo.setSupplierName(supNames.get(o.getSupplierId()));
+            SupOption sup = o.getSupplierId() == null ? null : supMap.get(o.getSupplierId());
+            vo.setSupplierName(sup == null ? null : sup.getName());
             vo.setOperatorId(o.getOperatorId());
             vo.setOccurDate(o.getOccurDate());
             vo.setStatus(o.getStatus());

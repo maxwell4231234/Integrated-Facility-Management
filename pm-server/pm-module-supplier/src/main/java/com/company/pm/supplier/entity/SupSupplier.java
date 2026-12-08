@@ -36,7 +36,8 @@ public class SupSupplier extends BaseEntity {
     private String supplierType;
     /** PENDING / QUALIFIED / SUSPENDED / BLACKLIST */
     private String status;
-    /** A/B/C/D，评价回写 */
+    /** A/B/C/D，评价回写；没有评价时需要能清空，故 updateStrategy = ALWAYS */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String level;
     /** 主联系人（冗余字段，便于列表展示） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

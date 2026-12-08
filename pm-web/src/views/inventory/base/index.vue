@@ -34,25 +34,22 @@
         </el-table>
       </el-tab-pane>
 
-      <!-- 供应商 -->
+      <!-- 供应商：已迁入主数据，仓库侧只读 -->
       <el-tab-pane label="供应商" name="supplier">
-        <div class="tab-head">
-          <el-button v-if="canWrite" type="primary" size="small" :icon="Plus" @click="spFormVisible = true">新增供应商</el-button>
+        <el-alert type="info" :closable="false" show-icon
+                  title="供应商已归口到主数据，这里只读展示合格供应商。新增、修改与准入审批请到「合同管理 → 供应商管理」。" />
+        <div class="tab-head" style="margin-top: 10px">
+          <el-button type="primary" size="small" @click="goSupplier">去供应商管理</el-button>
         </div>
         <el-table :data="suppliers" v-loading="spLoading" size="small" border>
           <el-table-column prop="code" label="编码" width="120" />
-          <el-table-column prop="name" label="名称" min-width="160" />
-          <el-table-column prop="contact" label="联系人" width="90" />
-          <el-table-column prop="phone" label="电话" width="130" />
-          <el-table-column label="状态" width="70" align="center">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.active === 1 ? 'success' : 'info'">{{ row.active === 1 ? '启用' : '停用' }}</el-tag>
-            </template>
+          <el-table-column prop="name" label="名称" min-width="180" />
+          <el-table-column prop="level" label="评级" width="70" align="center">
+            <template #default="{ row }">{{ row.level || '—' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="准入状态" width="100" align="center">
             <template #default="{ row }">
-              <el-button v-if="canWrite" link type="primary" @click="openSpForm(row)">编辑</el-button>
-              <el-button v-if="canDelete" link type="danger" @click="deleteSp(row)">删除</el-button>
+              <el-tag size="small" type="success" effect="plain">{{ statusLabel(row.status) }}</el-tag>
             </template>
           </el-table-column>
         </el-table>
@@ -88,21 +85,6 @@
       <template #footer>
         <el-button @click="whFormVisible = false">取消</el-button>
         <el-button type="primary" @click="saveWh">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 供应商表单 -->
-    <el-dialog v-model="spFormVisible" :title="spEdit ? '编辑供应商' : '新增供应商'" width="480px">
-      <el-form label-width="80px">
-        <el-form-item label="编码"><el-input v-model="spForm.code" placeholder="留空自动生成" /></el-form-item>
-        <el-form-item label="名称" required><el-input v-model="spForm.name" /></el-form-item>
-        <el-form-item label="联系人"><el-input v-model="spForm.contact" /></el-form-item>
-        <el-form-item label="电话"><el-input v-model="spForm.phone" /></el-form-item>
-        <el-form-item label="地址"><el-input v-model="spForm.address" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="spFormVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveSp">保存</el-button>
       </template>
     </el-dialog>
 
@@ -161,12 +143,14 @@ import { Plus } from '@element-plus/icons-vue'
 import {
   categoryCreate, categoryDelete, categoryTree, categoryUpdate,
   locationCreate, locationDelete, locationList, locationUpdate,
-  supplierCreate, supplierDelete, supplierPage, supplierUpdate,
+  supplierAll,
   warehouseCreate, warehouseDelete, warehousePage, warehouseUpdate
 } from '@/api/inventory'
 import { useUserStore } from '@/store/user'
+import { useRouter } from 'vue-router'
 
 const userStore = useUserStore()
+const router = useRouter()
 const canWrite = computed(() => userStore.hasPerm('inventory', 'write'))
 const canDelete = computed(() => userStore.hasPerm('inventory', 'delete'))
 
@@ -180,9 +164,6 @@ const whForm = reactive({})
 
 const suppliers = ref([])
 const spLoading = ref(false)
-const spFormVisible = ref(false)
-const spEdit = ref(null)
-const spForm = reactive({})
 
 const categories = ref([])
 const catLoading = ref(false)
@@ -216,7 +197,7 @@ async function loadWarehouses() {
 async function loadSuppliers() {
   spLoading.value = true
   try {
-    suppliers.value = (await supplierPage({ page: 1, size: 200 })).list || []
+    suppliers.value = await supplierAll()
   } finally {
     spLoading.value = false
   }
@@ -253,27 +234,13 @@ async function deleteWh(row) {
   loadWarehouses()
 }
 
-// 供应商
-function openSpForm(row) {
-  spEdit.value = row
-  Object.keys(spForm).forEach((k) => delete spForm[k])
-  if (row) Object.assign(spForm, { code: row.code, name: row.name, contact: row.contact, phone: row.phone, address: row.address })
-  spFormVisible.value = true
+// 供应商：维护入口在合同管理下的供应商主档
+function goSupplier() {
+  router.push('/supplier/list')
 }
-async function saveSp() {
-  if (!spForm.name) return ElMessage.warning('请填写名称')
-  if (spEdit.value) await supplierUpdate(spEdit.value.id, spForm)
-  else await supplierCreate(spForm)
-  ElMessage.success('已保存')
-  spFormVisible.value = false
-  loadSuppliers()
-}
-async function deleteSp(row) {
-  await ElMessageBox.confirm(`确定删除供应商「${row.name}」吗？`, '提示', { type: 'warning' })
-  await supplierDelete(row.id)
-  ElMessage.success('已删除')
-  loadSuppliers()
-}
+
+const SUP_STATUS = { PENDING: '待准入', QUALIFIED: '合格', SUSPENDED: '暂停', BLACKLIST: '黑名单' }
+const statusLabel = (s) => SUP_STATUS[s] || s || '—'
 
 // 分类
 function openCatForm(row) {

@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS sup_evaluation (
   grade          VARCHAR(4)    DEFAULT NULL COMMENT 'A/B/C/D',
   eval_date      DATE          DEFAULT NULL,
   evaluator_id   BIGINT        DEFAULT NULL,
+  evaluator_name VARCHAR(64)   DEFAULT NULL COMMENT '评价人姓名快照',
   remark         VARCHAR(500)  DEFAULT NULL,
   created_by     BIGINT        DEFAULT NULL,
   created_at     DATETIME      DEFAULT NULL,
@@ -163,6 +164,23 @@ END$$
 DELIMITER ;
 CALL pm_add_supsl_operator_name();
 DROP PROCEDURE IF EXISTS pm_add_supsl_operator_name;
+
+-- 评价表补「评价人姓名快照」，同样只对旧库生效
+DROP PROCEDURE IF EXISTS pm_add_supe_evaluator_name;
+DELIMITER $$
+CREATE PROCEDURE pm_add_supe_evaluator_name()
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = 'sup_evaluation'
+                   AND COLUMN_NAME = 'evaluator_name') THEN
+    ALTER TABLE sup_evaluation
+      ADD COLUMN evaluator_name VARCHAR(64) DEFAULT NULL COMMENT '评价人姓名快照';
+  END IF;
+END$$
+DELIMITER ;
+CALL pm_add_supe_evaluator_name();
+DROP PROCEDURE IF EXISTS pm_add_supe_evaluator_name;
 
 -- ============================================================
 -- 数据迁移：inv_supplier -> sup_supplier
