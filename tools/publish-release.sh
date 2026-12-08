@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# =====================================================================
+# publish-release.sh   把 release/ 里的交付包发到 GitHub Releases
+# =====================================================================
+# 为什么需要单独一个脚本：加了版本标签只是「一个点」，打包文件得作为 Release 附件
+# （asset）上传才有用；而上传走 REST API，需要 token —— git 的 SSH 密钥做不了这件事。
+#
+# 用法：
+#   export GH_TOKEN=github_pat_xxx          # fine-grained，Contents: Read and write
+#   ./tools/publish-release.sh              # 发当前 VERSION
+#   ./tools/publish-release.sh --notes-file docs/release-notes-1.2.4.md
+#   ./tools/publish-release.sh --draft      # 先出草稿，网页上确认再发布
+#
+# token 最小权限（GitHub → Settings → Developer settings → Fine-grained tokens）：
+#   Repository access : Only select repositories → 本仓库
+#   Permissions       : Contents = Read and write   （其余全部 No access）
+#   Expiration        : 7 天足够，发完就可以删
+#
+# 脚本做的事：
+#   1. 校验 VERSION / 包文件 / sha256 都在
+#   2. 建 release（已存在则复用，不报错）
+#   3. 上传 .tar.gz 与 .sha256 两个附件
+#   4. 打印 release 地址
+# =====================================================================
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="$(tr -d ' \r\n' < "$REPO_ROOT/VERSION")"
+TAG="v$VERSION"
+PKG="$REPO_ROOT/release/pm-portal-$VERSION.tar.gz"
+SUM="$PKG.sha256"
+DRAFT="false"
+NOTES_FILE=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --draft) DRAFT="true"; shift ;;
+    --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
+    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "未知参数：$1" >&2; exit 2 ;;
+  esac
+done
+
+# ---------- 前置校验 ----------
+# 没设环境变量时读 ~/.gh_token（第一行，忽略空行/注释）。
+# 这样不必把 token 贴到任何对话或提交里，用完删文件即可。
+if [ -z "${GH_TOKEN:-}" ] && [ -f "$HOME/.gh_token" ]; then
+  GH_TOKEN="$(grep -vE '^[[:space:]]*(#|$)' "$HOME/.gh_token" | head -1 | tr -d ' \r\n')"
+  [ -n "$GH_TOKEN" ] && echo "（token 读自 ~/.gh_token）"
+fi
+
+[ -n "${GH_TOKEN:-}" ] || {
+  cat >&2 <<'EOF'
+缺 GH_TOKEN。
+
+GitHub → 右上头像 → Settings → Developer settings → Personal access tokens
+→ Fine-grained tokens → Generate new token：
+    Repository access : Only select repositories → Integrated-Facility-Management
+    Permissions       : Contents = Read and write（其余 No access）
+    Expiration        : 7 days
+
+然后二选一：
+    # 方式一：存成文件，脚本自动读（推荐，token 不落对话/提交）
+    printf 'github_pat_xxx\n' > ~/.gh_token && chmod 600 ~/.gh_token
+    ./tools/publish-release.sh
+
+    # 方式二：临时环境变量
+    export GH_TOKEN=github_pat_xxx
+    ./tools/publish-release.sh
+EOF
+  exit 1
+}
+
+[ -f "$PKG" ] || { echo "找不到交付包：$PKG（先跑 ./tools/package-release.sh）" >&2; exit 1; }
+[ -f "$SUM" ] || { echo "找不到校验和：$SUM" >&2; exit 1; }
+
+# 本地校验和必须与实际文件一致，避免传上去的是个坏包
+( cd "$REPO_ROOT/release" && sha256sum -c "$(basename "$SUM")" >/dev/null ) \
+  || { echo "sha256 校验不通过：$PKG 与 $SUM 不一致" >&2; exit 1; }
+
+# ---------- 从 remote 推 owner/repo ----------
+REMOTE_URL="$(git -C "$REPO_ROOT" remote get-url origin)"
+SLUG="$(printf '%s' "$REMOTE_URL" | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')"
+OWNER="${SLUG%%/*}"; REPO="${SLUG##*/}"
+API="https://api.github.com/repos/$OWNER/$REPO"
+
+echo "仓库    ：$OWNER/$REPO"
+echo "标签    ：$TAG"
+echo "交付包  ：$(basename "$PKG")（$(du -h "$PKG" | cut -f1)）"
+
+# ---------- 发布说明 ----------
+if [ -n "$NOTES_FILE" ] && [ -f "$NOTES_FILE" ]; then
+  BODY="$(cat "$NOTES_FILE")"
+else
+  BODY="$(git -C "$REPO_ROOT" log --pretty='- %s' "$TAG"^1.."$TAG" 2>/dev/null | head -30)"
+  [ -n "$BODY" ] || BODY="$(git -C "$REPO_ROOT" log -1 --pretty='%s')"
+  BODY="$(printf '## 变更\n\n%s\n\n## 交付物\n\n- `%s`\n- `%s`\n\n> 升级见 `deploy/debian/README-安装说明.md`；安装包内已含 `VERSION`、`sql/migrations.conf` 与 jar/web 产物。\n' \
+    "$BODY" "$(basename "$PKG")" "$(basename "$SUM")")"
+fi
+
+auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+
+# ---------- 建 release（已存在则复用） ----------
+payload=$(printf '{"tag_name":"%s","name":"%s","body":%s,"draft":%s,"prerelease":false}' \
+  "$TAG" "$TAG" "$(printf '%s' "$BODY" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" "$DRAFT")
+
+resp="$(curl -sS -w '\n%{http_code}' -X POST "${auth[@]}" -H 'Content-Type: application/json' \
+  -d "$payload" "$API/releases")"
+code="$(printf '%s' "$resp" | tail -1)"; json="$(printf '%s' "$resp" | sed '$d')"
+
+if [ "$code" = "201" ]; then
+  REL_ID="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+  UPLOAD="$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["upload_url"].split("{")[0]); print(d["html_url"])' | sed -n '1p')"
+  HTML="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["html_url"])')"
+  echo "已创建 release（id=$REL_ID）"
+elif [ "$code" = "422" ]; then
+  # 422 多半是「已存在同 tag 的 release」，取回来复用
+  rel="$(curl -sS "${auth[@]}" "$API/releases/tags/$TAG")"
+  REL_ID="$(printf '%s' "$rel" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("id",""))')"
+  UPLOAD="$(printf '%s' "$rel" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("upload_url","").split("{")[0])')"
+  HTML="$(printf '%s' "$rel" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("html_url",""))')"
+  [ -n "$REL_ID" ] || { echo "创建 release 失败（422），且取不到已有 release：$json" >&2; exit 1; }
+  echo "release 已存在（id=$REL_ID），复用并补传附件"
+else
+  echo "创建 release 失败：HTTP $code" >&2
+  printf '%s\n' "$json" | head -20 >&2
+  exit 1
+fi
+
+# ---------- 上传附件（同名已存在则先删） ----------
+upload_one() {
+  local file="$1" name ctype
+  name="$(basename "$file")"
+  case "$file" in
+    *.gz) ctype="application/gzip" ;;
+    *.sha256) ctype="text/plain" ;;
+    *) ctype="application/octet-stream" ;;
+  esac
+  # 删同名旧附件
+  local existing
+  existing="$(curl -sS "${auth[@]}" "$API/releases/$REL_ID/assets" \
+    | python3 -c "import json,sys; print(next((a['id'] for a in json.load(sys.stdin) if a['name']=='$name'), ''))")"
+  if [ -n "$existing" ]; then
+    curl -sS -X DELETE "${auth[@]}" "$API/releases/assets/$existing" >/dev/null
+    echo "  已删除同名旧附件 $name"
+  fi
+  local r
+  r="$(curl -sS -w '\n%{http_code}' -X POST \
+    -H "Authorization: Bearer $GH_TOKEN" \
+    -H "Accept: application/vnd.github+json" \
+    -H "Content-Type: $ctype" \
+    --data-binary "@$file" \
+    "$UPLOAD?name=$name")"
+  local c; c="$(printf '%s' "$r" | tail -1)"
+  if [ "$c" = "201" ]; then
+    echo "  已上传 $name"
+  else
+    echo "  上传 $name 失败：HTTP $c" >&2
+    printf '%s\n' "$r" | sed '$d' | head -10 >&2
+    return 1
+  fi
+}
+
+echo "上传附件："
+upload_one "$PKG"
+upload_one "$SUM"
+
+echo
+echo "完成：$HTML"
