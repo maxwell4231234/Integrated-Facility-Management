@@ -1,0 +1,32 @@
+name: 迁移脚本自检
+
+# 为什么要有这个 workflow：
+#   sql/migrations.conf 是「该跑哪些增量脚本」的唯一来源，升级和装库都读它。
+#   但登记这个动作是人工的，两台开发机都可能忘 —— 已经漏过四次
+#   （1.2.0 漏 11/12、tsk_ 无增量、供应商 13 漏两处、08 漏装库）。
+#   打包时的自检只在发布机上生效，纯开发机没有闸门，所以放到 CI 上：
+#   谁推上来漏登记，这里当场红，不用等另一台机器 pull 回来才发现。
+#
+# 只跑一个 shell 脚本，不需要 JDK / Maven / Node，20 秒内出结果。
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check-migrations:
+    name: 清单与 sql 目录一致性
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 跑自检
+        run: ./tools/check-migrations.sh
+
+      - name: 补充提示（失败时）
+        if: failure()
+        run: |
+          echo "::error::sql/ 下新增的脚本必须登记进 sql/migrations.conf，否则升级和全新安装都会缺表。"
+          echo "修法：在 sql/migrations.conf 末尾加一行文件名（顺序即执行顺序），然后重新推送。"

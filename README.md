@@ -39,12 +39,16 @@
 │       ├── project/                  工程台账（进度上报与历史、施工资料、逾期提醒）
 │       ├── doc/                      作业文件（台账 + 版本 + 发布归档 + 在线预览）
 │       └── equipment/assets/         设备台账（位置/分类管理 + 一物一码建档 + 技术参数 + 履历 + 状态调拨）
-├── sql/01-schema-mysql.sql           生产建库脚本（MySQL 8）
+├── sql/01-schema-mysql.sql           基础建库脚本（MySQL 8）；后加模块在 sql/NN-*.sql，
+│                                     **该跑哪些由 sql/migrations.conf 唯一决定**
+├── tools/                            打包 tools/package-release.sh · 迁移自检 tools/check-migrations.sh
+│                                     · 钩子安装 tools/install-hooks.sh
 ├── deploy/                           部署套件（详见 deploy/README-Win10部署.md）
 │   ├── windows/                      .wslconfig / 环境体检 / 端口转发 / 开机任务 / 压缩磁盘
 │   ├── wsl/                          依赖安装 / 发布 / 启停 / nginx / systemd / 环境变量
 │   └── dev/                          本地开发一键启停 · 接口回归脚本 smoke-training.mjs / smoke-schedule.mjs / smoke-contract.mjs / smoke-project.mjs
-└── docs/                             系统功能描述（Agent 开发输入）、交付说明、模块扩展指南、页面截图
+└── docs/                             系统功能描述（Agent 开发输入）、交付说明、模块扩展指南、
+                                    **双机协作约定**、页面截图
 ```
 
 ## 三、数据模型（维保）

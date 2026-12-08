@@ -43,6 +43,21 @@ ssh user@host 'tar -xzf /tmp/pm-portal-<ver>.tar.gz -C /tmp && \
 > 迁移脚本不只搬行：**被行占用的编码序列也要播种**（`sys_seq`），否则新建第一条就撞唯一键
 > （1.2.2 供应商 `SUP-0001` 就是这么 500 的）。
 
+## 双机开发约定（2026-12-08）
+
+两台电脑轮流开发，硬规则写在 `docs/双机协作约定.md`，四条最容易踩的：
+
+- **一台机器专职发布**：打包会改 `VERSION` / `install.sh` 兜底版本 / docker `PM_VERSION`，
+  两边都打包必冲突。纯开发机只用 `--no-bump --skip-build --no-tar` 验证。
+- **sql 编号谁先 push 谁占**，后来者 rebase 后改号 **并改 `migrations.conf` 那一行** ——
+  冲突显式出现在清单上，比两个 `14-*.sql` 并存好得多。
+- **加模块六件事**：代码 / `schema-h2.sql` / `sql/NN-*.sql` / `migrations.conf` /
+  `DataSeeder.BIZ_MODULES` / 前端路由+菜单。只改 H2 那套 → 本地能跑、生产装不上。
+- **每天开工 `pull --rebase`，收工 `push`**，不攒。每台机器装一次 `./tools/install-hooks.sh`。
+
+> 自检脚本已抽成 `tools/check-migrations.sh`（打包/pre-push/CI 三处共用同一份），
+> 另有 `.github/workflows/check-migrations.yml` 兜住纯开发机。
+
 ## 构建命令
 
 ```bash

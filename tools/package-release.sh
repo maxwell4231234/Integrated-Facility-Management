@@ -68,71 +68,11 @@ echo " 输出目录：$PKG_DIR"
 echo "==============================================="
 
 # --------------------------------------------------------------------- 迁移脚本自检
-# 新增 sql/NN-*.sql 时最容易漏的两处：upgrade.sh 的 MIGRATIONS、install.sh 的补跑列表。
-# 漏了不会报错，只会让升级后的库少几张表，模块一用就 500 —— 1.2.0 漏过 11/12，
-# 供应商模块又漏过 13。这里在打包前统一卡一遍，宁可打不出包，也不发个缺表的包。
+# 逻辑在 tools/check-migrations.sh 里（打包、pre-push 钩子、CI 共用同一份），这里只负责调用。
 echo
 echo "==> [0/4] 迁移脚本自检"
-
-# 增量脚本清单只有一份：sql/migrations.conf，upgrade.sh 和 install.sh 都读它。
-# 这个自检做双向核对：
-#   ① 清单里写的文件名必须真实存在（防改名后漏更新）
-#   ② sql/ 下该登记的脚本必须出现在清单里（防新增模块忘了登记 → 升级/装库少表）
-# 这一条是拿血换的：1.2.0 漏 11/12、供应商模块漏 13、08 只进了升级链路没进装库链路。
-MIG_CONF="$REPO_ROOT/sql/migrations.conf"
-missing=0
-
-if [ ! -f "$MIG_CONF" ]; then
-  echo "  [!!] 缺少 sql/migrations.conf —— 两个部署脚本都靠它，必须有" >&2
-  exit 1
-fi
-
-# 不在清单里、也不需要进清单的脚本，附理由
-exempt_reason() {
-  case "$1" in
-    01) echo "建库脚本本体，install.sh 直接导入" ;;
-    03|04|05) echo "1.0.x→1.1 一次性补丁，表结构已并入 01-schema" ;;
-    06) echo "权限口径数据迁移，upgrade.sh 单独处理（H2 需手工跑）" ;;
-    *) echo "" ;;
-  esac
-}
-# 清单里是否有这一行（去掉注释与空白后精确匹配）
-conf_has() {
-  sed 's/#.*//' "$MIG_CONF" | tr -d ' \t\r' | grep -qxF -- "$1"
-}
-
-is_exempt() { [ -n "$(exempt_reason "$1")" ]; }
-
-# ① 清单 → 文件
-while IFS= read -r _m <&3; do
-  _m="${_m%%#*}"
-  _m="$(printf '%s' "$_m" | tr -d ' \t\r')"
-  [ -n "$_m" ] || continue
-  if [ ! -f "$REPO_ROOT/sql/$_m" ]; then
-    echo "  [!!] migrations.conf 登记了 $_m，但 sql/ 下没有这个文件"
-    missing=1
-  fi
-done 3< "$MIG_CONF"
-
-# ② 文件 → 清单
-for f in "$REPO_ROOT"/sql/[0-9][0-9]-*.sql; do
-  [ -e "$f" ] || continue
-  base="$(basename "$f")"
-  nn="$(printf '%s' "$base" | cut -c1-2)"
-  if [ -n "$(exempt_reason "$nn")" ]; then
-    continue
-  fi
-  if ! conf_has "$base"; then
-    echo "  [!!] $base 没登记进 sql/migrations.conf —— 升级和全新安装都会缺表"
-    missing=1
-  fi
-done
-
-if [ "$missing" = "1" ]; then
-  echo "  迁移脚本自检失败：先补 sql/migrations.conf 再打包" >&2
-  exit 1
-fi
-echo "  [OK] sql/migrations.conf 与 sql/ 目录一致，共 $(grep -vcE '^\s*(#|$)' "$MIG_CONF") 个增量脚本"
+"$REPO_ROOT/tools/check-migrations.sh"
+echo
 
 # --------------------------------------------------------------------- 构建
 if [ "$BUILD" = "yes" ]; then
