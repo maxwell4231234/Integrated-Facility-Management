@@ -56,7 +56,8 @@ public class DataSeeder implements ApplicationRunner {
     /** 十个业务模块，三档授权的授予维度 */
     private static final String[] BIZ_MODULES = {
             "maintenance", "training", "contract", "project",
-            "schedule", "doc", "equipment", "inventory", "task", "supplier"
+            "schedule", "doc", "equipment", "inventory", "task", "supplier",
+            "inspection"
     };
 
     private final SysUserMapper userMapper;
@@ -88,6 +89,8 @@ public class DataSeeder implements ApplicationRunner {
         Long adminRoleId = ensureRole("ADMIN", "系统管理员");
         Long engineerRoleId = ensureRole("ENGINEER", "日常操作");
         Long operatorRoleId = ensureRole("OPERATOR", "仅查看");
+        // 点检员：只能在手机上认领/执行/提交，不能改标准（模板、项目库、计划）
+        Long inspectorRoleId = ensureRole("INSPECTOR", "点检员");
 
         // ---- A 系统管理员：全部放开 ----
         ensurePermission(adminRoleId, "*", "*");
@@ -106,6 +109,14 @@ public class DataSeeder implements ApplicationRunner {
         // 系统模块只给「版本归档」和「任务日志」；用户管理、审计日志不给
         ensurePermission(engineerRoleId, "system", "archive");
         ensurePermission(engineerRoleId, "system", "job");
+        // 点检：日常操作档同时是「班组长」——能执行、能复核关闭异常单，
+        // 但不额外给 delete（作废任务、删主档仍要管理员）
+        ensurePermission(engineerRoleId, "inspection", PermissionAction.EXECUTE);
+        ensurePermission(engineerRoleId, "inspection", PermissionAction.AUDIT);
+
+        // ---- D 点检员：只看和执行，标准与配置一律不给 ----
+        ensurePermission(inspectorRoleId, "inspection", PermissionAction.VIEW);
+        ensurePermission(inspectorRoleId, "inspection", PermissionAction.EXECUTE);
 
         // ---- C 仅查看：只看不改；导出默认不给，需要时在权限表里单独开 X:export ----
         for (String module : BIZ_MODULES) {
@@ -129,6 +140,7 @@ public class DataSeeder implements ApplicationRunner {
         ensureUser("admin", "Admin@123", "系统管理员", "工程管理", adminRoleId, rootDept);
         ensureUser("engineer", "Test@123", "李工", "工程主管", engineerRoleId, maintDept);
         ensureUser("viewer", "View@123", "只读查看", "查看", operatorRoleId, serviceDept);
+        ensureUser("inspector", "Inspector@123", "点检员", "点检工", inspectorRoleId, maintDept);
 
         SysManagePwd pwd = managePwdMapper.selectById(1L);
         if (pwd == null) {
@@ -140,6 +152,35 @@ public class DataSeeder implements ApplicationRunner {
             managePwdMapper.insert(pwd);
             log.info("已初始化全局管理密码 Manage@123（请尽快修改）");
         }
+
+        // 点检相关字典（前端下拉也可走 /api/inspection/meta，字典用于系统管理里统一维护）
+        seedDict("ins_item_type", new String[][]{
+                {"CHECK", "勾选"}, {"NUMBER", "数值"}, {"TEXT", "文本"},
+                {"PHOTO", "拍照"}, {"SINGLE", "单选"}, {"MULTI", "多选"}
+        });
+        seedDict("ins_judge_type", new String[][]{
+                {"NORMAL", "无阈值判定"}, {"RANGE", "数值区间"},
+                {"OPTION", "选项合格项"}, {"NONE", "不判定"}
+        });
+        seedDict("ins_cycle_type", new String[][]{
+                {"DAY", "每天"}, {"WEEK", "每周"}, {"HALF_MONTH", "每半月"},
+                {"MONTH", "每月"}, {"QUARTER", "每季度"}, {"CUSTOM_DAYS", "每 N 天"}
+        });
+        seedDict("ins_task_status", new String[][]{
+                {"PENDING", "待执行"}, {"IN_PROGRESS", "执行中"}, {"DONE", "已完成"},
+                {"TIMEOUT", "已超时"}, {"VOID", "已作废"}
+        });
+        seedDict("ins_issue_level", new String[][]{
+                {"LOW", "低"}, {"MEDIUM", "中"}, {"HIGH", "高"}, {"URGENT", "紧急"}
+        });
+        seedDict("ins_issue_status", new String[][]{
+                {"OPEN", "待受理"}, {"ACK", "已受理"}, {"PROCESSING", "处理中"},
+                {"RESOLVED", "已处理"}, {"CLOSED", "已关闭"}, {"CANCELLED", "已取消"}
+        });
+        seedDict("ins_issue_source", new String[][]{
+                {"RECORD", "点检不合格"}, {"TIMEOUT", "点检超时"},
+                {"CONSECUTIVE", "连续不合格"}, {"MANUAL", "人工上报"}
+        });
 
         // 维保相关字典
         seedDict("mnt_category", new String[][]{

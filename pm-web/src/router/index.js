@@ -92,6 +92,60 @@ const routes = [
         meta: { title: '供应商管理', module: 'supplier', action: 'view' }
       },
       {
+        path: 'inspection/tasks',
+        name: 'inspection-tasks',
+        component: () => import('@/views/inspection/tasks.vue'),
+        meta: { title: '点检任务', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/plans',
+        name: 'inspection-plans',
+        component: () => import('@/views/inspection/plans.vue'),
+        meta: { title: '点检计划', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/records',
+        name: 'inspection-records',
+        component: () => import('@/views/inspection/records.vue'),
+        meta: { title: '点检记录', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/issues',
+        name: 'inspection-issues',
+        component: () => import('@/views/inspection/issues.vue'),
+        meta: { title: '异常处理', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/items',
+        name: 'inspection-items',
+        component: () => import('@/views/inspection/items.vue'),
+        meta: { title: '点检项目库', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/templates',
+        name: 'inspection-templates',
+        component: () => import('@/views/inspection/templates.vue'),
+        meta: { title: '点检模板', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/template-editor',
+        name: 'inspection-template-editor',
+        component: () => import('@/views/inspection/template-editor.vue'),
+        meta: { title: '模板编排', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/groups',
+        name: 'inspection-groups',
+        component: () => import('@/views/inspection/groups.vue'),
+        meta: { title: '点检分组', module: 'inspection', action: 'view' }
+      },
+      {
+        path: 'inspection/reports',
+        name: 'inspection-reports',
+        component: () => import('@/views/inspection/reports.vue'),
+        meta: { title: '点检报表', module: 'inspection', action: 'view' }
+      },
+      {
         path: 'project/list',
         name: 'project-list',
         component: () => import('@/views/project/index.vue'),

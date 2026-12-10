@@ -55,6 +55,16 @@ app:
     file-gc-cron: "0 0 3 1 * ?"
     cache-clean-cron: "0 30 3 ? * SUN"
     task-remind-cron: "0 0 9 * * ?"
+    # 点检：每天 00:05 生成当天及提前 N 天的任务；每 10 分钟标超时；
+    # 00:20 扫设备状态作废未执行任务；每 30 分钟给超期异常单打升级标（P0 只打标不发通知）
+    inspection-generate-cron: "0 5 0 * * ?"
+    inspection-overdue-cron: "0 */10 * * * ?"
+    inspection-device-sweep-cron: "0 20 0 * * ?"
+    inspection-issue-escalate-cron: "0 */30 * * * ?"
+  # 点检二维码签名密钥。留空则启动时告警并禁用取码接口；
+  # 生产必须通过 pm.env 的 PM_QR_SECRET 注入，改动会让所有已打印标签失效（qr_ver 需 +1）
+  inspection:
+    qr-secret: ${PM_QR_SECRET:}
   file-gc-protect-days: 7
   file-gc-max-files: 5000
   preview-cache-days: 30

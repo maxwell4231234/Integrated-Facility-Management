@@ -15,6 +15,8 @@ package com.company.pm.common.base;
  *   <li>{@code amount}   敏感字段：金额（合同额、工程额、看板合计）—— 无此权限时接口返回 null</li>
  *   <li>{@code contact}  敏感字段：联系人 / 电话 / 邮箱 —— 无此权限时接口返回掩码</li>
  *   <li>{@code manage}   历史动作，保留为 {@code write ∪ delete} 的并集</li>
+ *   <li>{@code audit}    复核类操作：看审计日志、关闭异常单</li>
+ *   <li>{@code execute}  现场执行：认领 / 开始 / 提交记录（执行与配置分离的模块专用）</li>
  * </ul>
  *
  * <p>为什么要保留 {@code manage}：老库里已有大量 {@code X:manage} 记录，
@@ -41,6 +43,14 @@ public final class PermissionAction {
     public static final String MANAGE = "manage";
     /** 审计日志查看 */
     public static final String AUDIT = "audit";
+    /**
+     * 现场执行：认领、开始、提交记录（点检/巡检这类「执行与配置分离」的模块专用）。
+     *
+     * <p>为什么从 {@code write} 里拆出来：点检员要能在手机上执行任务，
+     * 但绝不能改标准（模板、项目库、计划）。给 {@code write} 就等于把标准交出去了，
+     * 所以执行单独一个动作，只授给「点检员」这类角色。
+     */
+    public static final String EXECUTE = "execute";
     /** 敏感字段：金额可见 */
     public static final String AMOUNT = "amount";
     /** 敏感字段：联系方式可见 */

@@ -69,6 +69,8 @@ public final class UploadPolicy {
         POLICIES.put("equipment/asset", union(IMAGE, IMAGE_EXT, OFFICE, TEXT, ARCHIVE, Set.of("pdf")));
         // 供应商资质扫描件：证照以图片/PDF 为主，偶尔是 Office
         POLICIES.put("supplier/qual", union(IMAGE, IMAGE_EXT, OFFICE, Set.of("pdf")));
+        // 点检现场照片：手机相机直出，只收浏览器能直接显示的格式（与维保报告同口径）
+        POLICIES.put("inspection/photo", PHOTO);
     }
 
     public static Set<String> allowed(String module, String bizType) {

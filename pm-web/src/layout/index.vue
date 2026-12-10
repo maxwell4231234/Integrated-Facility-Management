@@ -61,6 +61,21 @@
           <el-menu-item v-if="can('supplier', 'view')" index="/supplier/list">供应商管理</el-menu-item>
         </el-sub-menu>
 
+        <el-sub-menu index="inspection">
+          <template #title>
+            <el-icon><Aim /></el-icon>
+            <span>点检管理</span>
+          </template>
+          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/tasks">点检任务</el-menu-item>
+          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/plans">点检计划</el-menu-item>
+          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/records">点检记录</el-menu-item>
+          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/issues">异常处理</el-menu-item>
+          <el-menu-item v-if="can('inspection', 'write')" index="/inspection/items">点检项目库</el-menu-item>
+          <el-menu-item v-if="can('inspection', 'write')" index="/inspection/templates">点检模板</el-menu-item>
+          <el-menu-item v-if="can('inspection', 'write')" index="/inspection/groups">点检分组</el-menu-item>
+          <el-menu-item v-if="can('inspection', 'export')" index="/inspection/reports">点检报表</el-menu-item>
+        </el-sub-menu>
+
         <el-sub-menu index="project">
           <template #title>
             <el-icon><OfficeBuilding /></el-icon>
@@ -161,7 +176,8 @@ const openeds = route.path.startsWith('/system')
         : route.path.startsWith('/equipment') ? ['equipment']
           : route.path.startsWith('/inventory') ? ['inventory']
           : route.path.startsWith('/project') ? ['project']
-          : route.path.startsWith('/task') ? ['task'] : []
+          : route.path.startsWith('/task') ? ['task']
+            : route.path.startsWith('/inspection') ? ['inspection'] : []
 
 const can = (module, action) => userStore.hasPerm(module, action)
 
