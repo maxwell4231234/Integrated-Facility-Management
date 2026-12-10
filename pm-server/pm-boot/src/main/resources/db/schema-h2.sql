@@ -740,6 +740,8 @@ CREATE TABLE IF NOT EXISTS eqp_asset (
     qty           INT         DEFAULT 1,
     remark        VARCHAR(500),
     qr_printed_at DATETIME,
+    keeper_id     BIGINT,
+    qr_ver        INT         NOT NULL DEFAULT 1,
     created_by    BIGINT,
     created_at    DATETIME,
     updated_by    BIGINT,
@@ -1400,3 +1402,347 @@ CREATE INDEX IF NOT EXISTS idx_supsl_sup ON sup_status_log (supplier_id);
 -- 已有开发库补列（H2 支持 ADD COLUMN IF NOT EXISTS，重复执行无副作用）
 ALTER TABLE sup_status_log ADD COLUMN IF NOT EXISTS operator_name VARCHAR(64);
 ALTER TABLE sup_evaluation ADD COLUMN IF NOT EXISTS evaluator_name VARCHAR(64);
+
+-- ---------------------------- 点检 ins_ ----------------------------
+-- 与 sql/14-inspection.sql 一一对应，只差 H2 语法：注释写在外面、索引单独建。
+-- 改结构时两处必须同时改（外加 sql/01-schema-mysql.sql，共三处）。
+
+-- 点检分组
+CREATE TABLE IF NOT EXISTS ins_group (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code        VARCHAR(32)  NOT NULL,
+    name        VARCHAR(100) NOT NULL,
+    leader_id   BIGINT,
+    leader_name VARCHAR(64),
+    active      TINYINT      NOT NULL DEFAULT 1,
+    remark      VARCHAR(500),
+    created_by  BIGINT,
+    created_at  DATETIME,
+    updated_by  BIGINT,
+    updated_at  DATETIME,
+    deleted     TINYINT DEFAULT 0,
+    version     INT     DEFAULT 0,
+    CONSTRAINT uk_ins_group_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_ins_group_active ON ins_group (active);
+
+-- 分组成员（一人可多组）
+CREATE TABLE IF NOT EXISTS ins_group_user (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    group_id   BIGINT NOT NULL,
+    user_id    BIGINT NOT NULL,
+    created_by BIGINT,
+    created_at DATETIME,
+    CONSTRAINT uk_ins_group_user UNIQUE (group_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ins_gu_user ON ins_group_user (user_id);
+
+-- 点检项目库
+CREATE TABLE IF NOT EXISTS ins_item (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code           VARCHAR(32)  NOT NULL,
+    name           VARCHAR(100) NOT NULL,
+    item_type      VARCHAR(16)  NOT NULL,
+    judge_type     VARCHAR(16)  NOT NULL DEFAULT 'NORMAL',
+    unit           VARCHAR(16),
+    num_precision  TINYINT      DEFAULT 0,
+    min_val        DECIMAL(12,3),
+    max_val        DECIMAL(12,3),
+    options_json   TEXT,
+    required       TINYINT      NOT NULL DEFAULT 1,
+    photo_required TINYINT      NOT NULL DEFAULT 0,
+    ref_image      VARCHAR(500),
+    sort_no        INT          DEFAULT 100,
+    active         TINYINT      NOT NULL DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT DEFAULT 0,
+    version        INT     DEFAULT 0,
+    CONSTRAINT uk_ins_item_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_ins_item_type ON ins_item (item_type, active);
+
+-- 点检模板
+CREATE TABLE IF NOT EXISTS ins_tpl (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code           VARCHAR(32)  NOT NULL,
+    name           VARCHAR(100) NOT NULL,
+    status         VARCHAR(16)  NOT NULL DEFAULT 'DRAFT',
+    current_ver_id BIGINT,
+    remark         VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT DEFAULT 0,
+    version        INT     DEFAULT 0,
+    CONSTRAINT uk_ins_tpl_code UNIQUE (code)
+);
+
+-- 模板版本（发布后只读）
+CREATE TABLE IF NOT EXISTS ins_tpl_ver (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tpl_id         BIGINT       NOT NULL,
+    ver_no         INT          NOT NULL,
+    status         VARCHAR(16)  NOT NULL DEFAULT 'DRAFT',
+    effective_from DATETIME,
+    published_by   BIGINT,
+    published_at   DATETIME,
+    change_note    VARCHAR(500),
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT DEFAULT 0,
+    version        INT     DEFAULT 0,
+    CONSTRAINT uk_ins_tpl_ver UNIQUE (tpl_id, ver_no)
+);
+CREATE INDEX IF NOT EXISTS idx_ins_tpl_ver_status ON ins_tpl_ver (tpl_id, status, effective_from);
+
+-- 版本内项目（快照）
+CREATE TABLE IF NOT EXISTS ins_tpl_item (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    ver_id         BIGINT       NOT NULL,
+    src_item_id    BIGINT,
+    item_name      VARCHAR(100) NOT NULL,
+    item_type      VARCHAR(16)  NOT NULL,
+    judge_type     VARCHAR(16)  NOT NULL DEFAULT 'NORMAL',
+    unit           VARCHAR(16),
+    num_precision  TINYINT      DEFAULT 0,
+    min_val        DECIMAL(12,3),
+    max_val        DECIMAL(12,3),
+    options_json   TEXT,
+    required       TINYINT      NOT NULL DEFAULT 1,
+    photo_required TINYINT      NOT NULL DEFAULT 0,
+    ref_image      VARCHAR(500),
+    group_name     VARCHAR(64),
+    sort_no        INT          DEFAULT 100,
+    created_by     BIGINT,
+    created_at     DATETIME,
+    updated_by     BIGINT,
+    updated_at     DATETIME,
+    deleted        TINYINT DEFAULT 0,
+    version        INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ins_tpl_item_ver ON ins_tpl_item (ver_id, sort_no);
+
+-- 点检计划
+CREATE TABLE IF NOT EXISTS ins_plan (
+    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name              VARCHAR(100) NOT NULL,
+    target_type       VARCHAR(16)  NOT NULL,
+    target_id         BIGINT       NOT NULL,
+    tpl_id            BIGINT       NOT NULL,
+    cycle_type        VARCHAR(16)  NOT NULL,
+    cycle_value       VARCHAR(64),
+    run_times         VARCHAR(64)  NOT NULL DEFAULT '08:00',
+    window_start      VARCHAR(8)   NOT NULL DEFAULT '08:00',
+    window_end        VARCHAR(8)   NOT NULL DEFAULT '10:00',
+    cross_day         TINYINT      NOT NULL DEFAULT 0,
+    advance_days      INT          NOT NULL DEFAULT 0,
+    delay_days        INT          NOT NULL DEFAULT 0,
+    assignee_type     VARCHAR(16)  NOT NULL DEFAULT 'GROUP',
+    assignee_id       BIGINT,
+    fallback_group_id BIGINT,
+    skip_weekend      TINYINT      NOT NULL DEFAULT 0,
+    skip_holiday      TINYINT      NOT NULL DEFAULT 0,
+    effective_from    DATE         NOT NULL,
+    effective_to      DATE,
+    active            TINYINT      NOT NULL DEFAULT 1,
+    remark            VARCHAR(500),
+    created_by        BIGINT,
+    created_at        DATETIME,
+    updated_by        BIGINT,
+    updated_at        DATETIME,
+    deleted           TINYINT DEFAULT 0,
+    version           INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ins_plan_target ON ins_plan (target_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_ins_plan_active ON ins_plan (active);
+
+-- 点检任务（plan_id 为空的手工任务不受 uk_ins_task_slot 约束：唯一索引允许多个 NULL）
+CREATE TABLE IF NOT EXISTS ins_task (
+    id                 BIGINT AUTO_INCREMENT PRIMARY KEY,
+    task_no            VARCHAR(32)  NOT NULL,
+    plan_id            BIGINT,
+    biz_date           DATE         NOT NULL,
+    slot               INT          NOT NULL DEFAULT 0,
+    target_type        VARCHAR(16)  NOT NULL DEFAULT 'ASSET',
+    target_id          BIGINT       NOT NULL,
+    target_name        VARCHAR(200),
+    tpl_ver_id         BIGINT       NOT NULL,
+    window_start_at    DATETIME     NOT NULL,
+    window_end_at      DATETIME     NOT NULL,
+    assignee_type      VARCHAR(16),
+    assignee_id        BIGINT,
+    assignee_group_id  BIGINT,
+    assignee_name      VARCHAR(64),
+    status             VARCHAR(16)  NOT NULL DEFAULT 'PENDING',
+    source             VARCHAR(16)  NOT NULL DEFAULT 'AUTO',
+    correct_of_task_id BIGINT,
+    started_at         DATETIME,
+    finished_at        DATETIME,
+    late_flag          TINYINT      NOT NULL DEFAULT 0,
+    void_reason        VARCHAR(500),
+    void_by            BIGINT,
+    void_at            DATETIME,
+    created_by         BIGINT,
+    created_at         DATETIME,
+    updated_by         BIGINT,
+    updated_at         DATETIME,
+    deleted            TINYINT DEFAULT 0,
+    version            INT     DEFAULT 0,
+    CONSTRAINT uk_ins_task_no UNIQUE (task_no),
+    CONSTRAINT uk_ins_task_slot UNIQUE (plan_id, biz_date, slot)
+);
+CREATE INDEX IF NOT EXISTS idx_ins_task_assignee ON ins_task (assignee_id, status, biz_date);
+CREATE INDEX IF NOT EXISTS idx_ins_task_group ON ins_task (assignee_group_id, status, biz_date);
+CREATE INDEX IF NOT EXISTS idx_ins_task_target ON ins_task (target_type, target_id, biz_date);
+CREATE INDEX IF NOT EXISTS idx_ins_task_deadline ON ins_task (status, window_end_at);
+
+-- 任务操作日志（只增不改）
+CREATE TABLE IF NOT EXISTS ins_task_log (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    task_id       BIGINT       NOT NULL,
+    action        VARCHAR(16)  NOT NULL,
+    from_status   VARCHAR(16),
+    to_status     VARCHAR(16),
+    note          VARCHAR(500),
+    operator_id   BIGINT,
+    operator_name VARCHAR(64),
+    created_at    DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_ins_task_log_task ON ins_task_log (task_id, created_at);
+
+-- 点检记录
+CREATE TABLE IF NOT EXISTS ins_record (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    record_no        VARCHAR(32)   NOT NULL,
+    task_id          BIGINT        NOT NULL,
+    revision         INT           NOT NULL DEFAULT 1,
+    target_type      VARCHAR(16)   NOT NULL DEFAULT 'ASSET',
+    target_id        BIGINT        NOT NULL,
+    tpl_ver_id       BIGINT        NOT NULL,
+    executor_id      BIGINT,
+    executor_name    VARCHAR(64),
+    started_at       DATETIME,
+    submitted_at     DATETIME,
+    duration_sec     INT,
+    client_time      DATETIME,
+    server_time      DATETIME,
+    result           VARCHAR(16)   NOT NULL,
+    abnormal_count   INT           NOT NULL DEFAULT 0,
+    photo_count      INT           NOT NULL DEFAULT 0,
+    offline_flag     TINYINT       NOT NULL DEFAULT 0,
+    time_skew_flag   TINYINT       NOT NULL DEFAULT 0,
+    client_record_id VARCHAR(64),
+    latitude         DECIMAL(10,6),
+    longitude        DECIMAL(10,6),
+    accuracy         DECIMAL(10,2),
+    device_info      VARCHAR(200),
+    superseded       TINYINT       NOT NULL DEFAULT 0,
+    superseded_by    BIGINT,
+    remark           VARCHAR(500),
+    created_by       BIGINT,
+    created_at       DATETIME,
+    updated_by       BIGINT,
+    updated_at       DATETIME,
+    deleted          TINYINT DEFAULT 0,
+    version          INT     DEFAULT 0,
+    CONSTRAINT uk_ins_record_no UNIQUE (record_no),
+    CONSTRAINT uk_ins_record_rev UNIQUE (task_id, revision),
+    CONSTRAINT uk_ins_record_client UNIQUE (client_record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ins_record_target ON ins_record (target_type, target_id, submitted_at);
+CREATE INDEX IF NOT EXISTS idx_ins_record_executor ON ins_record (executor_id, submitted_at);
+
+-- 记录明细
+CREATE TABLE IF NOT EXISTS ins_record_item (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    record_id   BIGINT        NOT NULL,
+    tpl_item_id BIGINT        NOT NULL,
+    item_name   VARCHAR(100)  NOT NULL,
+    item_type   VARCHAR(16)   NOT NULL,
+    value_text  VARCHAR(500),
+    value_num   DECIMAL(12,3),
+    value_json  TEXT,
+    judge       VARCHAR(8)    NOT NULL,
+    remark      VARCHAR(500),
+    sort_no     INT           DEFAULT 100,
+    created_at  DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_ins_ri_record ON ins_record_item (record_id, sort_no);
+
+-- 记录照片
+CREATE TABLE IF NOT EXISTS ins_record_photo (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    record_id      BIGINT       NOT NULL,
+    item_id        BIGINT,
+    file_path      VARCHAR(300) NOT NULL,
+    file_name      VARCHAR(200),
+    md5            VARCHAR(32),
+    file_size      BIGINT,
+    taken_at       DATETIME,
+    watermark_json VARCHAR(500),
+    sort_no        INT          DEFAULT 100,
+    created_by     BIGINT,
+    created_at     DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_ins_rp_record ON ins_record_photo (record_id, sort_no);
+CREATE INDEX IF NOT EXISTS idx_ins_rp_md5 ON ins_record_photo (md5);
+
+-- 点检异常单
+CREATE TABLE IF NOT EXISTS ins_issue (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    issue_no      VARCHAR(32)   NOT NULL,
+    source        VARCHAR(16)   NOT NULL,
+    source_id     BIGINT,
+    task_id       BIGINT,
+    target_type   VARCHAR(16)   NOT NULL DEFAULT 'ASSET',
+    target_id     BIGINT,
+    target_name   VARCHAR(200),
+    title         VARCHAR(200)  NOT NULL,
+    description   VARCHAR(1000),
+    level         VARCHAR(16)   NOT NULL DEFAULT 'MEDIUM',
+    status        VARCHAR(16)   NOT NULL DEFAULT 'OPEN',
+    assignee_id   BIGINT,
+    assignee_name VARCHAR(64),
+    deadline      DATETIME,
+    ack_at        DATETIME,
+    resolved_at   DATETIME,
+    closed_at     DATETIME,
+    close_note    VARCHAR(1000),
+    escalated_at  DATETIME,
+    created_by    BIGINT,
+    created_at    DATETIME,
+    updated_by    BIGINT,
+    updated_at    DATETIME,
+    deleted       TINYINT DEFAULT 0,
+    version       INT     DEFAULT 0,
+    CONSTRAINT uk_ins_issue_no UNIQUE (issue_no)
+);
+CREATE INDEX IF NOT EXISTS idx_ins_issue_status ON ins_issue (status, level, deadline);
+CREATE INDEX IF NOT EXISTS idx_ins_issue_target ON ins_issue (target_type, target_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ins_issue_dedup ON ins_issue (task_id, source, source_id);
+
+-- 异常处理日志（只增不改）
+CREATE TABLE IF NOT EXISTS ins_issue_log (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    issue_id      BIGINT        NOT NULL,
+    action        VARCHAR(16)   NOT NULL,
+    from_status   VARCHAR(16),
+    to_status     VARCHAR(16),
+    note          VARCHAR(1000),
+    operator_id   BIGINT,
+    operator_name VARCHAR(64),
+    created_at    DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_ins_issue_log ON ins_issue_log (issue_id, created_at);
+
+-- 已有开发库补列（H2 支持 ADD COLUMN IF NOT EXISTS，重复执行无副作用）
+ALTER TABLE eqp_asset ADD COLUMN IF NOT EXISTS keeper_id BIGINT;
+ALTER TABLE eqp_asset ADD COLUMN IF NOT EXISTS qr_ver INT NOT NULL DEFAULT 1;
+CREATE INDEX IF NOT EXISTS idx_eqp_asset_keeper ON eqp_asset (keeper_id);

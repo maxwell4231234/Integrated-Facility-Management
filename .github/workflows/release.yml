@@ -30,8 +30,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    name: 版本闸门
+    # 开发期 VERSION 带后缀（如 1.3.0-dev）时不发包。
+    # 否则每次 push 都会把上一个已发布版本的附件替换成「半个新版本」的包：
+    # jar 还是旧的、sql 已经是新的，下包的人升级完发现表多了一半。
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.ver.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        run: |
+          V="$(tr -d ' \r\n' < VERSION)"
+          if [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "release=yes" >> "$GITHUB_OUTPUT"
+            echo "版本 $V 是正式号，继续构建"
+          else
+            echo "release=no" >> "$GITHUB_OUTPUT"
+            echo "::notice::VERSION=$V 带后缀，判定为开发中，跳过发包（不影响推送与同步）"
+          fi
+
   build-and-release:
     name: 构建并发布
+    needs: gate
+    if: needs.gate.outputs.release == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

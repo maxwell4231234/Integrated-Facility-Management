@@ -62,6 +62,8 @@ done 3< "$MIG_CONF"
 for f in "$REPO_ROOT"/sql/[0-9][0-9]-*.sql; do
   [ -e "$f" ] || continue
   base="$(basename "$f")"
+  # 回滚脚本人工执行，绝不进清单：跟着 upgrade.sh 自动跑会把刚建的表删掉
+  case "$base" in *-rollback.sql) continue ;; esac
   nn="$(printf '%s' "$base" | cut -c1-2)"
   [ -n "$(exempt_reason "$nn")" ] && continue
   if ! conf_has "$base"; then

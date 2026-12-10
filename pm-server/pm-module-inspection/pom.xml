@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.company.pm</groupId>
+        <artifactId>pm-server</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>pm-module-inspection</artifactId>
+    <name>pm-module-inspection</name>
+    <description>点检管理：分组 / 项目库 / 模板版本 / 计划 / 任务 / 记录 / 异常</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-common</artifactId>
+        </dependency>
+        <!-- 仅通过 Service 读用户/字典/序号、写任务日志锁，不直接写系统表 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-system</artifactId>
+        </dependency>
+        <!-- 复用设备主数据：读 eqp_asset（含 keeper_id / qr_ver）、写 eqp_log。
+             依赖方向单向：inspection → equipment，equipment 不反向依赖本模块 -->
+        <dependency>
+            <groupId>com.company.pm</groupId>
+            <artifactId>pm-module-equipment</artifactId>
+        </dependency>
+    </dependencies>
+</project>
