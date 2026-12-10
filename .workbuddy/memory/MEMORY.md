@@ -112,3 +112,9 @@ cd pm-web && npm run build                        # 先 mv dist /tmp/xxx，否�
 - `eqp_asset` 加 `keeper_id`：只回填姓名唯一匹配的行，同名留空出待核清单，不在 SQL 里猜
 - `pm-mobile` 产物落 `pm-web/dist/m`（`base:'/m/'`），因为 `upgrade.sh` 整目录替换 `web/`，这样部署脚本零改动；打包脚本要在 pm-web build 之后再加 pm-mobile build
 - 表数基线：1.2.4 为 62 张，加完点检 14 张 → 76
+
+## 本机构建与 CI 闸门
+- 构建：`JAVA_HOME=~/.toolchain/jdk-17.0.21.1+2 ~/.local/toolchain/maven/bin/mvn -o -q -DskipTests compile`（`mvn` 不在 PATH，`./mvnw` 会改 `~/.m2/wrapper` 被沙箱拦）
+- 开发期 `VERSION` 写成 `x.y.z-dev`：`release.yml` 的「版本闸门」job 会跳过发包，避免把上一个正式版的 Release 附件换成「旧 jar + 新 sql」。出包时改回 `x.y.z`
+- `tools/check-migrations.sh` 跳过 `*-rollback.sql`（回滚脚本人工跑，绝不进清单）
+- MariaDB 保留字：`precision` 必须改名（点检用了 `num_precision`）
