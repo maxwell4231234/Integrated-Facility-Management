@@ -63,4 +63,8 @@ public class EqpAsset extends BaseEntity {
     private String remark;
     /** 二维码标签最近打印时间 */
     private LocalDateTime qrPrintedAt;
+    /** 责任人用户 id（点检按人派单用）。keeper 是姓名文本，这个是可派单的账号 */
+    private Long keeperId;
+    /** 二维码版本，+1 即旧标签失效；点检扫码校验签名时会比对 */
+    private Integer qrVer;
 }

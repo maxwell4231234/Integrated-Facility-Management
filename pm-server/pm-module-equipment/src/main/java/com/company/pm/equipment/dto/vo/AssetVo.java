@@ -30,6 +30,8 @@ public class AssetVo {
     private String spec;
 
     private String keeper;
+    /** 责任人用户 id，为空表示只有姓名、点检派单会走兜底分组 */
+    private Long keeperId;
     private String vendor;
     private Long contractId;
 

@@ -209,6 +209,7 @@ public class EqpAssetService {
         vo.setPower(a.getPower());
         vo.setSpec(a.getSpec());
         vo.setKeeper(a.getKeeper());
+        vo.setKeeperId(a.getKeeperId());
         vo.setVendor(a.getVendor());
         vo.setContractId(a.getContractId());
         vo.setInstallDate(a.getInstallDate());
@@ -598,6 +599,7 @@ public class EqpAssetService {
         a.setPower(req.getPower());
         a.setSpec(req.getSpec());
         a.setKeeper(req.getKeeper());
+        a.setKeeperId(req.getKeeperId());
         a.setVendor(req.getVendor());
         a.setContractId(req.getContractId());
         a.setAssetNo(req.getAssetNo());

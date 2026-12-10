@@ -48,6 +48,8 @@ public class AssetSaveRequest {
 
     @Size(max = 64, message = "责任人不能超过 64 字")
     private String keeper;
+    /** 责任人用户 id（点检派单用）；留空表示只填了姓名，点检生成任务时按姓名唯一匹配 */
+    private Long keeperId;
     @Size(max = 100, message = "供应商不能超过 100 字")
     private String vendor;
     private Long contractId;
