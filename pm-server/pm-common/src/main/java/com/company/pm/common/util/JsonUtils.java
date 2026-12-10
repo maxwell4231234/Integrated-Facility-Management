@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
+import java.util.List;
 import java.util.Map;
 
 public final class JsonUtils {
@@ -46,6 +47,19 @@ public final class JsonUtils {
             });
         } catch (Exception e) {
             return Map.of();
+        }
+    }
+
+    /** 把 JSON 文本解析成 List（选项、多选值这类数组） */
+    public static List<Map<String, Object>> parseList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return MAPPER.readValue(json, new TypeReference<List<Map<String, Object>>>() {
+            });
+        } catch (Exception e) {
+            return List.of();
         }
     }
 
