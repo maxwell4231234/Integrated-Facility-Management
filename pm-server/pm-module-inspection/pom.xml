@@ -29,5 +29,13 @@
             <groupId>com.company.pm</groupId>
             <artifactId>pm-module-equipment</artifactId>
         </dependency>
+
+        <!-- 周期计算是纯函数，边界多（2 月、跨年、闰年、HALF_MONTH、CUSTOM_DAYS 的 n=0），
+             用单测固定行为，比起服务造数据可靠得多 -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>
