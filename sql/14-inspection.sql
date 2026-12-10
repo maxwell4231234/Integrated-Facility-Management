@@ -176,11 +176,11 @@ CREATE TABLE IF NOT EXISTS ins_plan (
 CREATE TABLE IF NOT EXISTS ins_task (
   id                 BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
   task_no            VARCHAR(32)  NOT NULL COMMENT 'DJ-yyyyMMdd-0001',
-  plan_id            BIGINT       DEFAULT NULL COMMENT '手工任务为空；为空时不受 uk_ins_task_slot 约束',
+  plan_id            BIGINT       DEFAULT NULL COMMENT '手工任务为空；plan_id 为 NULL 时唯一索引不生效，故手工任务不受 uk_ins_task_slot 约束',
   biz_date           DATE         NOT NULL COMMENT '业务日（跨天班取开始日）',
   slot               INT          NOT NULL DEFAULT 0 COMMENT 'run_times 下标',
   target_type        VARCHAR(16)  NOT NULL DEFAULT 'ASSET',
-  target_id          BIGINT       NOT NULL,
+  target_id          BIGINT       NOT NULL COMMENT '具体设备 id；分类计划展开成多台，故它是幂等键的一部分',
   target_name        VARCHAR(200) DEFAULT NULL COMMENT '设备名快照',
   tpl_ver_id         BIGINT       NOT NULL COMMENT '模板版本写死，模板改版不影响已有任务',
   window_start_at    DATETIME     NOT NULL,
@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS ins_task (
   version            INT          DEFAULT 0,
   PRIMARY KEY (id),
   UNIQUE KEY uk_ins_task_no (task_no),
-  UNIQUE KEY uk_ins_task_slot (plan_id, biz_date, slot),
+  UNIQUE KEY uk_ins_task_slot (plan_id, biz_date, slot, target_id),
   KEY idx_ins_task_assignee (assignee_id, status, biz_date),
   KEY idx_ins_task_group (assignee_group_id, status, biz_date),
   KEY idx_ins_task_target (target_type, target_id, biz_date),
@@ -414,3 +414,28 @@ UPDATE eqp_asset a
 -- 待核清单（不落库）：上线前人工跑一遍，把结果交业务确认后逐个指定。
 -- SELECT id, eqp_no, name, keeper FROM eqp_asset
 --  WHERE keeper IS NOT NULL AND keeper <> '' AND keeper_id IS NULL;
+
+-- ---------------- 幂等键补 target_id（S3 修正） ----------------
+-- 原 uk_ins_task_slot(plan_id, biz_date, slot) 只够支撑「一条计划一台设备」。
+-- 分类计划在生成时会展开成多台设备，同一天同一 slot 有多条任务，3 列唯一键必然撞车。
+-- 幂等键补上 target_id 才是「同计划 + 同业务日 + 同班次 + 同设备唯一」。
+-- 手工任务 plan_id 为 NULL，唯一索引对 NULL 不生效，因此不受影响（与原来一致）。
+-- 建表语句已是 4 列；这里只处理「已经跑过旧版脚本」的库。
+DROP PROCEDURE IF EXISTS pm_fix_ins_task_slot_uk;
+DELIMITER $$
+CREATE PROCEDURE pm_fix_ins_task_slot_uk()
+BEGIN
+  DECLARE col_cnt INT DEFAULT 0;
+  SELECT COUNT(*) INTO col_cnt
+    FROM information_schema.STATISTICS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'ins_task'
+     AND INDEX_NAME = 'uk_ins_task_slot';
+  IF col_cnt = 3 THEN
+    ALTER TABLE ins_task DROP INDEX uk_ins_task_slot;
+    ALTER TABLE ins_task ADD UNIQUE KEY uk_ins_task_slot (plan_id, biz_date, slot, target_id);
+  END IF;
+END$$
+DELIMITER ;
+CALL pm_fix_ins_task_slot_uk();
+DROP PROCEDURE IF EXISTS pm_fix_ins_task_slot_uk;

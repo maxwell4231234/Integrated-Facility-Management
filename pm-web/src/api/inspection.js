@@ -35,3 +35,19 @@ export const insVerItems = (verId) => request.get(`/inspection/templates/version
 export const insVerSaveItems = (verId, items) => request.put(`/inspection/templates/versions/${verId}/items`, items)
 export const insVerPublish = (verId, data) => request.post(`/inspection/templates/versions/${verId}/publish`, data)
 export const insVerArchive = (verId) => request.post(`/inspection/templates/versions/${verId}/archive`)
+
+// ---------- 计划 ----------
+export const insPlanPage = (params) => request.get('/inspection/plans', { params })
+export const insPlanOptions = () => request.get('/inspection/plans/options')
+export const insPlanGet = (id) => request.get(`/inspection/plans/${id}`)
+export const insPlanCreate = (data) => request.post('/inspection/plans', data)
+export const insPlanUpdate = (id, data) => request.put(`/inspection/plans/${id}`, data)
+export const insPlanSetActive = (id, active) => request.put(`/inspection/plans/${id}/active`, null, { params: { active } })
+export const insPlanDelete = (id) => request.delete(`/inspection/plans/${id}`)
+
+// ---------- 任务 ----------
+export const insTaskPage = (params) => request.get('/inspection/tasks', { params })
+export const insTaskGet = (id) => request.get(`/inspection/tasks/${id}`)
+/** 手工补跑生成（幂等，重复调不会重复建） */
+export const insTaskGenerate = (date) => request.post('/inspection/tasks/generate', null, { params: { date } })
+export const insTaskCountByPlan = (date) => request.get('/inspection/tasks/count-by-plan', { params: { date } })

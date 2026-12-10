@@ -304,4 +304,28 @@ class InsCycleCalculatorTest {
         assertTrue(calc.isWeekend(d(2026, 12, 12)), "周六");
         assertTrue(calc.isWeekend(d(2026, 12, 13)), "周日");
     }
+
+    // ------------------------------------------------------------------ 中文描述
+
+    @Test
+    @DisplayName("describe：六种周期各给一句人话，前端列表与表单回显都靠它")
+    void describeAllCycles() {
+        assertEquals("每天", calc.describe(plan(InsConstants.CYCLE_DAY, null)));
+        assertEquals("每月 1、16 号", calc.describe(plan(InsConstants.CYCLE_HALF_MONTH, null)));
+        assertEquals("每周周一、周三、周五", calc.describe(plan(InsConstants.CYCLE_WEEK, "1,3,5")));
+        assertEquals("每月 15 号", calc.describe(plan(InsConstants.CYCLE_MONTH, "15")));
+        assertEquals("每季首月（1/4/7/10 月）10 号",
+                calc.describe(plan(InsConstants.CYCLE_QUARTER, "1,4,7,10@10")));
+        assertEquals("每 5 天", calc.describe(plan(InsConstants.CYCLE_CUSTOM_DAYS, "5")));
+    }
+
+    @Test
+    @DisplayName("describe：配置不完整时给提示文案，不抛异常、不显示 null")
+    void describeBadConfig() {
+        assertEquals("每周（未指定周几）", calc.describe(plan(InsConstants.CYCLE_WEEK, "")));
+        assertEquals("每月（未指定日期）", calc.describe(plan(InsConstants.CYCLE_MONTH, null)));
+        assertEquals("每季度（配置不完整）", calc.describe(plan(InsConstants.CYCLE_QUARTER, "1,4,7,10")));
+        assertEquals("每 N 天（配置不完整）", calc.describe(plan(InsConstants.CYCLE_CUSTOM_DAYS, "0")));
+        assertEquals("", calc.describe(null));
+    }
 }

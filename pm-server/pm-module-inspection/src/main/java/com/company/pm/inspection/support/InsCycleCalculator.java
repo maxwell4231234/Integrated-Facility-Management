@@ -189,6 +189,62 @@ public class InsCycleCalculator {
         return d.getDayOfWeek().getValue() >= 6;
     }
 
+    // ------------------------------------------------------------------ 给人看的描述
+
+    private static final String[] WEEK_NAMES = {"", "周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+
+    /**
+     * 周期的中文描述，列表页和表单回显都用它。非法配置不抛异常，退化成原值（如 {@code "WEEK 1,x"}）。
+     */
+    public String describe(InsPlan p) {
+        if (p == null || !InsConstants.isCycleType(p.getCycleType())) {
+            return p == null ? "" : String.valueOf(p.getCycleType());
+        }
+        switch (p.getCycleType()) {
+            case InsConstants.CYCLE_DAY:
+                return "每天";
+            case InsConstants.CYCLE_HALF_MONTH:
+                return "每月 1、16 号";
+            case InsConstants.CYCLE_WEEK: {
+                List<Integer> days = intCsv(p.getCycleValue());
+                StringBuilder sb = new StringBuilder("每周");
+                for (int i = 0; i < days.size(); i++) {
+                    Integer d = days.get(i);
+                    sb.append(i > 0 ? "、" : "")
+                            .append(d >= 1 && d <= 7 ? WEEK_NAMES[d] : String.valueOf(d));
+                }
+                return days.isEmpty() ? "每周（未指定周几）" : sb.toString();
+            }
+            case InsConstants.CYCLE_MONTH: {
+                Integer dom = intVal(p.getCycleValue());
+                return dom == null ? "每月（未指定日期）" : "每月 " + dom + " 号";
+            }
+            case InsConstants.CYCLE_QUARTER: {
+                String v = p.getCycleValue();
+                if (v == null || v.indexOf('@') < 0) {
+                    return "每季度（配置不完整）";
+                }
+                int at = v.indexOf('@');
+                Integer dom = intVal(v.substring(at + 1));
+                List<Integer> months = intCsv(v.substring(0, at));
+                if (dom == null || months.isEmpty()) {
+                    return "每季度（配置不完整）";
+                }
+                StringBuilder sb = new StringBuilder("每季首月（");
+                for (int i = 0; i < months.size(); i++) {
+                    sb.append(i > 0 ? "/" : "").append(months.get(i));
+                }
+                return sb.append(" 月）").append(dom).append(" 号").toString();
+            }
+            case InsConstants.CYCLE_CUSTOM_DAYS: {
+                Integer n = intVal(p.getCycleValue());
+                return n == null || n <= 0 ? "每 N 天（配置不完整）" : "每 " + n + " 天";
+            }
+            default:
+                return String.valueOf(p.getCycleType());
+        }
+    }
+
     // ------------------------------------------------------------------ 解析小工具
 
     /** "1,3,5" → [1,3,5]；非法项直接丢弃（一条脏配置不该让整条计划失效）。 */
@@ -223,10 +279,29 @@ public class InsCycleCalculator {
 
     /** 非法时间兜底成默认值并记 warn —— 见类注释「配置非法不抛异常」。 */
     private LocalTime timeOr(String v, LocalTime fallback, String field, InsPlan p) {
-        if (v == null || v.trim().isEmpty()) {
-            return fallback;
+        LocalTime t = tryParseTime(v);
+        if (t != null) {
+            return t;
+        }
+        if (v != null && !v.trim().isEmpty()) {
+            log.warn("点检计划 {} 的 {} 不是合法时间：{}，按 {} 处理",
+                    p == null ? null : p.getId(), field, v, fallback);
+        }
+        return fallback;
+    }
+
+    /**
+     * {@code "08:00"} / {@code "8:00"} / {@code "08:00:00"} 都能解析，失败返回 {@code null}。
+     * 计划保存在这里校验格式，定时任务那边则兜底默认值 —— 同一套解析，两处行为一致。
+     */
+    public static LocalTime tryParseTime(String v) {
+        if (v == null) {
+            return null;
         }
         String t = v.trim();
+        if (t.isEmpty()) {
+            return null;
+        }
         try {
             return LocalTime.parse(t, FLEX_HM);
         } catch (Exception ignore) {
@@ -235,9 +310,7 @@ public class InsCycleCalculator {
         try {
             return LocalTime.parse(t, FLEX_HMS);
         } catch (Exception ignore) {
-            log.warn("点检计划 {} 的 {} 不是合法时间：{}，按 {} 处理",
-                    p == null ? null : p.getId(), field, v, fallback);
-            return fallback;
+            return null;
         }
     }
 

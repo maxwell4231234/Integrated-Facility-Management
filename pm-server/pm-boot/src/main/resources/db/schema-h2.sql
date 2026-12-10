@@ -1596,8 +1596,12 @@ CREATE TABLE IF NOT EXISTS ins_task (
     deleted            TINYINT DEFAULT 0,
     version            INT     DEFAULT 0,
     CONSTRAINT uk_ins_task_no UNIQUE (task_no),
-    CONSTRAINT uk_ins_task_slot UNIQUE (plan_id, biz_date, slot)
+    CONSTRAINT uk_ins_task_slot UNIQUE (plan_id, biz_date, slot, target_id)
 );
+-- 存量开发库修正：旧版唯一键只有 3 列，分类计划展开成多台设备会撞键，放宽到含 target_id。
+-- 3 列 → 4 列是放宽约束，已有数据必然满足；每次启动重建这个小索引，代价可忽略。
+ALTER TABLE ins_task DROP CONSTRAINT IF EXISTS uk_ins_task_slot;
+ALTER TABLE ins_task ADD CONSTRAINT uk_ins_task_slot UNIQUE (plan_id, biz_date, slot, target_id);
 CREATE INDEX IF NOT EXISTS idx_ins_task_assignee ON ins_task (assignee_id, status, biz_date);
 CREATE INDEX IF NOT EXISTS idx_ins_task_group ON ins_task (assignee_group_id, status, biz_date);
 CREATE INDEX IF NOT EXISTS idx_ins_task_target ON ins_task (target_type, target_id, biz_date);
