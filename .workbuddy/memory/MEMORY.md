@@ -104,3 +104,11 @@ cd pm-web && npm run build                        # 先 mv dist /tmp/xxx，否�
 - 数据范围 `sys_role.data_scope`：`ALL`(默认) / `DEPT` / `SELF`，按 `created_by` 反查部门，只拦 7 张单据表
 - 敏感字段 `@Masked`：金额无权限返回 `null`，电话/姓名返回掩码；导出侧要单独判（EasyExcel 不走 Jackson）
 - 权限与数据范围都写在 JWT 里，**改完要重新登录**
+
+## 点检模块（进行中，2026-12 起）
+
+- 任务清单：`docs/点检模块-任务清单.md`（81 项，S1~S8，每项有编号 `S3-05` / 落点 / 判据），方案稿 `docs/点检模块-实施方案.md` 的 20 条断言已映射到具体任务
+- 加模块除了「六件事」，还有两个必查：**`DataSeeder.BIZ_MODULES` 不加模块名 = 一条权限都没有，页面全 1006**；**内置角色只有 ADMIN/ENGINEER/OPERATOR**，方案里提到的「点检员」要先 `ensureRole("INSPECTOR")`
+- `eqp_asset` 加 `keeper_id`：只回填姓名唯一匹配的行，同名留空出待核清单，不在 SQL 里猜
+- `pm-mobile` 产物落 `pm-web/dist/m`（`base:'/m/'`），因为 `upgrade.sh` 整目录替换 `web/`，这样部署脚本零改动；打包脚本要在 pm-web build 之后再加 pm-mobile build
+- 表数基线：1.2.4 为 62 张，加完点检 14 张 → 76
