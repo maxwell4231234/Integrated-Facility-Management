@@ -302,6 +302,35 @@ public final class InsConstants {
         TPL_STATUSES.put(TPL_ARCHIVED, "已归档");
     }
 
+    // ---------------------------------------------------------------- 扫码分支（/mobile/scan）
+
+    /** 有可执行任务：直接进执行页 */
+    public static final String SCAN_TASK = "TASK";
+    /** 今日已完成：跳结果页，不重复建单 */
+    public static final String SCAN_DONE = "DONE";
+    /** 今日无计划任务：客户端按「临时点检」建 MANUAL 任务 */
+    public static final String SCAN_NO_TASK = "NO_TASK";
+
+    public static final Map<String, String> SCAN_BRANCHES = new LinkedHashMap<>();
+
+    static {
+        SCAN_BRANCHES.put(SCAN_TASK, "有可执行任务");
+        SCAN_BRANCHES.put(SCAN_DONE, "今日已完成");
+        SCAN_BRANCHES.put(SCAN_NO_TASK, "今日无计划任务");
+    }
+
+    /** 模板来源：任务自带的版本（历史任务必须按当时的版本填，不能用今天的最新版） */
+    public static final String TPL_SRC_TASK = "TASK";
+    /** 模板来源：按计划/历史推断出模板后，取当前生效的最新版本 */
+    public static final String TPL_SRC_CURRENT = "CURRENT";
+
+    public static final Map<String, String> TPL_SOURCES = new LinkedHashMap<>();
+
+    static {
+        TPL_SOURCES.put(TPL_SRC_TASK, "任务版本");
+        TPL_SOURCES.put(TPL_SRC_CURRENT, "当前生效版本");
+    }
+
     // ---------------------------------------------------------------- 错误码（基址 13000）
 
     /** 模板已发布，不可修改 */
@@ -420,5 +449,13 @@ public final class InsConstants {
 
     public static boolean isTaskStatus(String code) {
         return code != null && TASK_STATUSES.containsKey(code);
+    }
+
+    public static String scanBranchLabel(String code) {
+        return label(SCAN_BRANCHES, code);
+    }
+
+    public static String tplSourceLabel(String code) {
+        return label(TPL_SOURCES, code);
     }
 }
