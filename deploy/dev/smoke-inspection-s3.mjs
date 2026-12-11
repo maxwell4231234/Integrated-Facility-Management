@@ -236,6 +236,153 @@ async function main() {
     cycleSaved.every((s) => s.row && s.row.cycleText === s.c.expect),
     cycleSaved.map((s) => `${s.c.type}=${s.row ? s.row.cycleText : 'null'}`).join(' | '))
 
+  // ---------------- S3-09 / S3-13：任务操作与操作轨迹（断言 8、14） ----------------
+  const u2 = await api('POST', '/system/users', {
+    username: `s3smk${stamp}`,
+    realName: NAME('回归执行人'),
+    password: 'Smoke@123456',
+    status: 1
+  })
+  ok('S3-09 建第二个用户（转派目标）', !!u2, lastError && `code=${lastError.code} ${lastError.message}`)
+
+  const taskOfAsset = async (assetId) => {
+    const page = await api('GET', `/inspection/tasks?bizDate=${today}&targetId=${assetId}&size=5`)
+    return page && page.list && page.list[0] ? page.list[0] : null
+  }
+  const logsOf = async (id) => {
+    const d = await api('GET', `/inspection/tasks/${id}`)
+    return (d && d.logs) || []
+  }
+
+  const nA1 = await taskOfAsset(a1)   // PENDING、责任人=我 → 转派、作废
+  const nA2 = await taskOfAsset(a2)   // PENDING、待认领 → 留给断言 7 被设备巡检作废
+  const nA3 = await taskOfAsset(a3)   // PENDING、待认领 → 认领 → 开始（执行中，断言 7 不该动它）
+  ok('S3-09 取到 A1/A2/A3 三条任务', !!nA1 && !!nA2 && !!nA3,
+    `${nA1 && nA1.taskNo} / ${nA2 && nA2.taskNo} / ${nA3 && nA3.taskNo}`)
+  ok('断言8 生成时已写一条 CREATE 日志',
+    (await logsOf(nA1.id)).some((l) => l.action === 'CREATE'),
+    (await logsOf(nA1.id)).map((l) => l.action).join(','))
+
+  // 断言 8：转派后日志多一条
+  const before = (await logsOf(nA1.id)).length
+  const tr = await request('POST', `/inspection/tasks/${nA1.id}/transfer?toUserId=${u2}`)
+  const afterTr = await logsOf(nA1.id)
+  ok('断言8 转派后日志多一条且动作是 TRANSFER',
+    tr.code === 0 && afterTr.length === before + 1 && afterTr[afterTr.length - 1].action === 'TRANSFER',
+    `logs ${before} → ${afterTr.length}，最后一条=${afterTr.length ? afterTr[afterTr.length - 1].action : 'null'}`)
+  ok('断言8 转派日志记了「原执行人 → 新执行人」',
+    afterTr.length > 0 && String(afterTr[afterTr.length - 1].note || '').includes('回归执行人'),
+    afterTr.length ? afterTr[afterTr.length - 1].note : '')
+
+  // 认领 + 开始（A3）
+  const claim = await request('POST', `/inspection/tasks/${nA3.id}/claim`)
+  const afterClaim = await logsOf(nA3.id)
+  ok('S3-09 认领写 CLAIM 日志、执行人变成当前用户',
+    claim.code === 0 && afterClaim[afterClaim.length - 1].action === 'CLAIM'
+      && Number((await taskOfAsset(a3)).assigneeId) === Number(meId),
+    claim.code === 0 ? afterClaim[afterClaim.length - 1].action : `code=${claim.code}`)
+
+  const st = await request('POST', `/inspection/tasks/${nA3.id}/start`)
+  const afterStart = await logsOf(nA3.id)
+  const stAgain = await request('POST', `/inspection/tasks/${nA3.id}/start`)
+  ok('S3-09 开始执行：PENDING → IN_PROGRESS，写 START 日志',
+    st.code === 0 && (await taskOfAsset(a3)).status === 'IN_PROGRESS'
+      && afterStart[afterStart.length - 1].action === 'START',
+    `status=${(await taskOfAsset(a3)).status} last=${afterStart[afterStart.length - 1].action}`)
+  ok('S3-09 重复开始幂等：不报错、不重复写日志',
+    stAgain.code === 0 && (await logsOf(nA3.id)).length === afterStart.length,
+    `code=${stAgain.code} logs=${(await logsOf(nA3.id)).length}`)
+
+  // 断言 14 口径：非 PENDING 一律 13005（DONE 在 S4 才有提交接口，走的是同一分支）
+  const trDoing = await request('POST', `/inspection/tasks/${nA3.id}/transfer?toUserId=${u2}`)
+  ok('断言14 执行中的任务转派被拒（13005）', trDoing.code === 13005, `code=${trDoing.code} ${trDoing.message}`)
+
+  // 作废（需管理态，脚本开头已进入）→ 作废后再转派仍是 13005
+  const voidRes = await request('POST', `/inspection/tasks/${nA1.id}/void?reason=${encodeURIComponent('S3 回归人工作废')}`)
+  const afterVoid = await logsOf(nA1.id)
+  ok('S3-09 作废写 VOID 日志、状态变已作废',
+    voidRes.code === 0 && (await taskOfAsset(a1)).status === 'VOID'
+      && afterVoid[afterVoid.length - 1].action === 'VOID',
+    `code=${voidRes.code} status=${(await taskOfAsset(a1)).status}`)
+  const trVoid = await request('POST', `/inspection/tasks/${nA1.id}/transfer?toUserId=${u2}`)
+  ok('断言14 已作废的任务转派被拒（13005）', trVoid.code === 13005, `code=${trVoid.code} ${trVoid.message}`)
+
+  // ---------------- 断言 7 / S3-08：设备报废后未执行任务作废，执行中的不动 ----------------
+  await api('PUT', `/equipment/assets/${a2}/status`, { status: 'SCRAPPED', reason: '断言7 造数' })
+  await api('PUT', `/equipment/assets/${a3}/status`, { status: 'SCRAPPED', reason: '断言7 造数' })
+  const sweep = await api('POST', '/inspection/jobs/device-sweep/run')
+  const tA2after = await taskOfAsset(a2)
+  const tA3after = await taskOfAsset(a3)
+  ok('断言7 报废设备的未执行任务变 VOID，原因 DEVICE_STATUS',
+    tA2after && tA2after.status === 'VOID' && tA2after.voidReason === 'DEVICE_STATUS',
+    tA2after && `status=${tA2after.status} reason=${tA2after.voidReason}`)
+  ok('S3-08 执行中的任务不被设备巡检作废',
+    tA3after && tA3after.status === 'IN_PROGRESS',
+    tA3after && `status=${tA3after.status}`)
+  ok('S3-08 巡检同时写了 VOID 日志（可追溯为什么被作废）',
+    (await logsOf(a2 ? nA2.id : 0)).some((l) => l.action === 'VOID'),
+    nA2 && (await logsOf(nA2.id)).map((l) => l.action).join(','))
+  ok('S3-08 巡检返回作废条数 >= 1', sweep && Number(sweep.voided) >= 1, sweep && `voided=${sweep.voided}`)
+
+  // ---------------- 断言 20 / S3-11 / S3-12：二维码签名与重生成 ----------------
+  const qr = await api('GET', `/inspection/qr/asset/${a1}`)
+  ok('S3-11 取码格式 IFM1|A|{assetId}|{16 位 hex}',
+    qr && new RegExp(`^IFM1\\|A\\|${a1}\\|[0-9a-f]{16}$`).test(qr.code), qr && qr.code)
+
+  const scanned = qr ? await api('GET', `/inspection/qr/scan?code=${encodeURIComponent(qr.code)}`) : null
+  ok('断言20 签名标签能扫出设备（via=SIGNED）',
+    scanned && Number(scanned.assetId) === Number(a1) && scanned.via === 'SIGNED',
+    scanned && `asset=${scanned.assetId} via=${scanned.via}`)
+
+  const last = qr ? qr.code.slice(-1) : '0'
+  const tampered = qr ? qr.code.slice(0, -1) + (last === '0' ? '1' : '0') : 'x'
+  const bad = await request('GET', `/inspection/qr/scan?code=${encodeURIComponent(tampered)}`)
+  ok('断言20 签名改 1 位被拒（13010）', bad.code === 13010, `code=${bad.code} ${bad.message}`)
+
+  const a1Detail = await api('GET', `/equipment/assets/${a1}`)
+  const legacy = a1Detail && a1Detail.eqpNo
+    ? await api('GET', `/inspection/qr/scan?code=${encodeURIComponent(a1Detail.eqpNo)}`) : null
+  ok('断言20 旧标签（纯 eqp_no）也能扫出设备',
+    legacy && Number(legacy.assetId) === Number(a1) && legacy.via === 'EQP_NO',
+    legacy ? `eqpNo=${a1Detail.eqpNo} via=${legacy.via}` : `eqpNo=${a1Detail && a1Detail.eqpNo}`)
+
+  const regen = await api('POST', `/inspection/qr/asset/${a1}/regenerate`)
+  const oldAfter = qr ? await request('GET', `/inspection/qr/scan?code=${encodeURIComponent(qr.code)}`) : { code: -1 }
+  ok('S3-12 重生成后 qr_ver +1，旧标签立即失效（13010）',
+    regen && qr && Number(regen.qrVer) === Number(qr.qrVer) + 1 && oldAfter.code === 13010,
+    `qrVer ${qr && qr.qrVer} → ${regen && regen.qrVer}，旧码 code=${oldAfter.code}`)
+
+  const qr2 = await api('GET', `/inspection/qr/asset/${a1}`)
+  const scanned2 = qr2 ? await api('GET', `/inspection/qr/scan?code=${encodeURIComponent(qr2.code)}`) : null
+  ok('S3-12 新标签可正常扫码', scanned2 && Number(scanned2.assetId) === Number(a1), qr2 && qr2.code)
+
+  const batch = await api('POST', '/inspection/qr/batch', [a1, a2])
+  ok('S3-11 批量取码跳过不可用设备（a2 已报废）',
+    Array.isArray(batch) && batch.length === 1 && Number(batch[0].assetId) === Number(a1),
+    `返回 ${Array.isArray(batch) ? batch.length : 'null'} 条`)
+
+  const notInUse = await request('GET', `/inspection/qr/asset/${a2}`)
+  ok('S3-11 报废设备单台取码被拒（存 13003）', notInUse.code === 13003, `code=${notInUse.code} ${notInUse.message}`)
+
+  // ---------------- 断言 4：当天任务仍用 v1，次日任务用 v2 ----------------
+  const verId2 = await api('POST', `/inspection/templates/${tplId}/versions`)
+  const pub2 = verId2
+    ? await api('POST', `/inspection/templates/versions/${verId2}/publish`, { changeNote: 'S3 断言4 造 v2' })
+    : null
+  ok('断言4 基于 v1 另存 v2 并发布（不传 effective_from，默认次日 00:00）',
+    !!verId2 && pub2 !== null, lastError && `code=${lastError.code} ${lastError.message}`)
+
+  const tomorrow = dayOffset(1)
+  await api('POST', `/inspection/tasks/generate?date=${tomorrow}`)
+  const a6Today = await api('GET', `/inspection/tasks?bizDate=${today}&targetId=${a6}&size=5`)
+  const a6Tomorrow = await api('GET', `/inspection/tasks?bizDate=${tomorrow}&targetId=${a6}&size=5`)
+  const todayVer = a6Today && a6Today.list[0] && a6Today.list[0].tplVerId
+  const tomorrowVer = a6Tomorrow && a6Tomorrow.list[0] && a6Tomorrow.list[0].tplVerId
+  ok('断言4 业务日当天的任务仍指向 v1',
+    Number(todayVer) === Number(verId), `today.tplVerId=${todayVer} v1=${verId}`)
+  ok('断言4 业务日次日的任务指向 v2',
+    Number(tomorrowVer) === Number(verId2), `tomorrow.tplVerId=${tomorrowVer} v2=${verId2}`)
+
   // ---------------- 汇总 ----------------
   const pass = results.filter((r) => r.pass).length
   const fail = results.length - pass

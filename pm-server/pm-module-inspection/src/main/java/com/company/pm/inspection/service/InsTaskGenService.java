@@ -4,8 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.inspection.constant.InsConstants;
 import com.company.pm.inspection.entity.InsPlan;
 import com.company.pm.inspection.entity.InsTask;
-import com.company.pm.inspection.entity.InsTaskLog;
-import com.company.pm.inspection.mapper.InsTaskLogMapper;
 import com.company.pm.inspection.mapper.InsTaskMapper;
 import com.company.pm.inspection.support.InsCycleCalculator;
 import com.company.pm.inspection.support.InsTaskNoGenerator;
@@ -22,6 +20,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -42,7 +41,7 @@ public class InsTaskGenService {
     private final InsPlanService planService;
     private final InsTplService tplService;
     private final InsTaskMapper taskMapper;
-    private final InsTaskLogMapper taskLogMapper;
+    private final InsTaskLogService taskLogService;
     private final InsCycleCalculator calculator;
     private final InsTaskNoGenerator taskNoGenerator;
     private final JdbcTemplate jdbcTemplate;
@@ -50,14 +49,14 @@ public class InsTaskGenService {
     public InsTaskGenService(InsPlanService planService,
                              InsTplService tplService,
                              InsTaskMapper taskMapper,
-                             InsTaskLogMapper taskLogMapper,
+                             InsTaskLogService taskLogService,
                              InsCycleCalculator calculator,
                              InsTaskNoGenerator taskNoGenerator,
                              JdbcTemplate jdbcTemplate) {
         this.planService = planService;
         this.tplService = tplService;
         this.taskMapper = taskMapper;
-        this.taskLogMapper = taskLogMapper;
+        this.taskLogService = taskLogService;
         this.calculator = calculator;
         this.taskNoGenerator = taskNoGenerator;
         this.jdbcTemplate = jdbcTemplate;
@@ -140,6 +139,123 @@ public class InsTaskGenService {
                 "SELECT COALESCE(MAX(advance_days), 0) FROM ins_plan WHERE deleted = 0 AND active = 1",
                 Integer.class);
         return Math.max(0, Math.min(max == null ? 0 : max, 30));
+    }
+
+    // ---------------------------------------------------------------- 超时标记
+
+    /**
+     * 把「窗口结束 + 计划延后期」都已过完的 {@code PENDING} 任务标成 {@code TIMEOUT}。
+     *
+     * <p>延时按任务所属计划的 {@code delay_days} 算，手工任务没有计划、按 0 算。
+     * 判定放在 Java 里做而不是 SQL：{@code DATE_SUB/NOW()} 这类函数 H2 与 MariaDB 写法不通用，
+     * 而且候选集本来就只剩「窗口已过」的几十条，逐条比较比拼跨库函数稳。
+     */
+    public int markOverdue() {
+        LocalDateTime now = LocalDateTime.now();
+        List<InsTask> candidates = taskMapper.selectList(new LambdaQueryWrapper<InsTask>()
+                .eq(InsTask::getStatus, InsConstants.TASK_PENDING)
+                .lt(InsTask::getWindowEndAt, now));
+        if (candidates.isEmpty()) {
+            return 0;
+        }
+        Map<Long, Integer> delays = planDelays(candidates.stream()
+                .map(InsTask::getPlanId).filter(Objects::nonNull).distinct().toList());
+        int marked = 0;
+        for (InsTask t : candidates) {
+            int delay = delays.getOrDefault(t.getPlanId(), 0);
+            if (!t.getWindowEndAt().plusDays(delay).isBefore(now)) {
+                continue;
+            }
+            t.setStatus(InsConstants.TASK_TIMEOUT);
+            taskMapper.updateById(t);
+            writeLog(t.getId(), InsConstants.ACT_TIMEOUT, InsConstants.TASK_PENDING,
+                    InsConstants.TASK_TIMEOUT,
+                    "窗口结束 " + t.getWindowEndAt() + " 且延后 " + delay + " 天已过，自动判超时");
+            marked++;
+        }
+        return marked;
+    }
+
+    private Map<Long, Integer> planDelays(List<Long> planIds) {
+        Map<Long, Integer> out = new HashMap<>();
+        if (planIds.isEmpty()) {
+            return out;
+        }
+        String in = planIds.stream().map(x -> "?").collect(Collectors.joining(","));
+        for (Map<String, Object> r : jdbcTemplate.queryForList(
+                "SELECT id, delay_days FROM ins_plan WHERE deleted = 0 AND id IN (" + in + ")",
+                planIds.toArray())) {
+            out.put(((Number) r.get("id")).longValue(),
+                    r.get("delay_days") == null ? 0 : ((Number) r.get("delay_days")).intValue());
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- 设备状态巡检
+
+    /**
+     * 设备停用/报废后，把它的未执行任务作废（{@code void_reason = DEVICE_STATUS}）。
+     *
+     * <p><b>只作废 {@code PENDING}，不动 {@code IN_PROGRESS}</b>：现场可能已经在填记录了，
+     * 自动作废会让已填的数据悬空。执行中的由人工决定「提交完再作废」还是「直接终止」。
+     *
+     * <p>设备被物理删除（查不到）也跳过 —— 数据迁移场景下不该顺手把任务全清掉。
+     */
+    public int sweepInactiveDevices() {
+        List<InsTask> pending = taskMapper.selectList(new LambdaQueryWrapper<InsTask>()
+                .eq(InsTask::getStatus, InsConstants.TASK_PENDING)
+                // 只处理设备任务：将来目标类型扩到分区/位置时，别拿 assetId 去查 eqp_asset
+                .eq(InsTask::getTargetType, InsConstants.TARGET_ASSET));
+        if (pending.isEmpty()) {
+            return 0;
+        }
+        Map<Long, String> unusable = unusableDevices(pending.stream()
+                .map(InsTask::getTargetId).filter(Objects::nonNull).distinct().toList());
+        int voided = 0;
+        for (InsTask t : pending) {
+            String why = unusable.get(t.getTargetId());
+            if (why == null) {
+                continue;
+            }
+            t.setStatus(InsConstants.TASK_VOID);
+            t.setVoidReason(InsConstants.VOID_DEVICE_STATUS);
+            t.setVoidAt(LocalDateTime.now());
+            taskMapper.updateById(t);
+            writeLog(t.getId(), InsConstants.ACT_VOID, InsConstants.TASK_PENDING,
+                    InsConstants.TASK_VOID, why);
+            voided++;
+        }
+        if (voided > 0) {
+            log.info("设备状态巡检：作废未执行任务 {} 条", voided);
+        }
+        return voided;
+    }
+
+    /** 目标设备是否已不可用：返回作废说明，可用则不在 map 里 */
+    private Map<Long, String> unusableDevices(List<Long> assetIds) {
+        Map<Long, String> out = new HashMap<>();
+        for (int i = 0; i < assetIds.size(); i += 500) {
+            List<Long> chunk = assetIds.subList(i, Math.min(i + 500, assetIds.size()));
+            String in = chunk.stream().map(x -> "?").collect(Collectors.joining(","));
+            for (Map<String, Object> r : jdbcTemplate.queryForList(
+                    "SELECT id, name, status, active, deleted FROM eqp_asset WHERE id IN (" + in + ")",
+                    chunk.toArray())) {
+                long id = ((Number) r.get("id")).longValue();
+                String name = (String) r.get("name");
+                String status = (String) r.get("status");
+                int active = r.get("active") == null ? 0 : ((Number) r.get("active")).intValue();
+                int deleted = r.get("deleted") == null ? 0 : ((Number) r.get("deleted")).intValue();
+                if (deleted != 0) {
+                    // 软删除的设备还在表里，任务不能因为「查得到」就留着
+                    out.put(id, "设备「" + name + "」已删除，未执行任务作废");
+                } else if (active == 0) {
+                    out.put(id, "设备「" + name + "」已停账，未执行任务作废");
+                } else if (!"IN_USE".equals(status)) {
+                    out.put(id, "设备「" + name + "」状态为 " + status + "，未执行任务作废");
+                }
+            }
+        }
+        return out;
     }
 
     // ---------------------------------------------------------------- 目标展开
@@ -354,16 +470,9 @@ public class InsTaskGenService {
         });
     }
 
+    /** 定时任务没有登录态，操作人记「系统」 */
     private void writeLog(Long taskId, String action, String from, String to, String note) {
-        InsTaskLog l = new InsTaskLog();
-        l.setTaskId(taskId);
-        l.setAction(action);
-        l.setFromStatus(from);
-        l.setToStatus(to);
-        l.setNote(note);
-        l.setOperatorName("系统");
-        l.setCreatedAt(LocalDateTime.now());
-        taskLogMapper.insert(l);
+        taskLogService.write(taskId, action, from, to, note, null, "系统");
     }
 
     private static boolean inEffectiveRange(InsPlan p, LocalDate d) {

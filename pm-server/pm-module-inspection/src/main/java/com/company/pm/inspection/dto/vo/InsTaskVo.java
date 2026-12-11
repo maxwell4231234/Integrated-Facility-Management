@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /** 任务列表行 / 详情 */
 @Data
@@ -46,6 +47,9 @@ public class InsTaskVo {
     private Integer lateFlag;
     private String voidReason;
     private String voidReasonLabel;
+
+    /** 仅详情返回：操作轨迹（列表不带，省带宽） */
+    private List<InsTaskLogVo> logs;
 
     public static InsTaskVo of(InsTask t) {
         InsTaskVo v = new InsTaskVo();

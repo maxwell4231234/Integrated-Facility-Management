@@ -51,3 +51,24 @@ export const insTaskGet = (id) => request.get(`/inspection/tasks/${id}`)
 /** 手工补跑生成（幂等，重复调不会重复建） */
 export const insTaskGenerate = (date) => request.post('/inspection/tasks/generate', null, { params: { date } })
 export const insTaskCountByPlan = (date) => request.get('/inspection/tasks/count-by-plan', { params: { date } })
+/** 现场手工发起任务：plan_id 为空、source=MANUAL */
+export const insTaskCreate = (data) => request.post('/inspection/tasks', data)
+export const insTaskClaim = (id) => request.post(`/inspection/tasks/${id}/claim`)
+export const insTaskTransfer = (id, toUserId, note) =>
+  request.post(`/inspection/tasks/${id}/transfer`, null, { params: { toUserId, note } })
+export const insTaskStart = (id) => request.post(`/inspection/tasks/${id}/start`)
+/** 作废 / 强制释放需管理态：后端返回 1002 时 request 层自动弹管理密码并重放 */
+export const insTaskVoid = (id, reason) =>
+  request.post(`/inspection/tasks/${id}/void`, null, { params: { reason } })
+export const insTaskRelease = (id, note) =>
+  request.post(`/inspection/tasks/${id}/release`, null, { params: { note } })
+
+// ---------- 二维码 ----------
+export const insQrCode = (assetId) => request.get(`/inspection/qr/asset/${assetId}`)
+export const insQrBatch = (assetIds) => request.post('/inspection/qr/batch', assetIds)
+export const insQrScan = (code) => request.get('/inspection/qr/scan', { params: { code } })
+export const insQrRegenerate = (assetId) => request.post(`/inspection/qr/asset/${assetId}/regenerate`)
+
+// ---------- 后台作业（立刻跑一次） ----------
+export const insJobRunOverdue = () => request.post('/inspection/jobs/overdue/run')
+export const insJobRunDeviceSweep = () => request.post('/inspection/jobs/device-sweep/run')

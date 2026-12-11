@@ -24,7 +24,10 @@ import java.time.LocalDate;
 public class InsTaskJob {
 
     private static final Logger log = LoggerFactory.getLogger(InsTaskJob.class);
+    private static final String OWNER = "pm-node";
     private static final String JOB_GENERATE = "点检任务生成";
+    private static final String JOB_OVERDUE = "点检超时标记";
+    private static final String JOB_DEVICE_SWEEP = "点检设备状态巡检";
 
     private final InsTaskGenService genService;
     private final JobLogService jobLogService;
@@ -36,8 +39,7 @@ public class InsTaskJob {
 
     @Scheduled(cron = "${app.jobs.inspection-generate-cron:0 5 0 * * ?}")
     public void generateDaily() {
-        String owner = "pm-node";
-        if (!jobLogService.tryLock(JOB_GENERATE, 30, owner)) {
+        if (!jobLogService.tryLock(JOB_GENERATE, 30, OWNER)) {
             log.info("{}：其它实例正在执行，跳过", JOB_GENERATE);
             return;
         }
@@ -65,6 +67,42 @@ public class InsTaskJob {
                             + "，刷新 " + refreshed);
         } catch (Exception e) {
             log.error("点检任务生成失败", e);
+            jobLogService.finish(logId, "FAILED", e.getMessage());
+        }
+    }
+
+    /** 每 10 分钟：窗口 + 延后期都过完的待执行任务标超时（只标 PENDING，执行中的不动） */
+    @Scheduled(cron = "${app.jobs.inspection-overdue-cron:0 */10 * * * ?}")
+    public void markOverdue() {
+        if (!jobLogService.tryLock(JOB_OVERDUE, 10, OWNER)) {
+            return;
+        }
+        Long logId = jobLogService.start(JOB_OVERDUE, "auto");
+        try {
+            int marked = genService.markOverdue();
+            jobLogService.finish(logId, "SUCCESS", "标记超时 " + marked + " 条");
+        } catch (Exception e) {
+            log.error("点检超时标记失败", e);
+            jobLogService.finish(logId, "FAILED", e.getMessage());
+        }
+    }
+
+    /**
+     * 每天 00:20：设备停用/报废后，把它的待执行任务作废。
+     * 放在凌晨跑而不是实时：设备状态变更的当下就把任务全掀了容易误伤，
+     * 隔一晚跑给现场留出「先把今天做完」的余地。
+     */
+    @Scheduled(cron = "${app.jobs.inspection-device-sweep-cron:0 20 0 * * ?}")
+    public void deviceSweep() {
+        if (!jobLogService.tryLock(JOB_DEVICE_SWEEP, 10, OWNER)) {
+            return;
+        }
+        Long logId = jobLogService.start(JOB_DEVICE_SWEEP, "auto");
+        try {
+            int voided = genService.sweepInactiveDevices();
+            jobLogService.finish(logId, "SUCCESS", "作废未执行任务 " + voided + " 条");
+        } catch (Exception e) {
+            log.error("设备状态巡检失败", e);
             jobLogService.finish(logId, "FAILED", e.getMessage());
         }
     }

@@ -429,6 +429,22 @@
           <div v-else class="muted sec-empty">暂无履历</div>
         </div>
 
+        <div v-if="canInsView" class="detail-sec">
+          <div class="sec-title">
+            点检二维码
+            <el-button v-if="canInsAudit" link size="small" type="warning" class="ml8" @click="regenQr">
+              重新生成
+            </el-button>
+          </div>
+          <div class="qr-box">
+            <QrLabel :key="`${detail.id}-${qrRefresh}`" :asset-id="detail.id" :size="150" />
+            <div class="muted qr-hint">
+              标签内容 IFM1|A|{{ detail.id }}|签名，打印后贴到设备机身。<br />
+              重新生成会让已贴的旧标签立即失效（qr_ver + 1），只在标签丢失或贴错时用。
+            </div>
+          </div>
+        </div>
+
         <div class="detail-sec">
           <div class="sec-title">附件</div>
           <div class="attach-list" v-if="detail.attaches?.length">
@@ -470,11 +486,28 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Plus, Search, UploadFilled } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import * as api from '@/api/equipment'
+import { insQrRegenerate } from '@/api/inspection'
+import QrLabel from '@/components/QrLabel.vue'
 import TreeManageDrawer from './TreeManageDrawer.vue'
 
 const userStore = useUserStore()
 const canWrite = computed(() => userStore.hasPerm('equipment', 'write'))
 const canDelete = computed(() => userStore.hasPerm('equipment', 'delete'))
+// 点检二维码：取码走 inspection:view，重生成会废掉已贴标签，收到 inspection:audit
+const canInsView = computed(() => userStore.hasPerm('inspection', 'view'))
+const canInsAudit = computed(() => userStore.hasPerm('inspection', 'audit'))
+const qrRefresh = ref(0)
+
+async function regenQr() {
+  await ElMessageBox.confirm(
+    '重新生成后，之前打印并贴在设备上的二维码会立即失效，需要重新打印。确定继续？',
+    '重新生成点检二维码',
+    { type: 'warning', confirmButtonText: '确定重新生成', cancelButtonText: '取消' }
+  )
+  const r = await insQrRegenerate(detail.value.id)
+  qrRefresh.value += 1
+  ElMessage.success(`已重新生成，二维码版本 v${r.qrVer}`)
+}
 const canExport = computed(() => userStore.hasPerm('equipment', 'export'))
 const canImport = computed(() => userStore.hasPerm('equipment', 'import'))
 
@@ -977,6 +1010,9 @@ onMounted(async () => {
 .qr-loc { color: #909399; font-size: 12px; margin-top: 6px; }
 
 .detail-sec { margin-top: 16px; }
+.qr-box { display: flex; gap: 16px; align-items: flex-start; }
+.qr-hint { font-size: 12px; line-height: 1.7; }
+.ml8 { margin-left: 8px; }
 .sec-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 .sec-empty { color: #909399; padding: 12px 0; }
 .log-timeline { padding-left: 4px; }
