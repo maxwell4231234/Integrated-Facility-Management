@@ -1683,7 +1683,8 @@ CREATE INDEX IF NOT EXISTS idx_ins_ri_record ON ins_record_item (record_id, sort
 -- 记录照片
 CREATE TABLE IF NOT EXISTS ins_record_photo (
     id             BIGINT AUTO_INCREMENT PRIMARY KEY,
-    record_id      BIGINT       NOT NULL,
+    -- 允许为空：移动端先上传照片、提交时才绑定记录（见 sql/15-inspection-photo-stage.sql）
+    record_id      BIGINT,
     item_id        BIGINT,
     file_path      VARCHAR(300) NOT NULL,
     file_name      VARCHAR(200),
@@ -1695,6 +1696,8 @@ CREATE TABLE IF NOT EXISTS ins_record_photo (
     created_by     BIGINT,
     created_at     DATETIME
 );
+-- 存量开发库：旧脚本建的是 NOT NULL，这里改成可空（重复执行无副作用）
+ALTER TABLE ins_record_photo ALTER COLUMN record_id SET NULL;
 CREATE INDEX IF NOT EXISTS idx_ins_rp_record ON ins_record_photo (record_id, sort_no);
 CREATE INDEX IF NOT EXISTS idx_ins_rp_md5 ON ins_record_photo (md5);
 

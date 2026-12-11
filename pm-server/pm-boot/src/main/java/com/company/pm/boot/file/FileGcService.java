@@ -146,6 +146,7 @@ public class FileGcService {
         addAll(refs, refMapper.docVersion());
         addAll(refs, refMapper.eqpAttach());
         addAll(refs, refMapper.mntReportPhoto());
+        addAll(refs, refMapper.insRecordPhoto());
         for (String paths : refMapper.prjProgressPhotoPaths()) {
             if (paths == null) {
                 continue;

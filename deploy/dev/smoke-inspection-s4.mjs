@@ -45,6 +45,39 @@ async function request(method, path, body, opts = {}) {
   return json
 }
 
+/**
+ * multipart 上传。不能复用 request()：那边会把 body JSON 化，还得手工设 Content-Type，
+ * 而 multipart 的 boundary 必须由 fetch 自己生成。
+ */
+async function upload(path, field, fileName, buffer, mime, extra = {}) {
+  const form = new FormData()
+  form.append(field, new Blob([buffer], { type: mime }), fileName)
+  for (const [k, v] of Object.entries(extra)) form.append(k, v)
+  const r = await fetch(BASE + path, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    body: form
+  })
+  const text = await r.text()
+  try { return JSON.parse(text) } catch (e) { return { raw: text } }
+}
+
+/**
+ * 拿二进制（预览接口用）。
+ * 注意：业务异常也走 HTTP 200 + JSON（GlobalExceptionHandler 统一包成 R），
+ * 所以「是不是图片」要同时看 content-type，并把 JSON 里的 code 解出来。
+ */
+async function fetchBinary(path, token) {
+  const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${token || TOKEN}` } })
+  const type = r.headers.get('content-type') || ''
+  const buf = Buffer.from(await r.arrayBuffer())
+  let json = null
+  if (type.includes('json')) {
+    try { json = JSON.parse(buf.toString('utf8')) } catch (e) { json = null }
+  }
+  return { status: r.status, type, size: buf.length, buf, json }
+}
+
 let lastError = null
 async function api(method, path, body, opts) {
   const r = await request(method, path, body, opts)
@@ -237,6 +270,85 @@ async function main() {
   const tampered = qr1 ? qr1.code.slice(0, -1) + (lastCh === '0' ? '1' : '0') : 'x'
   const badSig = await request('GET', `/inspection/mobile/scan?code=${encodeURIComponent(tampered)}`)
   ok('二维码被改 1 位：扫码 13010', badSig.code === 13010, `code=${badSig.code} ${badSig.message}`)
+
+  // ---------------- S4-01 照片上传（类型校验 / 归属校验 / 预览） ----------------
+  // 1x1 透明 PNG，67 字节，够过文件头校验
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+    'base64')
+
+  const up1 = await upload('/inspection/photos', 'file', NAME('现场照') + '.png', PNG, 'image/png',
+    { takenAt: `${today} 09:15:00`, watermark: '{"time":"09:15","place":"负一层"}' })
+  const ph1 = up1.code === 0 ? up1.data : null
+  ok('S4-01 上传 PNG 成功，返回暂存照片（recordId 为空、bound=false）',
+    ph1 && ph1.id != null && ph1.recordId == null && ph1.bound === false,
+    up1.code === 0 ? `id=${ph1.id} md5=${ph1.md5}` : `code=${up1.code} ${up1.message}`)
+  ok('S4-01 落库字段齐全（md5 32 位 / 文件大小 / 原文件名 / 拍摄时间）',
+    ph1 && /^[0-9a-f]{32}$/.test(ph1.md5 || '') && Number(ph1.fileSize) === PNG.length
+      && String(ph1.fileName || '').endsWith('.png') && !!ph1.takenAt,
+    ph1 && `md5=${ph1.md5} size=${ph1.fileSize} name=${ph1.fileName} takenAt=${ph1.takenAt}`)
+
+  const pv1 = await fetchBinary(`/inspection/photos/${ph1.id}`)
+  ok('S4-01 预览自己的暂存照片：200 + image/png + 字节数一致',
+    pv1.status === 200 && String(pv1.type).startsWith('image/png') && pv1.size === PNG.length,
+    `status=${pv1.status} type=${pv1.type} size=${pv1.size}`)
+
+  const badExt = await upload('/inspection/photos', 'file', 'payload.sh', Buffer.from('#!/bin/sh\necho hi\n'), 'text/plain')
+  ok('S4-01 非图片（.sh）被拒 1001', badExt.code === 1001, `code=${badExt.code} ${badExt.message}`)
+
+  const fakeJpg = await upload('/inspection/photos', 'file', NAME('假图片') + '.jpg', Buffer.from('这不是图片，只是改了个后缀'), 'image/jpeg')
+  ok('S4-01 改名伪装（.jpg 里是文本）被文件头校验拦下 1001',
+    fakeJpg.code === 1001, `code=${fakeJpg.code} ${fakeJpg.message}`)
+
+  // 换个人：用别人的 photoId 读 / 拼记录都必须被拒
+  // 必须给「点检员」角色（inspection:view + execute）：否则人家连模块都进不来，
+  // 被 1006 拦下的是权限，测不到「照片归属」这一层
+  const otherName = `s4smk${stamp}`
+  const roles = (await api('GET', '/system/users/roles')) || []
+  const inspectorRole = roles.find((r) => r.code === 'INSPECTOR')
+  const otherUser = await api('POST', '/system/users', {
+    username: otherName, realName: NAME('他人'), password: 'Smoke@123456', status: 1,
+    roleIds: inspectorRole ? [Number(inspectorRole.id)] : undefined
+  })
+  let otherToken = null
+  if (otherUser) {
+    const r = await request('POST', '/system/auth/login',
+      { username: otherName, password: 'Smoke@123456' }, { auth: false })
+    otherToken = r.code === 0 ? r.data.token : null
+  }
+  ok('S4-01 建第二个用户并登录（做越权测试）', !!otherToken,
+    lastError && `code=${lastError.code} ${lastError.message}`)
+
+  const otherPv = otherToken ? await fetchBinary(`/inspection/photos/${ph1.id}`, otherToken) : { json: null }
+  ok('S4-01 别人（有点检员权限）也读不到我的暂存照片（归属校验，不是权限拦截）',
+    otherPv.json && otherPv.json.code === 1006 && !String(otherPv.type).startsWith('image/'),
+    otherPv.json ? `code=${otherPv.json.code} ${otherPv.json.message}` : 'no json')
+
+  // 别人上传的照片，我拿 id 也读不到
+  const upOther = otherToken
+    ? await (async () => {
+      const form = new FormData()
+      form.append('file', new Blob([PNG], { type: 'image/png' }), NAME('他人照片') + '.png')
+      const r = await fetch(BASE + '/inspection/photos', {
+        method: 'POST', headers: { Authorization: `Bearer ${otherToken}` }, body: form
+      })
+      return JSON.parse(await r.text())
+    })()
+    : null
+  const phOther = upOther && upOther.code === 0 ? upOther.data : null
+  ok('S4-01 他人也能上传（自己的暂存照片）', !!phOther, upOther && `code=${upOther.code}`)
+
+  const pvOther = phOther ? await fetchBinary(`/inspection/photos/${phOther.id}`) : { json: null }
+  ok('S4-01 我读别人的暂存照片被拒（1006）',
+    pvOther.json && pvOther.json.code === 1006,
+    pvOther.json ? `code=${pvOther.json.code} ${pvOther.json.message}` : 'no json')
+
+  // 超过 8MB 的图（客户端应压到 300KB，这里是服务端兜底）
+  const big = Buffer.alloc(9 * 1024 * 1024, 0x89)
+  big[0] = 0x89; big[1] = 0x50; big[2] = 0x4E; big[3] = 0x47
+  const bigUp = await upload('/inspection/photos', 'file', NAME('超大') + '.png', big, 'image/png')
+  ok('S4-01 超过 8MB 被拒 1001（服务端兜底，不只靠客户端压缩）',
+    bigUp.code === 1001, `code=${bigUp.code} ${bigUp.message}`)
 
   // ---------------- 汇总 ----------------
   const pass = results.filter((r) => r.pass).length
