@@ -63,6 +63,25 @@ public final class JsonUtils {
         }
     }
 
+    /**
+     * 把 JSON 文本解析成「任意元素」的数组，元素类型不强求。
+     *
+     * <p>{@link #parseList} 只吃 {@code [{"k":v}]} 这种对象数组，遇到字符串数组
+     * （如多选值 {@code ["A","B"]}）会整体解析失败返回空 —— 那种场景用本方法。
+     * 元素可能是 {@code String} / {@code Number} / {@code Map} / {@code Boolean}。
+     */
+    public static List<Object> parseArray(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return MAPPER.readValue(json, new TypeReference<List<Object>>() {
+            });
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
     public static String toJsonQuietly(Object o, int maxLen) {
         String s = toJson(o);
         if (s != null && s.length() > maxLen) {

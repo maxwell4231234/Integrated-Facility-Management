@@ -81,6 +81,27 @@ public final class InsConstants {
         JUDGE_RESULTS.put(NA, "不适用");
     }
 
+    // ---------------------------------------------------------------- CHECK 勾选值
+
+    /** 勾选「正常」 */
+    public static final String CHECK_OK = "OK";
+    /** 勾选「异常」 */
+    public static final String CHECK_ABNORMAL = "ABNORMAL";
+
+    // ---------------------------------------------------------------- 记录总体结果
+
+    /** 记录全部明细合格 */
+    public static final String RESULT_NORMAL = "NORMAL";
+    /** 记录存在不合格明细 */
+    public static final String RESULT_ABNORMAL = "ABNORMAL";
+
+    public static final Map<String, String> RECORD_RESULTS = new LinkedHashMap<>();
+
+    static {
+        RECORD_RESULTS.put(RESULT_NORMAL, "正常");
+        RECORD_RESULTS.put(RESULT_ABNORMAL, "异常");
+    }
+
     // ---------------------------------------------------------------- 周期
 
     public static final String CYCLE_DAY = "DAY";
@@ -381,6 +402,10 @@ public final class InsConstants {
 
     public static String judgeResultLabel(String code) {
         return label(JUDGE_RESULTS, code);
+    }
+
+    public static String recordResultLabel(String code) {
+        return label(RECORD_RESULTS, code);
     }
 
     public static String cycleTypeLabel(String code) {
