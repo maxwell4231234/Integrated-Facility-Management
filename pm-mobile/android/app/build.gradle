@@ -1,0 +1,97 @@
+apply plugin: 'com.android.application'
+
+// 版本号统一取仓库根的 VERSION，别在舱单里手改：一个版本只能有一个来源。
+// VERSION 形如 1.3.4 / 1.3.4-dev，dev 后缀只影响 versionName（便于区分内测包）。
+def appVersionName = "1.0.0"
+def appVersionCode = 1
+def versionFile = rootProject.file("../../VERSION")
+if (versionFile.exists()) {
+    def raw = versionFile.text.trim()
+    if (raw) {
+        appVersionName = raw
+        def m = (raw =~ /^(\d+)\.(\d+)\.(\d+)/)
+        if (m.matches()) {
+            appVersionCode = m.group(1).toInteger() * 10000 + m.group(2).toInteger() * 100 + m.group(3).toInteger()
+        }
+    }
+}
+
+// 签名：CI 用 GitHub Secrets 注入；本地不给就用 debug 签名，绝不把密钥写进仓库。
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file("keystore.properties")
+if (keystoreFile.exists()) {
+    keystoreFile.withInputStream { keystoreProps.load(it) }
+} else if (System.getenv("ANDROID_KEYSTORE_PATH")) {
+    keystoreProps.storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    keystoreProps.keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+    keystoreProps.keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    keystoreProps.storeFile = System.getenv("ANDROID_KEYSTORE_PATH")
+}
+
+android {
+    namespace "com.company.pm.mobile"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.company.pm.mobile"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode appVersionCode
+        versionName appVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // 有签名材料才声明 release 签名配置，否则 Gradle 配置阶段就会因为缺文件报错
+    signingConfigs {
+        release {
+            if (keystoreProps.storeFile) {
+                storeFile file(keystoreProps.storeFile)
+                storePassword keystoreProps.storePassword
+                keyAlias keystoreProps.keyAlias
+                keyPassword keystoreProps.keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (keystoreProps.storeFile) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

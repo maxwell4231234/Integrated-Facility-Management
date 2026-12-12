@@ -10,9 +10,17 @@ export const PROFILE_KEY = 'pm_m_profile'
  * 与 PC 端 `utils/request.js` 的分工差别：
  * - PC 端遇到 1002（管理密码）会弹框重放，移动端**不做管理动作**，直接提示
  * - PC 端提示用 ElMessage，移动端用 Vant Toast（单手可读、位置靠下）
+ *
+ * 两种运行形态的 API 基址不同：
+ * - H5（挂在 `/m/`）：同源相对路径 `/api`
+ * - Capacitor 壳：页面来自 `https://localhost`，必须写死部署机地址
+ *   （`VITE_API_BASE=http://192.168.1.63:18183/api npm run build:apk`）。
+ *   后端 `WebConfig` 已 `allowedOriginPatterns("*")` + 允许 Authorization 头，跨域可用。
  */
+const API_BASE = import.meta.env.VITE_API_BASE || '/api'
+
 const http = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE,
   timeout: 30000
 })
 
@@ -27,9 +35,10 @@ http.interceptors.request.use((config) => {
 function toLogin() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(PROFILE_KEY)
-  const back = location.pathname + location.search
+  const base = import.meta.env.BASE_URL || '/'
+  const here = location.pathname + location.search
   if (!location.pathname.includes('/login')) {
-    location.replace(`/m/login?redirect=${encodeURIComponent(back)}`)
+    location.replace(`${base}login?redirect=${encodeURIComponent(here)}`)
   }
 }
 

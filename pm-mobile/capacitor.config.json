@@ -1,0 +1,12 @@
+{
+  "appId": "com.company.pm.mobile",
+  "appName": "IFM 点检",
+  "webDir": "dist-apk",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

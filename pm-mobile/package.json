@@ -7,10 +7,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:apk": "vite build --base / --outDir dist-apk --emptyOutDir",
     "preview": "vite preview",
     "cap:sync": "cap sync android",
+    "cap:web": "node scripts/sync-web.mjs",
     "cap:open": "cap open android",
-    "cap:apk": "cap sync android && cd android && ./gradlew assembleDebug"
+    "cap:apk": "npm run build:apk && cap sync android && cd android && ./gradlew assembleDebug",
+    "cap:apk:local": "npm run build:apk && npm run cap:web"
   },
   "dependencies": {
     "@capacitor/core": "^6.2.1",

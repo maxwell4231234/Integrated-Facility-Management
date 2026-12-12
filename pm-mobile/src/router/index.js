@@ -4,8 +4,10 @@ import { useAuthStore } from '@/stores/auth'
 /**
  * 移动端路由。
  *
- * base 必须是 `/m/`：产物挂在同一个 web 根的子目录下，history 回退也要落到 `/m/index.html`
- * （Nginx 的 `try_files ... /m/index.html`，S5-11）。
+ * base 取 Vite 注入的 `BASE_URL`：
+ * - H5：`base '/m/'` → `/m/...`，history 回退落到 `/m/index.html`（Nginx `try_files`，S5-11）
+ * - Capacitor 壳：`--base /` → 页面就是 App 根，`/login` 直接可用
+ * 写死 `/m/` 会让壳一片白屏（壳里根目录就是 App 本身，没有 m/ 这一层）。
  */
 const routes = [
   { path: '/', redirect: '/tasks' },
@@ -20,7 +22,7 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory('/m/'),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes
 })
 

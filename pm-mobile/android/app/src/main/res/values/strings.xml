@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">IFM 点检</string>
+    <string name="title_activity_main">IFM 点检</string>
+    <string name="package_name">com.company.pm.mobile</string>
+    <string name="custom_url_scheme">com.company.pm.mobile</string>
+</resources>

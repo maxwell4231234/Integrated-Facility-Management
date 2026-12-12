@@ -1,0 +1,131 @@
+name: 构建 Android 壳（APK）
+
+# 目的：把 pm-mobile 打进 Capacitor 壳，产出可安装的 APK。
+#
+# 为什么在 CI 而不是本地出包：
+#   开发机的文件元数据写入（utimensat / copy+COPY_ATTRIBUTES）被环境策略按可执行文件拦截，
+#   `touch` 与 JVM 都拿到 EPERM（同一文件用 python os.utime 却成功），
+#   而 AGP 的 resource merger 必然走 Files.copy(COPY_ATTRIBUTES)，本地 assembleDebug 必定失败。
+#   runner 上没有这个限制，且签名材料本就该放 secrets，所以 APK 以 CI 为唯一权威来源。
+#
+# 产物：Actions 页面的 artifact（保留 30 天）。正式发版仍以 Release 里的 .tar.gz 为准，
+#       APK 只是同一份 web 资源的另一种包装。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pm-mobile/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: 出包
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          cache-read-only: false
+
+      - name: 安装 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: pm-mobile/package-lock.json
+
+      - name: 安装移动端依赖
+        working-directory: pm-mobile
+        run: npm ci
+
+      - name: 构建 Web 资源（base=/ 进壳用）
+        working-directory: pm-mobile
+        run: npm run build:apk
+
+      - name: 同步进原生工程
+        working-directory: pm-mobile
+        run: npx cap sync android
+
+      - name: 解出签名材料（有 secrets 才做）
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "storeFile=$RUNNER_TEMP/release.jks"
+              echo "storePassword=$STORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=${KEY_PASSWORD:-$STORE_PASSWORD}"
+            } > pm-mobile/android/keystore.properties
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+            echo "检测到签名材料，出 release 包"
+          else
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+            echo "::notice::没有签名 secrets，只出 debug 包（可侧载）"
+          fi
+
+      - name: 构建 APK
+        working-directory: pm-mobile/android
+        run: |
+          chmod +x gradlew
+          V="$(tr -d ' \r\n' < ../../VERSION)"
+          echo "包版本：$V"
+          if [ "${{ steps.sign.outputs.signed }}" = "yes" ]; then
+            ./gradlew assembleRelease --no-daemon --console=plain
+          fi
+          ./gradlew assembleDebug --no-daemon --console=plain
+
+      - name: 收集产物
+        run: |
+          V="$(tr -d ' \r\n' < VERSION)"
+          mkdir -p out
+          found=0
+          for f in pm-mobile/android/app/build/outputs/apk/release/*.apk \
+                   pm-mobile/android/app/build/outputs/apk/debug/*.apk; do
+            [ -f "$f" ] || continue
+            kind="$(basename "$(dirname "$f")")"
+            cp "$f" "out/pm-${V}-${kind}.apk"
+            found=1
+          done
+          if [ "$found" = "0" ]; then echo "::error::没有产出任何 apk"; exit 1; fi
+          ls -lh out
+          (cd out && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pm-apk-${{ github.sha }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 汇总
+        if: always()
+        run: |
+          echo "版本：$(cat VERSION)"
+          ls -lh pm-mobile/android/app/build/outputs/apk/*/*.apk 2>/dev/null || true
