@@ -1,9 +1,15 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 
+// 仓库顺序不是随便排的：
+//   Maven Central 对共享 CI 出口 IP 会返回 429（Too Many Requests），
+//   所以先走 Google 官方镜像（GCS 上的 Maven Central 副本）与阿里云公共仓库，
+//   mavenCentral() 留作最后兜底。本地构建同样吃这个顺序，没有副作用。
 buildscript {
-    
+
     repositories {
         google()
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
         mavenCentral()
     }
     dependencies {
@@ -20,6 +26,8 @@ apply from: "variables.gradle"
 allprojects {
     repositories {
         google()
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
         mavenCentral()
     }
 }
