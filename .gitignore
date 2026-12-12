@@ -10,6 +10,17 @@ pm-server/pm-boot/target/
 pm-web/node_modules/
 pm-web/dist/
 pm-web/.vite/
+pm-mobile/node_modules/
+pm-mobile/dist/
+pm-mobile/.vite/
+# Capacitor 原生工程里的构建产物与本地签名（舱单不放仓库）
+pm-mobile/android/.gradle/
+pm-mobile/android/app/build/
+pm-mobile/android/build/
+pm-mobile/android/local.properties
+pm-mobile/android/app/debug/
+pm-mobile/android/app/release/
+pm-mobile/android/app/src/main/assets/public/
 
 # ===== 发布包 / 二进制 =====
 release/

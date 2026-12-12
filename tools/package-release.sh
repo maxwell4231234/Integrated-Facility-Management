@@ -100,11 +100,24 @@ if [ "$BUILD" = "yes" ]; then
   ( cd "$REPO_ROOT/pm-web" && npm run build >/dev/null )
   [ -f "$REPO_ROOT/pm-web/dist/index.html" ] || { echo "前端产物不完整" >&2; exit 1; }
   echo "    dist $(du -sh "$REPO_ROOT/pm-web/dist" | cut -f1)"
+
+  # 移动端产物**必须落在 pm-web/dist/m 里**：部署侧只认一个 web 根目录，
+  # upgrade.sh 整目录替换 web/ 就同时换了 PC 与移动端，不用改部署脚本（S5-02）。
+  # 顺序不能反：dist 被挪走后先建 PC，再往 dist/m 里塞移动端。
+  echo
+  echo "==> [2b/4] 构建移动端（Vue3 + Vant → web/m）"
+  if [ ! -d "$REPO_ROOT/pm-mobile/node_modules" ]; then
+    ( cd "$REPO_ROOT/pm-mobile" && npm ci >/dev/null )
+  fi
+  ( cd "$REPO_ROOT/pm-mobile" && VITE_APP_VERSION="$NEW_VERSION" npm run build >/dev/null )
+  [ -f "$REPO_ROOT/pm-web/dist/m/index.html" ] || { echo "移动端产物不完整：web/m/index.html 缺失" >&2; exit 1; }
+  echo "    m   $(du -sh "$REPO_ROOT/pm-web/dist/m" | cut -f1)"
 else
   echo
   echo "==> [1-2/4] 跳过构建，复用现有 jar / dist"
   [ -f "$REPO_ROOT/pm-server/pm-boot/target/pm-server.jar" ] || { echo "缺 jar，去掉 --skip-build" >&2; exit 1; }
   [ -f "$REPO_ROOT/pm-web/dist/index.html" ] || { echo "缺 dist，去掉 --skip-build" >&2; exit 1; }
+  [ -f "$REPO_ROOT/pm-web/dist/m/index.html" ] || { echo "缺移动端产物 web/m，去掉 --skip-build" >&2; exit 1; }
 fi
 
 # --------------------------------------------------------------------- 组装

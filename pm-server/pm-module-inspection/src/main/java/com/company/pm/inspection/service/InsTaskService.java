@@ -25,6 +25,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -104,6 +105,75 @@ public class InsTaskService {
         fillPlanNames(List.of(t), List.of(v));
         v.setLogs(logService.listOf(id).stream().map(InsTaskLogVo::of).collect(Collectors.toList()));
         return v;
+    }
+
+    // ---------------------------------------------------------------- 移动端
+
+    /**
+     * 移动端「我的任务」：一次往返给出三个桶（待办 / 已完成 / 超时）。
+     *
+     * <p>为什么要单开一个接口：现场手机弱网，任务列表是打开 App 的第一屏，
+     * 三 Tab 各查一次就是三个往返、三次转圈；这里一次查询按状态分桶返回。
+     *
+     * <p>归属口径（与 {@code ins_group_user} 对齐）——满足任一即算「我的」：
+     * <ul>
+     *   <li>指派给我（{@code assignee_id = 我}）</li>
+     *   <li>指派到我所在的点检分组（{@code assignee_group_id ∈ 我的分组}）</li>
+     *   <li><b>还没人认领的待执行任务</b>：现场谁碰到谁认领，不给入口就没人做得到</li>
+     * </ul>
+     * 分组与未认领只放进「待办」桶，已完成/超时不掺别人的单。
+     *
+     * @param dateFrom 业务日起（含），默认最近 7 天
+     * @param limit    每个桶最多返回多少条，默认 50
+     */
+    public Map<String, Object> myTasks(LoginUser me, LocalDate dateFrom, int limit) {
+        LocalDate from = dateFrom == null ? LocalDate.now().minusDays(6) : dateFrom;
+        int cap = limit <= 0 ? 50 : Math.min(limit, 200);
+        List<Long> groups = myGroupIds(me.getId());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("todo", bucket(me.getId(), groups, from,
+                List.of(InsConstants.TASK_PENDING, InsConstants.TASK_DOING), cap, true));
+        out.put("done", bucket(me.getId(), groups, from, List.of(InsConstants.TASK_DONE), cap, false));
+        out.put("timeout", bucket(me.getId(), groups, from, List.of(InsConstants.TASK_TIMEOUT), cap, false));
+        out.put("dateFrom", from);
+        return out;
+    }
+
+    /** 我在哪些点检分组里（组长与成员都算） */
+    private List<Long> myGroupIds(Long userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        return jdbcTemplate.queryForList(
+                "SELECT group_id FROM ins_group_user WHERE user_id = ?", Long.class, userId);
+    }
+
+    private List<InsTaskVo> bucket(Long userId, List<Long> groups, LocalDate from,
+                                   List<String> statuses, int limit, boolean withClaimable) {
+        LambdaQueryWrapper<InsTask> w = new LambdaQueryWrapper<>();
+        w.ge(InsTask::getBizDate, from);
+        w.in(InsTask::getStatus, statuses);
+        w.and(x -> {
+            x.eq(userId != null, InsTask::getAssigneeId, userId);
+            if (!groups.isEmpty()) {
+                x.or(y -> y.in(InsTask::getAssigneeGroupId, groups));
+            }
+            if (withClaimable) {
+                x.or(y -> y.isNull(InsTask::getAssigneeId).eq(InsTask::getStatus, InsConstants.TASK_PENDING));
+            }
+        });
+        if (withClaimable) {
+            // 待办按时间窗正序：快到点的排前面，现场从最紧的开始做
+            w.orderByAsc(InsTask::getWindowStartAt).orderByDesc(InsTask::getId);
+        } else {
+            w.orderByDesc(InsTask::getFinishedAt).orderByDesc(InsTask::getId);
+        }
+
+        List<InsTask> rows = taskMapper.selectPage(new Page<>(1, limit), w).getRecords();
+        List<InsTaskVo> vos = rows.stream().map(InsTaskVo::of).collect(Collectors.toList());
+        fillPlanNames(rows, vos);
+        return vos;
     }
 
     /** 某业务日按计划 + 设备分组的任务数（回归脚本核对目标展开用） */

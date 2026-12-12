@@ -2,13 +2,19 @@ package com.company.pm.inspection.controller;
 
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
+import com.company.pm.common.security.UserContext;
 import com.company.pm.inspection.constant.InsConstants;
 import com.company.pm.inspection.dto.vo.InsScanVo;
 import com.company.pm.inspection.service.InsMobileService;
+import com.company.pm.inspection.service.InsTaskService;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
+import java.util.Map;
 
 /**
  * 移动端专用接口。
@@ -24,9 +30,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class InsMobileController {
 
     private final InsMobileService mobileService;
+    private final InsTaskService taskService;
 
-    public InsMobileController(InsMobileService mobileService) {
+    public InsMobileController(InsMobileService mobileService, InsTaskService taskService) {
         this.mobileService = mobileService;
+        this.taskService = taskService;
+    }
+
+    /**
+     * 我的任务（三桶）：待办 / 已完成 / 超时，一次往返。
+     *
+     * <p>归属：指派给我、指派给我所在的点检分组、或未认领的待执行任务。
+     * 默认只看最近 7 个业务日，够现场回看，又不会把半年的历史全拉下来。
+     */
+    @GetMapping("/tasks")
+    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    public R<Map<String, Object>> tasks(@RequestParam(required = false) String dateFrom,
+                                        @RequestParam(required = false) Integer limit) {
+        LocalDate from = StringUtils.hasText(dateFrom) ? LocalDate.parse(dateFrom) : null;
+        return R.ok(taskService.myTasks(UserContext.require(), from, limit == null ? 50 : limit));
     }
 
     /**
