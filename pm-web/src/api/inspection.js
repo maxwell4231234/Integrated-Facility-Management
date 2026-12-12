@@ -63,6 +63,22 @@ export const insTaskVoid = (id, reason) =>
 export const insTaskRelease = (id, note) =>
   request.post(`/inspection/tasks/${id}/release`, null, { params: { note } })
 
+// ---------- 记录（S4-04 提交 / S4-07 查询与修订） ----------
+/** 列表：默认只返回未被修订的最新版本，includeHistory=1 才带旧版 */
+export const insRecordPage = (params) => request.get('/inspection/records', { params })
+export const insRecordGet = (id) => request.get(`/inspection/records/${id}`)
+/** 修订需管理态：后端返回 1002 时 request 层自动弹管理密码并重放 */
+export const insRecordRevise = (id, data) => request.post(`/inspection/records/${id}/revise`, data)
+
+/**
+ * 照片预览地址。预览接口要 Authorization 头，`<img src>` 直连拿不到（会被 401 挡掉），
+ * 所以先按 blob 拉回来再转 objectURL —— 与项目/合同的附件预览同一套做法。
+ */
+export async function insPhotoObjectUrl(photoId) {
+  const resp = await request.get(`/inspection/photos/${photoId}`, { responseType: 'blob' })
+  return URL.createObjectURL(resp.data)
+}
+
 // ---------- 二维码 ----------
 export const insQrCode = (assetId) => request.get(`/inspection/qr/asset/${assetId}`)
 export const insQrBatch = (assetIds) => request.post('/inspection/qr/batch', assetIds)

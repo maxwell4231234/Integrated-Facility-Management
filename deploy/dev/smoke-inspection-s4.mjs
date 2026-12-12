@@ -569,6 +569,19 @@ async function main() {
   ok('S4-07 对已被替换的旧版再修订 → 13008（防止分叉出两条最新）',
     reRevise.code === 13008, `code=${reRevise.code} ${reRevise.message}`)
 
+  // 后台「修订」按钮的走法：明细里<b>不传</b> photoIds，照片全靠继承。
+  // 判定引擎只认 answer.photoIds 判「必拍照项」，不回填继承的照片这里会 13014 —— S4-08 修掉的正是这个。
+  const byInherit = await api('POST', `/inspection/records/${fix.id}/revise`, {
+    reason: 'S4-08 回归：后台修订不传 photoIds，照片走继承',
+    items: answers({ num: 27 })
+  })
+  ok('S4-08 修订不带 photoIds 也能过：必拍照项按继承判定，照片数不变',
+    byInherit && byInherit.revision === 3 && byInherit.photoCount === 1
+      && (byInherit.items[1].photos || []).length === 1 && byInherit.result === 'NORMAL',
+    byInherit
+      ? `revision=${byInherit.revision} photoCount=${byInherit.photoCount} items=${(byInherit.items[1].photos || []).length}`
+      : `code=${lastError && lastError.code} ${lastError && lastError.message}`)
+
   const tAfter = await api('GET', `/inspection/tasks/${taskId}`)
   ok('S4-07 修订写一条 REVISE 任务日志（谁改的、从哪版到哪版）',
     tAfter && (tAfter.logs || []).some((l) => l.action === 'REVISE'),

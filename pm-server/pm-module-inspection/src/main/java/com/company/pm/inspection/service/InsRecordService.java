@@ -10,6 +10,7 @@ import com.company.pm.inspection.constant.InsConstants;
 import com.company.pm.inspection.dto.query.InsRecordQuery;
 import com.company.pm.inspection.dto.request.InsRecordReviseRequest;
 import com.company.pm.inspection.dto.request.InsRecordSubmitRequest;
+import com.company.pm.inspection.dto.request.InsRecordSubmitRequest.ItemAnswer;
 import com.company.pm.inspection.dto.vo.InsPhotoVo;
 import com.company.pm.inspection.dto.vo.InsRecordItemVo;
 import com.company.pm.inspection.dto.vo.InsRecordVo;
@@ -276,7 +277,8 @@ public class InsRecordService {
      *       报表就不知道该信谁（13008）</li>
      *   <li><b>明细重新判定</b>：改完的值同样过 {@link InsJudgeEngine}，不能靠改备注把 NG 洗成 OK</li>
      *   <li><b>照片继承</b>：旧记录同一项目的照片复制到新记录（{@code ins_record_photo} 行复制，
-     *       文件按 md5 共用同一份磁盘），取证材料不因为改个数值就消失</li>
+     *       文件按 md5 共用同一份磁盘），取证材料不因为改个数值就消失；继承的 photoId 会先回填进
+     *       待判定明细，必拍照项才不会被 13014 拦下（见 {@link #inheritPhotoIds}）</li>
      *   <li><b>不查设备状态</b>：修订是补正历史数据，设备后来报废不该阻塞对已发生事实的更正</li>
      *   <li><b>提交时间沿用原记录</b>：修订不改变「什么时候做的」，报表及时率不受影响；
      *       改动痕迹看 {@code revision} 与任务日志的 {@code REVISE} 一条</li>
@@ -306,6 +308,9 @@ public class InsRecordService {
         if (tplItems.isEmpty()) {
             throw param("记录对应的模板版本没有点检项，无法修订");
         }
+        // 继承的照片要先回填进待判定的明细，否则「必拍照项」在修订时怎么改都是 13014
+        Map<Long, List<InsRecordPhoto>> inherited = photosByTplItem(old.getId());
+        inheritPhotoIds(req.getItems(), inherited);
         InsJudgeEngine.Outcome outcome = judgeEngine.evaluate(tplItems, req.getItems());
 
         InsRecord revised = new InsRecord();
@@ -337,7 +342,6 @@ public class InsRecordService {
         revised.setSuperseded(0);
         recordMapper.insert(revised);
 
-        Map<Long, List<InsRecordPhoto>> inherited = photosByTplItem(old.getId());
         for (InsRecordItem row : outcome.items()) {
             row.setRecordId(revised.getId());
             row.setCreatedAt(now);
@@ -455,6 +459,34 @@ public class InsRecordService {
             out.computeIfAbsent(tplItemId, k -> new ArrayList<>()).add(p);
         }
         return out;
+    }
+
+    /**
+     * 把旧记录已有的照片 id 回填进待判定的明细，让「必拍照项」在修订时也能过校验。
+     *
+     * <p>判定引擎只看 {@code answer.photoIds} 判断某项有没有照片，而修订的照片是<b>继承</b>的
+     * （{@link InsRecordReviseRequest} 的约定：不传 {@code photoIds} 就沿用原记录同一项的照片）。
+     * 不回填的话，含必拍照项的记录怎么改都是 13014「要求拍照，未上传照片」——从管理后台点
+     * 「修订」根本走不通，只有手工把旧 photoId 抄进请求才过。
+     *
+     * <p>回填的 id 在 {@code bindToRecord} 之前会被 {@link #stagedOnly} 跳过（已绑在旧记录上），
+     * 不会重复绑；真正复制照片仍由 {@link #copyPhoto} 按「继承」做。
+     */
+    private void inheritPhotoIds(List<ItemAnswer> answers, Map<Long, List<InsRecordPhoto>> inherited) {
+        for (ItemAnswer a : answers) {
+            List<InsRecordPhoto> olds = inherited.get(a.getTplItemId());
+            if (olds == null || olds.isEmpty()) {
+                continue;
+            }
+            List<Long> ids = new ArrayList<>(olds.size() + 1);
+            for (InsRecordPhoto p : olds) {
+                ids.add(p.getId());
+            }
+            if (a.getPhotoIds() != null) {
+                ids.addAll(a.getPhotoIds());
+            }
+            a.setPhotoIds(ids);
+        }
     }
 
     /** 复制一行照片记录（文件按 md5 共用同一份磁盘，不复制文件本身） */
