@@ -93,12 +93,25 @@ jobs:
         working-directory: pm-mobile/android
         run: |
           chmod +x gradlew
-          V="$(tr -d ' \r\n' < ../../VERSION)"
-          echo "包版本：$V"
+          LOG="$RUNNER_TEMP/build.log"
+          : > "$LOG"
+          echo "包版本：$(tr -d ' \r\n' < ../../VERSION)"
+          rc=0
           if [ "${{ steps.sign.outputs.signed }}" = "yes" ]; then
-            ./gradlew assembleRelease --no-daemon --console=plain
+            ./gradlew assembleRelease --no-daemon --console=plain --stacktrace >>"$LOG" 2>&1 || rc=1
           fi
-          ./gradlew assembleDebug --no-daemon --console=plain
+          if [ "$rc" = "0" ]; then
+            ./gradlew assembleDebug --no-daemon --console=plain --stacktrace >>"$LOG" 2>&1 || rc=1
+          fi
+          echo "构建结束 rc=$rc，日志 $(wc -l < "$LOG") 行"
+          if [ "$rc" != "0" ]; then
+            # 注解是受限环境里唯一能匿名读到的报错通道，别省
+            grep -E '^\* What went wrong|^> |Caused by:|Could not |^FAILURE|^e: |error:' "$LOG" \
+              | tail -n 6 | while IFS= read -r line; do echo "::error::${line}"; done
+            echo "----- 日志末尾 60 行 -----"
+            tail -n 60 "$LOG"
+            exit 1
+          fi
 
       - name: 收集产物
         run: |
@@ -115,6 +128,15 @@ jobs:
           if [ "$found" = "0" ]; then echo "::error::没有产出任何 apk"; exit 1; fi
           ls -lh out
           (cd out && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: 失败时留存构建日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-log-${{ github.sha }}
+          path: ${{ runner.temp }}/build.log
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: 上传 artifact
         uses: actions/upload-artifact@v4
