@@ -202,6 +202,11 @@ public final class InsConstants {
     public static final String ACT_SUBMIT = "SUBMIT";
     public static final String ACT_TIMEOUT = "TIMEOUT";
     public static final String ACT_RELEASE = "RELEASE";
+    /**
+     * 修订记录（S4-07 新增，方案里的「八个动作」之外的第 9 个）。
+     * 修订动的是<b>已完成的记录</b>，不记一笔就说不清「这条数据什么时候被谁改过」。
+     */
+    public static final String ACT_REVISE = "REVISE";
 
     public static final Map<String, String> TASK_ACTIONS = new LinkedHashMap<>();
 
@@ -214,6 +219,7 @@ public final class InsConstants {
         TASK_ACTIONS.put(ACT_SUBMIT, "提交记录");
         TASK_ACTIONS.put(ACT_TIMEOUT, "判定超时");
         TASK_ACTIONS.put(ACT_RELEASE, "释放回待认领");
+        TASK_ACTIONS.put(ACT_REVISE, "修订记录");
     }
 
     /** 作废原因：计划停用 / 设备停用或报废 / 人工作废 */

@@ -512,6 +512,68 @@ async function main() {
     after.code === 13003 && String(after.message).includes('报废'),
     `code=${after.code} ${after.message}`)
 
+  // ---------------- S4-07 记录查询与修订（断言 18） ----------------
+  const list1 = await api('GET', `/inspection/records?taskId=${taskId}&page=1&size=20`)
+  ok('S4-07 记录列表按任务筛选：默认只返回最新一版（1 条）',
+    list1 && Number(list1.total) === 1 && Number(list1.list[0].id) === Number(sub1.id),
+    list1 && `total=${list1.total} id=${list1.list[0] && list1.list[0].id}`)
+
+  const det1 = await api('GET', `/inspection/records/${sub1.id}`)
+  ok('S4-07 详情：明细 3 条 + 照片挂明细 + 设备名/任务号补齐',
+    det1 && det1.items.length === 3 && (det1.items[1].photos || []).length === 1
+      && !!det1.targetName && !!det1.taskNo,
+    det1 && `items=${det1.items.length} photos=${(det1.items[1].photos || []).length} target=${det1.targetName}`)
+
+  // 修订要管理态（脚本开头已进），但「修订原因」不能省
+  const noReason = await request('POST', `/inspection/records/${sub1.id}/revise`,
+    { items: answers({ num: 26, photoIds: [ph1.id] }) })
+  ok('S4-07 修订不填原因 → 1001', noReason.code === 1001, `code=${noReason.code} ${noReason.message}`)
+
+  // 照片传的是**旧记录自己的** photoId：应被识别为「继承」而不是报「已绑定到其它记录」
+  const fix = await api('POST', `/inspection/records/${sub1.id}/revise`, {
+    reason: 'S4 回归：回风温度 24 抄成 26，更正读数',
+    items: answers({ num: 26, photoIds: [ph1.id] })
+  })
+  ok('断言18 修订后 revision=2、记录号换新',
+    fix && fix.revision === 2 && fix.recordNo !== sub1.recordNo,
+    fix ? `revision=${fix.revision} ${sub1.recordNo} → ${fix.recordNo}` : `code=${lastError && lastError.code} ${lastError && lastError.message}`)
+
+  ok('断言18 修订明细按模板重判，新值生效（NUMBER=26、结果仍 NORMAL）',
+    fix && Number(fix.items[0].valueNum) === 26 && fix.result === 'NORMAL'
+      && fix.items.length === 3,
+    fix && `valueNum=${fix.items[0].valueNum} result=${fix.result}`)
+
+  ok('S4-07 照片随修订继承（photoCount 不变、仍挂在 CHECK 明细上）',
+    fix && fix.photoCount === 1 && (fix.items[1].photos || []).length === 1,
+    fix && `photoCount=${fix.photoCount} itemPhotos=${(fix.items[1].photos || []).length}`)
+
+  const old1 = await api('GET', `/inspection/records/${sub1.id}`)
+  ok('断言18 旧记录 superseded=1 且 supersededBy 指向新记录',
+    old1 && old1.superseded === 1 && Number(old1.supersededBy) === Number(fix.id),
+    old1 && `superseded=${old1.superseded} supersededBy=${old1.supersededBy} new=${fix.id}`)
+
+  const list2 = await api('GET', `/inspection/records?taskId=${taskId}&page=1&size=20`)
+  ok('断言18 列表只算最新版：任务过滤仍 1 条且是新记录',
+    list2 && Number(list2.total) === 1 && Number(list2.list[0].id) === Number(fix.id),
+    list2 && `total=${list2.total} id=${list2.list[0] && list2.list[0].id}`)
+
+  const listHist = await api('GET', `/inspection/records?taskId=${taskId}&includeHistory=1&page=1&size=20`)
+  ok('S4-07 includeHistory=1 才带出被替换的旧版（2 条）',
+    listHist && Number(listHist.total) === 2,
+    listHist && `total=${listHist.total}`)
+
+  const reRevise = await request('POST', `/inspection/records/${sub1.id}/revise`, {
+    reason: 'S4 回归：对旧版再改一次',
+    items: answers({ num: 26, photoIds: [ph1.id] })
+  })
+  ok('S4-07 对已被替换的旧版再修订 → 13008（防止分叉出两条最新）',
+    reRevise.code === 13008, `code=${reRevise.code} ${reRevise.message}`)
+
+  const tAfter = await api('GET', `/inspection/tasks/${taskId}`)
+  ok('S4-07 修订写一条 REVISE 任务日志（谁改的、从哪版到哪版）',
+    tAfter && (tAfter.logs || []).some((l) => l.action === 'REVISE'),
+    tAfter && (tAfter.logs || []).map((l) => l.action).join(','))
+
   // ---------------- 汇总 ----------------
   const pass = results.filter((r) => r.pass).length
   const fail = results.length - pass

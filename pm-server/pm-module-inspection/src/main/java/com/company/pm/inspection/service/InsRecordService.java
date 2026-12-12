@@ -1,10 +1,14 @@
 package com.company.pm.inspection.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.company.pm.common.api.PageResult;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.security.LoginUser;
 import com.company.pm.common.security.UserContext;
 import com.company.pm.inspection.constant.InsConstants;
+import com.company.pm.inspection.dto.query.InsRecordQuery;
+import com.company.pm.inspection.dto.request.InsRecordReviseRequest;
 import com.company.pm.inspection.dto.request.InsRecordSubmitRequest;
 import com.company.pm.inspection.dto.vo.InsPhotoVo;
 import com.company.pm.inspection.dto.vo.InsRecordItemVo;
@@ -31,9 +35,12 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 点检记录提交（{@code ins_record} + {@code ins_record_item} + 照片绑定 + 任务收口）。
@@ -216,13 +223,150 @@ public class InsRecordService {
         return voOf(record);
     }
 
-    /** 记录详情（提交返回复用这条路径；S4-07 的 GET 也走它） */
+    /** 记录详情（提交返回复用这条路径；修订返回的也是它） */
     public InsRecordVo detail(Long id) {
         InsRecord r = recordMapper.selectById(id);
         if (r == null) {
             throw BizException.notFound("点检记录不存在：" + id);
         }
         return voOf(r);
+    }
+
+    /**
+     * 记录列表。
+     *
+     * <p>默认只返回 {@code superseded = 0} 的最新版本 —— 一次修订会让同一单出现两条，
+     * 列表和报表都得看这个视图，否则同一台设备一天被算两次点检。
+     * 要追溯被改过的旧版本，传 {@code includeHistory=1}。
+     */
+    public PageResult<InsRecordVo> page(InsRecordQuery q) {
+        LambdaQueryWrapper<InsRecord> w = new LambdaQueryWrapper<>();
+        w.eq(q.getTaskId() != null, InsRecord::getTaskId, q.getTaskId());
+        w.eq(q.getTargetId() != null, InsRecord::getTargetId, q.getTargetId());
+        w.eq(q.getExecutorId() != null, InsRecord::getExecutorId, q.getExecutorId());
+        w.eq(StringUtils.hasText(q.getResult()), InsRecord::getResult, q.getResult());
+        w.eq(!q.history(), InsRecord::getSuperseded, 0);
+        if (q.getDateFrom() != null) {
+            w.ge(InsRecord::getSubmittedAt, q.getDateFrom().atStartOfDay());
+        }
+        if (q.getDateTo() != null) {
+            w.lt(InsRecord::getSubmittedAt, q.getDateTo().plusDays(1).atStartOfDay());
+        }
+        if (StringUtils.hasText(q.getKeyword())) {
+            String kw = q.getKeyword().trim();
+            w.and(x -> x.like(InsRecord::getRecordNo, kw).or().like(InsRecord::getExecutorName, kw));
+        }
+        w.orderByDesc(InsRecord::getSubmittedAt).orderByDesc(InsRecord::getId);
+
+        Page<InsRecord> p = recordMapper.selectPage(q.toPage(), w);
+        List<InsRecordVo> vos = p.getRecords().stream().map(InsRecordVo::of).collect(Collectors.toList());
+        fillNames(p.getRecords(), vos);
+        return PageResult.of(vos, p.getTotal(), p.getCurrent(), p.getSize());
+    }
+
+    // ---------------------------------------------------------------- 修订
+
+    /**
+     * 修订记录（管理态）：<b>不覆盖原记录</b>，新建 {@code revision + 1} 的一条，
+     * 旧记录置 {@code superseded = 1}、{@code superseded_by} 指向新记录。
+     *
+     * <p>几处刻意的口径：
+     * <ul>
+     *   <li><b>只能修订最新一版</b>：对已经被替换掉的旧版本再改，会分叉出两条「最新」，
+     *       报表就不知道该信谁（13008）</li>
+     *   <li><b>明细重新判定</b>：改完的值同样过 {@link InsJudgeEngine}，不能靠改备注把 NG 洗成 OK</li>
+     *   <li><b>照片继承</b>：旧记录同一项目的照片复制到新记录（{@code ins_record_photo} 行复制，
+     *       文件按 md5 共用同一份磁盘），取证材料不因为改个数值就消失</li>
+     *   <li><b>不查设备状态</b>：修订是补正历史数据，设备后来报废不该阻塞对已发生事实的更正</li>
+     *   <li><b>提交时间沿用原记录</b>：修订不改变「什么时候做的」，报表及时率不受影响；
+     *       改动痕迹看 {@code revision} 与任务日志的 {@code REVISE} 一条</li>
+     * </ul>
+     */
+    @Transactional
+    public InsRecordVo revise(Long id, InsRecordReviseRequest req) {
+        LoginUser me = UserContext.require();
+        LocalDateTime now = LocalDateTime.now();
+
+        InsRecord old = recordMapper.selectById(id);
+        if (old == null) {
+            throw BizException.notFound("点检记录不存在：" + id);
+        }
+        if (old.getSuperseded() != null && old.getSuperseded() == 1) {
+            throw new BizException(InsConstants.ERR_RECORD_LOCKED,
+                    "该记录已被修订，请对最新一版操作：" + old.getRecordNo());
+        }
+        InsTask task = taskMapper.selectById(old.getTaskId());
+        if (task == null) {
+            throw BizException.notFound("记录对应的点检任务不存在：" + old.getTaskId());
+        }
+
+        List<InsTplItem> tplItems = tplItemMapper.selectList(new LambdaQueryWrapper<InsTplItem>()
+                .eq(InsTplItem::getVerId, old.getTplVerId())
+                .orderByAsc(InsTplItem::getSortNo));
+        if (tplItems.isEmpty()) {
+            throw param("记录对应的模板版本没有点检项，无法修订");
+        }
+        InsJudgeEngine.Outcome outcome = judgeEngine.evaluate(tplItems, req.getItems());
+
+        InsRecord revised = new InsRecord();
+        revised.setRecordNo(recordNoGenerator.next(now.toLocalDate()));
+        revised.setTaskId(old.getTaskId());
+        revised.setRevision((old.getRevision() == null ? 1 : old.getRevision()) + 1);
+        revised.setTargetType(old.getTargetType());
+        revised.setTargetId(old.getTargetId());
+        revised.setTplVerId(old.getTplVerId());
+        revised.setExecutorId(old.getExecutorId());
+        revised.setExecutorName(old.getExecutorName());
+        revised.setStartedAt(old.getStartedAt());
+        revised.setSubmittedAt(old.getSubmittedAt());
+        revised.setServerTime(old.getServerTime());
+        revised.setClientTime(old.getClientTime());
+        revised.setDurationSec(old.getDurationSec());
+        revised.setResult(outcome.result());
+        revised.setAbnormalCount(outcome.abnormalCount());
+        revised.setPhotoCount(0);
+        revised.setOfflineFlag(old.getOfflineFlag());
+        revised.setTimeSkewFlag(old.getTimeSkewFlag());
+        // 幂等键不继承：唯一键只属于首次提交，复制一份会直接撞 uk_ins_record_client
+        revised.setClientRecordId(null);
+        revised.setLatitude(old.getLatitude());
+        revised.setLongitude(old.getLongitude());
+        revised.setAccuracy(old.getAccuracy());
+        revised.setDeviceInfo(old.getDeviceInfo());
+        revised.setRemark(StringUtils.hasText(req.getRemark()) ? req.getRemark().trim() : old.getRemark());
+        revised.setSuperseded(0);
+        recordMapper.insert(revised);
+
+        Map<Long, List<InsRecordPhoto>> inherited = photosByTplItem(old.getId());
+        for (InsRecordItem row : outcome.items()) {
+            row.setRecordId(revised.getId());
+            row.setCreatedAt(now);
+            recordItemMapper.insert(row);
+            for (InsRecordPhoto src : inherited.getOrDefault(row.getTplItemId(), List.of())) {
+                copyPhoto(src, revised.getId(), row.getId());
+            }
+            photoService.bindToRecord(revised.getId(), row.getId(),
+                    stagedOnly(outcome.photosOf(row.getTplItemId()), old.getId()), me.getId());
+        }
+        // 整单级照片（item_id 为空）一并继承
+        for (InsRecordPhoto src : inherited.getOrDefault(null, List.of())) {
+            copyPhoto(src, revised.getId(), null);
+        }
+        int photoCount = photoCountOf(revised.getId());
+        if (photoCount != revised.getPhotoCount()) {
+            revised.setPhotoCount(photoCount);
+            recordMapper.updateById(revised);
+        }
+
+        old.setSuperseded(1);
+        old.setSupersededBy(revised.getId());
+        recordMapper.updateById(old);
+
+        logService.write(task.getId(), InsConstants.ACT_REVISE, task.getStatus(), task.getStatus(),
+                "修订 " + old.getRecordNo() + " → " + revised.getRecordNo()
+                        + "（第 " + revised.getRevision() + " 版）：" + req.getReason().trim());
+
+        return voOf(revised);
     }
 
     // ---------------------------------------------------------------- 内部
@@ -262,6 +406,96 @@ public class InsRecordService {
         long n = photoMapper.selectCount(new LambdaQueryWrapper<InsRecordPhoto>()
                 .eq(InsRecordPhoto::getRecordId, recordId));
         return (int) n;
+    }
+
+    /** 列表里的设备名、任务号：记录表不冗余这两列，批量补一次，避免 N+1 */
+    private void fillNames(List<InsRecord> rows, List<InsRecordVo> vos) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        Set<Long> targetIds = rows.stream().map(InsRecord::getTargetId)
+                .filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<Long, String> names = new HashMap<>();
+        if (!targetIds.isEmpty()) {
+            String in = targetIds.stream().map(x -> "?").collect(Collectors.joining(","));
+            for (Map<String, Object> r : jdbcTemplate.queryForList(
+                    "SELECT id, name FROM eqp_asset WHERE id IN (" + in + ")", targetIds.toArray())) {
+                names.put(((Number) r.get("id")).longValue(), (String) r.get("name"));
+            }
+        }
+        Set<Long> taskIds = rows.stream().map(InsRecord::getTaskId)
+                .filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<Long, String> taskNos = new HashMap<>();
+        if (!taskIds.isEmpty()) {
+            String in = taskIds.stream().map(x -> "?").collect(Collectors.joining(","));
+            for (Map<String, Object> r : jdbcTemplate.queryForList(
+                    "SELECT id, task_no FROM ins_task WHERE id IN (" + in + ")", taskIds.toArray())) {
+                taskNos.put(((Number) r.get("id")).longValue(), (String) r.get("task_no"));
+            }
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            vos.get(i).setTargetName(names.get(rows.get(i).getTargetId()));
+            vos.get(i).setTaskNo(taskNos.get(rows.get(i).getTaskId()));
+        }
+    }
+
+    /**
+     * 旧记录的照片按「模板项目 id」分组，{@code key = null} 是整单照片。
+     * 修订时要靠它把照片挂回新记录里对应项目的明细行上。
+     */
+    private Map<Long, List<InsRecordPhoto>> photosByTplItem(Long recordId) {
+        Map<Long, Long> itemToTpl = new HashMap<>();
+        for (InsRecordItem i : recordItemMapper.selectList(new LambdaQueryWrapper<InsRecordItem>()
+                .eq(InsRecordItem::getRecordId, recordId))) {
+            itemToTpl.put(i.getId(), i.getTplItemId());
+        }
+        Map<Long, List<InsRecordPhoto>> out = new HashMap<>();
+        for (InsRecordPhoto p : photoService.listOfRecord(recordId)) {
+            Long tplItemId = p.getItemId() == null ? null : itemToTpl.get(p.getItemId());
+            out.computeIfAbsent(tplItemId, k -> new ArrayList<>()).add(p);
+        }
+        return out;
+    }
+
+    /** 复制一行照片记录（文件按 md5 共用同一份磁盘，不复制文件本身） */
+    private void copyPhoto(InsRecordPhoto src, Long recordId, Long itemId) {
+        InsRecordPhoto p = new InsRecordPhoto();
+        p.setRecordId(recordId);
+        p.setItemId(itemId);
+        p.setFilePath(src.getFilePath());
+        p.setFileName(src.getFileName());
+        p.setMd5(src.getMd5());
+        p.setFileSize(src.getFileSize());
+        p.setTakenAt(src.getTakenAt());
+        p.setWatermarkJson(src.getWatermarkJson());
+        p.setSortNo(src.getSortNo());
+        p.setCreatedBy(src.getCreatedBy());
+        p.setCreatedAt(LocalDateTime.now());
+        photoMapper.insert(p);
+    }
+
+    /**
+     * 修订时只有「暂存未绑定」的照片算新加：指向旧记录本身的由「继承」处理（跳过），
+     * 指向其它记录的直接拒 —— 否则可以借修订把别人的证据挪过来。
+     */
+    private List<Long> stagedOnly(List<Long> ids, Long oldRecordId) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<Long> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
+        List<InsRecordPhoto> photos = photoMapper.selectBatchIds(distinct);
+        if (photos.size() != distinct.size()) {
+            throw param("有照片不存在或已被清理，请重新拍照上传");
+        }
+        List<Long> out = new ArrayList<>();
+        for (InsRecordPhoto p : photos) {
+            if (p.getRecordId() == null) {
+                out.add(p.getId());
+            } else if (!Objects.equals(p.getRecordId(), oldRecordId)) {
+                throw param("照片 " + p.getId() + " 已绑定到其它记录，不能用于本次修订");
+            }
+        }
+        return out;
     }
 
     private InsRecordVo voOf(InsRecord r) {

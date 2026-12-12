@@ -46,6 +46,8 @@ public class InsRecordVo {
     private BigDecimal longitude;
     private String remark;
     private Integer superseded;
+    /** 被修订后指向替代它的新记录 id */
+    private Long supersededBy;
 
     /** 明细（按 sortNo） */
     private List<InsRecordItemVo> items;
@@ -77,6 +79,7 @@ public class InsRecordVo {
         v.longitude = r.getLongitude();
         v.remark = r.getRemark();
         v.superseded = r.getSuperseded();
+        v.supersededBy = r.getSupersededBy();
         return v;
     }
 }
