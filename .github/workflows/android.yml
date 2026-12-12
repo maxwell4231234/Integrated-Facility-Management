@@ -128,6 +128,10 @@ jobs:
           if [ "$found" = "0" ]; then echo "::error::没有产出任何 apk"; exit 1; fi
           ls -lh out
           (cd out && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # 产物下载要登录，注解不用：把文件名/大小/摘要钉在 check-run 上，外部可核对
+          for f in out/*.apk; do
+            echo "::notice title=APK::$(basename "$f") $(du -h "$f" | cut -f1) sha256=$(sha256sum "$f" | cut -c1-16)"
+          done
 
       - name: 失败时留存构建日志
         if: failure()
