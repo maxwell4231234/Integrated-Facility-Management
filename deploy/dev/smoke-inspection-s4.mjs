@@ -474,6 +474,44 @@ async function main() {
   ok('断言14 作废任务提交 → 13006（作废单不进完成率）',
     submitVoid.code === 13006, `code=${submitVoid.code} ${submitVoid.message}`)
 
+  // ---------------- S4-06 执行/提交时二次校验设备状态 ----------------
+  // 场景：设备先在用 → 任务提交成功；随后设备停用/报废，同一台账上的其它任务必须被拦住。
+  const d5 = await mkAsset(NAME('二次校验设备'), c2)
+  const tA = d5 ? await api('POST', '/inspection/tasks',
+    { targetId: d5, tplId, bizDate: today, windowStart: '07:00', windowEnd: '23:00' }) : null
+  const tB = d5 ? await api('POST', '/inspection/tasks',
+    { targetId: d5, tplId, bizDate: today, windowStart: '07:00', windowEnd: '23:00' }) : null
+  ok('S4-06 造数：新设备 + 两条手工任务（在用状态下建单）',
+    !!d5 && !!tA && !!tB, lastError && `code=${lastError.code} ${lastError.message}`)
+
+  const ph4 = (await upload('/inspection/photos', 'file', NAME('二次校验照') + '.png', PNG, 'image/png')).data
+  const key6 = NAME('CLI-guard')
+  const before = await api('POST', '/inspection/records',
+    { taskId: tA, clientRecordId: key6, items: answers({ photoIds: [ph4.id] }) })
+  ok('S4-06 设备在用时可正常提交（对照组）',
+    before && before.result === 'NORMAL', before ? before.recordNo : `code=${lastError && lastError.code}`)
+
+  // 停用设备：执行、提交两端都要拦
+  await api('PUT', `/equipment/assets/${d5}/status`, { status: 'STOPPED', reason: 'S4-06 回归：停用' })
+
+  const replay6 = await api('POST', '/inspection/records',
+    { taskId: tA, clientRecordId: key6, items: answers({ photoIds: [ph4.id] }) })
+  ok('S4-06 幂等键先于设备校验：设备停用后重试仍拿回原记录（不给 13003）',
+    replay6 && before && replay6.id === before.id,
+    replay6 ? `${replay6.recordNo} id=${replay6.id}` : `code=${lastError && lastError.code} ${lastError && lastError.message}`)
+
+  const start5 = await request('POST', `/inspection/tasks/${tB}/start`)
+  ok('S4-06 设备已停用，开始执行 → 13003',
+    start5.code === 13003, `code=${start5.code} ${start5.message}`)
+
+  // 报废后再交：口径与扫码一致（都走 13003）
+  await api('PUT', `/equipment/assets/${d5}/status`, { status: 'SCRAPPED', reason: 'S4-06 回归：报废' })
+  const ph5 = (await upload('/inspection/photos', 'file', NAME('报废照') + '.png', PNG, 'image/png')).data
+  const after = await submit(tB, { clientRecordId: NAME('CLI-guard2'), items: answers({ photoIds: [ph5.id] }) })
+  ok('S4-06 设备已报废，提交 → 13003（不靠每日 00:20 巡检兜底）',
+    after.code === 13003 && String(after.message).includes('报废'),
+    `code=${after.code} ${after.message}`)
+
   // ---------------- 汇总 ----------------
   const pass = results.filter((r) => r.pass).length
   const fail = results.length - pass

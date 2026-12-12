@@ -13,6 +13,7 @@ import com.company.pm.inspection.dto.vo.InsTaskLogVo;
 import com.company.pm.inspection.dto.vo.InsTaskVo;
 import com.company.pm.inspection.entity.InsTask;
 import com.company.pm.inspection.mapper.InsTaskMapper;
+import com.company.pm.inspection.support.InsAssetGuard;
 import com.company.pm.inspection.support.InsCycleCalculator;
 import com.company.pm.inspection.support.InsTaskNoGenerator;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,17 +54,20 @@ public class InsTaskService {
     private final InsTaskLogService logService;
     private final InsTaskNoGenerator taskNoGenerator;
     private final InsTplService tplService;
+    private final InsAssetGuard assetGuard;
 
     public InsTaskService(InsTaskMapper taskMapper,
                           JdbcTemplate jdbcTemplate,
                           InsTaskLogService logService,
                           InsTaskNoGenerator taskNoGenerator,
-                          InsTplService tplService) {
+                          InsTplService tplService,
+                          InsAssetGuard assetGuard) {
         this.taskMapper = taskMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.logService = logService;
         this.taskNoGenerator = taskNoGenerator;
         this.tplService = tplService;
+        this.assetGuard = assetGuard;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -172,6 +176,10 @@ public class InsTaskService {
         }
         if (!InsConstants.TASK_PENDING.equals(t.getStatus())) {
             throw taken("任务当前状态：" + InsConstants.taskStatusLabel(t.getStatus()) + "，不能开始执行");
+        }
+        // 二次校验设备状态：报废/停用/维修中不许开工（每日 00:20 才巡检，中间这段不能放过）
+        if (InsConstants.TARGET_ASSET.equals(t.getTargetType())) {
+            assetGuard.requireUsable(t.getTargetId(), "开始执行");
         }
         LoginUser me = UserContext.require();
         StringBuilder note = new StringBuilder("开始执行");

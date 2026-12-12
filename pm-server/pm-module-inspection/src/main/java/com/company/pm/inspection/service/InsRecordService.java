@@ -19,6 +19,7 @@ import com.company.pm.inspection.mapper.InsRecordMapper;
 import com.company.pm.inspection.mapper.InsRecordPhotoMapper;
 import com.company.pm.inspection.mapper.InsTaskMapper;
 import com.company.pm.inspection.mapper.InsTplItemMapper;
+import com.company.pm.inspection.support.InsAssetGuard;
 import com.company.pm.inspection.support.InsJudgeEngine;
 import com.company.pm.inspection.support.InsRecordNoGenerator;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -69,6 +70,7 @@ public class InsRecordService {
     private final InsPhotoService photoService;
     private final InsTaskLogService logService;
     private final InsJudgeEngine judgeEngine;
+    private final InsAssetGuard assetGuard;
     private final InsRecordNoGenerator recordNoGenerator;
     private final JdbcTemplate jdbcTemplate;
 
@@ -80,6 +82,7 @@ public class InsRecordService {
                             InsPhotoService photoService,
                             InsTaskLogService logService,
                             InsJudgeEngine judgeEngine,
+                            InsAssetGuard assetGuard,
                             InsRecordNoGenerator recordNoGenerator,
                             JdbcTemplate jdbcTemplate) {
         this.taskMapper = taskMapper;
@@ -90,6 +93,7 @@ public class InsRecordService {
         this.photoService = photoService;
         this.logService = logService;
         this.judgeEngine = judgeEngine;
+        this.assetGuard = assetGuard;
         this.recordNoGenerator = recordNoGenerator;
         this.jdbcTemplate = jdbcTemplate;
     }
@@ -121,6 +125,11 @@ public class InsRecordService {
         }
         if (!InsConstants.TASK_SUBMITTABLE.contains(fromStatus)) {
             throw taken("任务当前状态：" + InsConstants.taskStatusLabel(fromStatus) + "，需由管理员补录");
+        }
+        // 二次校验设备状态：报废/停用/维修中的设备不接受点检记录（不靠每日 00:20 的巡检兜底）。
+        // 放在幂等之后：已经交过的记录，设备事后报废也不该把重试打成 13003。
+        if (InsConstants.TARGET_ASSET.equals(task.getTargetType())) {
+            assetGuard.requireUsable(task.getTargetId(), "提交点检记录");
         }
         // 无主任务顺手认领（和「开始执行」一致），有主的只能本人交
         boolean autoClaim = task.getAssigneeId() == null;
