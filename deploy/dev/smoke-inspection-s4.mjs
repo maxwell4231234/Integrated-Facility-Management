@@ -1,9 +1,10 @@
-// 点检 S4 回归：断言 9（扫码返回设备、模板版本、项目列表）与扫码各分支
+// 点检 S4 回归：断言 9（扫码返回设备、模板版本、项目列表）、扫码各分支，
+// 以及 S4-01 照片上传与 S4-04 提交（断言 10 判定 / 11 必拍照 / 12 幂等 / 13 已完成 / 14 作废）
 //
 // 用法（Node 18+，无需安装依赖）：
 //   PM_API=http://127.0.0.1:8086/api node deploy/dev/smoke-inspection-s4.mjs
 //
-// 为什么单独一个脚本：S4 要验证的是「扫一下之后拿到的到底是什么」，
+// 为什么单独一个脚本：S4 要验证的是「扫一下之后拿到的到底是什么、填完交上去落了什么」，
 // 与 S3 的生成/幂等不是一回事。这里自建一套最小数据，全带 [S4SMK] 标记。
 
 const BASE = process.env.PM_API || 'http://127.0.0.1:8086/api'
@@ -349,6 +350,129 @@ async function main() {
   const bigUp = await upload('/inspection/photos', 'file', NAME('超大') + '.png', big, 'image/png')
   ok('S4-01 超过 8MB 被拒 1001（服务端兜底，不只靠客户端压缩）',
     bigUp.code === 1001, `code=${bigUp.code} ${bigUp.message}`)
+
+  // ---------------- S4-04 提交：判定 / 一次事务 / 幂等 / 状态门 ----------------
+  // 扫码返回的 template.items 就是任务版本的快照，提交要按这些 ins_tpl_item.id 传值
+  const itemIds = items.map((i) => i.id)
+  const answers = ({ num = 24, check = 'OK', single = '正常', photoIds = null, numRemark = null } = {}) => [
+    Object.assign({ tplItemId: itemIds[0], valueNum: num }, numRemark ? { remark: numRemark } : {}),
+    Object.assign({ tplItemId: itemIds[1], valueText: check }, photoIds ? { photoIds } : {}),
+    { tplItemId: itemIds[2], valueJson: JSON.stringify([single]) }
+  ]
+  const submit = (taskId, extra) => request('POST', '/inspection/records',
+    Object.assign({ taskId, startedAt: `${today} 09:00:00`, latitude: 31.2304, longitude: 121.4737,
+      accuracy: 12.5, deviceInfo: 'smoke-s4', items: answers() }, extra))
+
+  const taskId = scan1.task.id
+
+  // 断言 11：模板第 2 项 photoRequired=1，不挂照片必须 13014，且整单回滚（不留半条记录）
+  const noPhoto = await submit(taskId, { clientRecordId: NAME('CLI'), items: answers() })
+  ok('断言11 photo_required 未拍照提交 → 13014（整单回滚，不落半条记录）',
+    noPhoto.code === 13014 && String(noPhoto.message).includes('要求拍照'),
+    `code=${noPhoto.code} ${noPhoto.message}`)
+
+  const cliKey = NAME('CLI')
+  const body = {
+    taskId, clientRecordId: cliKey,
+    startedAt: `${today} 09:00:00`, clientTime: `${today} 09:02:00`,
+    latitude: 31.2304, longitude: 121.4737, accuracy: 12.5, deviceInfo: 'smoke-s4',
+    remark: 'S4 回归提交',
+    items: answers({ photoIds: [ph1.id] })
+  }
+  const sub1 = await api('POST', '/inspection/records', body)
+  ok('S4-04 提交成功，记录号按天归零 JL-yyyyMMdd-0001',
+    sub1 && /^JL-\d{8}-\d{4}$/.test(sub1.recordNo || ''),
+    sub1 ? `${sub1.recordNo} result=${sub1.result}` : `code=${lastError && lastError.code} ${lastError && lastError.message}`)
+
+  ok('S4-04 明细条数 = 模板项数（3），且按 sortNo 排序',
+    sub1 && sub1.items.length === 3 && sub1.items[0].sortNo === 10 && sub1.items[2].sortNo === 30,
+    sub1 && `items=${sub1.items.length} sorts=${sub1.items.map((i) => i.sortNo).join('/')}`)
+
+  ok('S4-04 判定全合格 → result=NORMAL、abnormalCount=0（客户端没传 judge）',
+    sub1 && sub1.result === 'NORMAL' && sub1.abnormalCount === 0
+      && sub1.items.every((i) => i.judge === 'OK'),
+    sub1 && `result=${sub1.result} judges=${sub1.items.map((i) => i.judge).join('/')}`)
+
+  ok('S4-04 照片绑定到明细（itemId 指向 CHECK 项、photoCount=1、bound=true）',
+    sub1 && sub1.photoCount === 1 && (sub1.items[1].photos || []).length === 1
+      && sub1.items[1].photos[0].bound === true
+      && Number(sub1.items[1].photos[0].itemId) === Number(sub1.items[1].id),
+    sub1 && `photoCount=${sub1.photoCount} item1Photos=${(sub1.items[1].photos || []).length}`)
+
+  ok('S4-04 记录头字段：执行人 / 目标设备 / 模板版本 / 耗时',
+    sub1 && sub1.executorName && Number(sub1.targetId) === Number(d1)
+      && Number(sub1.tplVerId) === Number(verId) && sub1.durationSec >= 0 && sub1.taskNo,
+    sub1 && `${sub1.executorName} / ${sub1.targetName} / v=${sub1.tplVerId} / ${sub1.durationSec}s`)
+
+  const t1 = await api('GET', `/inspection/tasks/${taskId}`)
+  ok('S4-04 任务收口：status=DONE、finished_at 有值、日志多一条 SUBMIT',
+    t1 && t1.status === 'DONE' && !!t1.finishedAt
+      && (t1.logs || []).some((l) => l.action === 'SUBMIT'),
+    t1 && `${t1.status} finishedAt=${t1.finishedAt} logs=${(t1.logs || []).map((l) => l.action).join(',')}`)
+
+  // S4-02 留下的 DONE 分支现在能验了：交完再扫，应跳结果页而不是重复建单
+  const scanDone = await api('GET', `/inspection/mobile/scan?code=${encodeURIComponent(qr1.code)}`)
+  ok('S4-04 提交后再扫码：分支=DONE、带 recordId（不重复建单）',
+    scanDone && scanDone.branch === 'DONE' && Number(scanDone.recordId) === Number(sub1.id),
+    scanDone && `branch=${scanDone.branch} recordId=${scanDone.recordId}`)
+
+  // 断言 12：同一 clientRecordId 重发（离线队列 / 网络重试）必须返回首次那条
+  const sub2 = await api('POST', '/inspection/records', body)
+  ok('断言12 同一 clientRecordId 再提交：返回首次那条记录（不报错、不新增）',
+    sub2 && sub1 && sub2.id === sub1.id && sub2.recordNo === sub1.recordNo,
+    sub2 && `${sub2.recordNo} (id=${sub2.id})`)
+
+  // 断言 13：任务已经被这条记录做完，换个幂等键再交就是 13005
+  const again = await submit(taskId, { clientRecordId: NAME('CLI-again') })
+  ok('断言13 任务已完成后再提交 → 13005', again.code === 13005,
+    `code=${again.code} ${again.message}`)
+
+  // ---------------- 判定（断言 10）与越权：用现场手工任务另起一单 ----------------
+  const man1 = await api('POST', '/inspection/tasks',
+    { targetId: d1, tplId, bizDate: today, windowStart: '07:00', windowEnd: '23:00' })
+  ok('S4-04 现场手工发起一条任务（MANUAL，用来测判定与越权）', !!man1,
+    lastError && `code=${lastError.code} ${lastError.message}`)
+
+  // 照片归属：拿别人（点检员 otherToken）上传的暂存照片拼我的记录 → 1006
+  const steal = await submit(man1, {
+    clientRecordId: NAME('CLI-steal'), items: answers({ photoIds: [phOther.id] })
+  })
+  ok('S4-04 拿别人的 photoId 拼记录 → 1006（照片归属在事务里被拦）',
+    steal.code === 1006, `code=${steal.code} ${steal.message}`)
+
+  // 越界但没写异常说明：判定 NG 却缺 remark → 13014
+  const ph2 = (await upload('/inspection/photos', 'file', NAME('NG照') + '.png', PNG, 'image/png')).data
+  const ngNoRemark = await submit(man1, {
+    clientRecordId: NAME('CLI-ng0'), items: answers({ num: 35, photoIds: [ph2.id] })
+  })
+  ok('断言10 数值超上限判 NG，但缺异常说明 → 13014',
+    ngNoRemark.code === 13014 && String(ngNoRemark.message).includes('异常说明'),
+    `code=${ngNoRemark.code} ${ngNoRemark.message}`)
+
+  const ng = await api('POST', '/inspection/records', {
+    taskId: man1, clientRecordId: NAME('CLI-ng'),
+    items: answers({ num: 35, photoIds: [ph2.id], numRemark: '回风温度 35℃ 超上限，已开旁通阀' })
+  })
+  ok('断言10 数值超上限 → result=ABNORMAL、abnormalCount=1、该项 judge=NG',
+    ng && ng.result === 'ABNORMAL' && ng.abnormalCount === 1 && ng.items[0].judge === 'NG',
+    ng && `result=${ng.result} abnormal=${ng.abnormalCount} judge=${ng.items[0].judge}`)
+  ok('S4-04 NG 明细的异常说明随记录落库回显',
+    ng && ng.items[0].remark === '回风温度 35℃ 超上限，已开旁通阀'
+      && ng.resultLabel === '异常',
+    ng && `remark=${ng.items[0].remark} label=${ng.resultLabel}`)
+
+  // 断言 14 的 S4 部分：作废的任务不能提交（13006）
+  const man2 = await api('POST', '/inspection/tasks',
+    { targetId: d1, tplId, bizDate: today, windowStart: '07:00', windowEnd: '23:00' })
+  const voided = man2
+    ? await api('POST', `/inspection/tasks/${man2}/void?reason=${encodeURIComponent('S4 回归：作废一单')}`)
+    : null
+  const ph3 = (await upload('/inspection/photos', 'file', NAME('作废照') + '.png', PNG, 'image/png')).data
+  const submitVoid = voided !== null
+    ? await submit(man2, { clientRecordId: NAME('CLI-void'), items: answers({ photoIds: [ph3.id] }) })
+    : { code: -1, message: '作废失败' }
+  ok('断言14 作废任务提交 → 13006（作废单不进完成率）',
+    submitVoid.code === 13006, `code=${submitVoid.code} ${submitVoid.message}`)
 
   // ---------------- 汇总 ----------------
   const pass = results.filter((r) => r.pass).length

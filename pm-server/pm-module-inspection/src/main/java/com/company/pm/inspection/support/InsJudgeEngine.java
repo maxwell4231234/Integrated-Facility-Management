@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -95,6 +96,7 @@ public class InsJudgeEngine {
 
         List<InsRecordItem> rows = new ArrayList<>(ordered.size());
         Set<Long> allPhotos = new LinkedHashSet<>();
+        Map<Long, List<Long>> photosByItem = new LinkedHashMap<>();
         int abnormal = 0;
 
         for (InsTplItem item : ordered) {
@@ -126,11 +128,12 @@ public class InsJudgeEngine {
             row.setSortNo(item.getSortNo());
             rows.add(row);
 
+            photosByItem.put(item.getId(), photos);
             allPhotos.addAll(photos);
         }
 
         String result = abnormal > 0 ? InsConstants.RESULT_ABNORMAL : InsConstants.RESULT_NORMAL;
-        return new Outcome(List.copyOf(rows), result, abnormal, List.copyOf(allPhotos));
+        return new Outcome(List.copyOf(rows), result, abnormal, List.copyOf(allPhotos), Map.copyOf(photosByItem));
     }
 
     /**
@@ -335,8 +338,12 @@ public class InsJudgeEngine {
      * @param result        {@code NORMAL} / {@code ABNORMAL}
      * @param abnormalCount NG 项数
      * @param photoIds      本单引用到的照片 id（已去重，按明细顺序）
+     * @param photosByItem  按模板项目分组的照片 id —— 提交时要拿它把照片绑到明细行上
+     *                      （{@code ins_record_photo.item_id} 指向本条明细），
+     *                      只给一个扁平列表的话，服务端还得再解析一遍请求
      */
-    public record Outcome(List<InsRecordItem> items, String result, int abnormalCount, List<Long> photoIds) {
+    public record Outcome(List<InsRecordItem> items, String result, int abnormalCount,
+                          List<Long> photoIds, Map<Long, List<Long>> photosByItem) {
 
         public int photoCount() {
             return photoIds.size();
@@ -344,6 +351,11 @@ public class InsJudgeEngine {
 
         public boolean abnormal() {
             return abnormalCount > 0;
+        }
+
+        /** 某个模板项目带的照片 id，没有则空列表 */
+        public List<Long> photosOf(Long tplItemId) {
+            return photosByItem.getOrDefault(tplItemId, List.of());
         }
     }
 }
