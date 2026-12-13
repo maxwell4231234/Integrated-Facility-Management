@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:apk": "vite build --base / --outDir dist-apk --emptyOutDir",
+    "build:apk": "node scripts/build-apk.mjs",
     "preview": "vite preview",
     "cap:sync": "cap sync android",
     "cap:web": "node scripts/sync-web.mjs",

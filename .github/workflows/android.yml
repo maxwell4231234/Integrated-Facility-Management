@@ -108,6 +108,13 @@ jobs:
           if [ "$rc" = "0" ]; then
             ./gradlew assembleDebug --no-daemon --console=plain --stacktrace >>"$LOG" 2>&1 || rc=1
           fi
+          # wrapper 现在指国内镜像（本地快）；runner 上不一定通，不可用时回落官方源重试一次
+          if [ "$rc" != "0" ] && grep -qE 'Could not (download|install|GET)|validateDistributionUrl|gradle-[0-9.]+-bin\.zip' "$LOG"; then
+            echo "::warning::Gradle 发行包源不可用，回落官方源重试"
+            sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.2.1-bin.zip#' gradle/wrapper/gradle-wrapper.properties
+            rc=0
+            ./gradlew assembleDebug --no-daemon --console=plain --stacktrace >>"$LOG" 2>&1 || rc=1
+          fi
           echo "构建结束 rc=$rc，日志 $(wc -l < "$LOG") 行"
           if [ "$rc" != "0" ]; then
             # 注解是受限环境里唯一能匿名读到的报错通道，别省
