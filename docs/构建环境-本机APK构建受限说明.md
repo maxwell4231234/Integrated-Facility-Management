@@ -4,17 +4,19 @@
 > 同日复测（**人工终端**）：`touch` 改 mtime = OK、JVM `setLastModifiedTime` = OK、同/跨卷 `COPY_ATTRIBUTES` = OK、
 > `npx cap sync android` = OK、`./gradlew assembleDebug` = **BUILD SUCCESSFUL in 1m 17s**（产物 3.9 MB）。
 >
-> **但同日复核（10:52）发现这是「按执行上下文」而不是「按机器」**：在 Agent 会话的进程树里跑同一个
-> `:capacitor-android:packageDebugResources --rerun-tasks`，仍然报 `values.xml: 不允许的操作`，
-> 且该进程树内 `touch` / JVM 写时间戳一律 EPERM（`dangerouslyDisableSandbox` 也一样）。
+> **但同日复核发现这是「按执行上下文的沙箱」而不是「按机器」**：10:52 在某一类 agent 沙箱里跑同一个
+> `:capacitor-android:packageDebugResources --rerun-tasks` 仍报 `values.xml: 不允许的操作`，
+> 该进程树内 `touch` / JVM 写时间戳一律 EPERM（`dangerouslyDisableSandbox` 也一样）。
+> **注意：不是所有 agent 都一样** —— 10:58 在 Hermes 工具进程树（`hermes_cli.main … gateway run` 之下）
+> 跑同一条命令是 `BUILD SUCCESSFUL in 1s`，`touch` = OK，`assembleDebug` 当天成功三次。
 >
-> 所以本文对**「Agent 会话内构建」仍然成立**，对**「人工终端构建」已经失效**。
+> 所以本文的「本机不行」对**会拦 `utimensat` 的沙箱**成立，对**人工终端和 Hermes 工具进程树**已经失效。
 > 两边的判据、分工与最新流程见
 > **[构建环境-本机APK构建-复测更正与本地出包指南](./构建环境-本机APK构建-复测更正与本地出包指南.md)** 的 §0。
-> 下文保留为 2026-12-12 的记录（定位方法论值得参考），但 **§5.3「不要在本地跑 `./gradlew`」应读作「不要在 Agent 会话内跑」**。
+> 下文保留为 2026-12-12 的记录（定位方法论值得参考），但 **§5.3「不要在本地跑 `./gradlew`」应读作「先探针，别预设」**。
 
-> 结论先行（**2026-12-12 的记录，现仅对「Agent 会话内构建」成立**）：**Agent 会话的进程树内不能构建 Android APK**，原因不在项目配置，也不在 SDK 装得对不对，而在该进程树里「文件元数据写入」被拦：同一个文件上 `python3` 能改 mtime，`touch` 和 JVM 都拿到 `EPERM`。而 AGP 的资源合并必然要 `Files.copy(..., COPY_ATTRIBUTES)`，所以 Agent 会话内 `assembleDebug` 必定失败。
-> 对策（不变）：**正式包永远由 GitHub Actions 产出**（`.github/workflows/android.yml`）；本地自测包由人工终端出。
+> 结论先行（**2026-12-12 的记录，现仅对「会拦 `utimensat` 的沙箱」成立**）：**某些 agent 沙箱的进程树内不能构建 Android APK**，原因不在项目配置，也不在 SDK 装得对不对，而在该进程树里「文件元数据写入」被拦：同一个文件上 `python3` 能改 mtime，`touch` 和 JVM 都拿到 `EPERM`。而 AGP 的资源合并必然要 `Files.copy(..., COPY_ATTRIBUTES)`，所以这类上下文里 `assembleDebug` 必定失败。
+> 对策（不变）：**正式包永远由 GitHub Actions 产出**（`.github/workflows/android.yml`）；本地自测包由能过探针的上下文出（人工终端・Hermes 工具进程树均已实测可出）。
 > 定位日期：2026-12-12 ｜ 上下文分级补充：2026-12-13 ｜ 涉及提交：`f127114`、`7fe8d23`、`eadb0bf`、`755c003`
 
 ---
@@ -132,10 +134,11 @@ BUILD FAILED
 | 改 AGP 字节码绕过 `FileUtils.copyFile` | 能绕，但要给每次 AGP 升级都打补丁，不可维护；CI 已经免费解决了问题 |
 | 本地开 Docker 跑 Android 构建镜像 | 本机拿不到嵌套虚拟化/特权，且属于「为了绕一个问题引入一层更重的东西」 |
 
-### 5.3 一条红线（**2026-12-13 收窄**：只管 Agent 会话，见顶部横幅）
+### 5.3 一条红线（**2026-12-13 收窄**：只管会拦 `utimensat` 的沙箱，见顶部横幅）
 
-> **本条由「本机一律不许跑」收窄为「Agent 会话内不许跑」。** 人工终端现在能出包（实测 1m17s），
-> 原文保留仅为记录当时的判断；`~/.gradle` 已缓存 gradle 8.2.1 发行包（273M），
+> **本条由「本机一律不许跑」收窄为「先探针，别预设」。** 人工终端与 Hermes 工具进程树都已实测能出包
+> （1m17s / 1m2s / `packageDebugResources --rerun-tasks` 1s），只有会拦 mtime 写入的那类 agent 沙箱不行；
+> `~/.gradle` 已缓存 gradle 8.2.1 发行包（273M），且 wrapper 已改走腾讯镜像，
 > 「拉 100MB、70B/s」的前提也不存在了。现行流程与上下文分工见
 > 《构建环境-本机APK构建-复测更正与本地出包指南》§0。
 

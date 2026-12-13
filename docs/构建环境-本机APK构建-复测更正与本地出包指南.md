@@ -6,25 +6,30 @@
 > 其核心结论「本机必定出不了 APK」**作为机器级判断已经错了**：本机用完整链路产出过 APK
 > （`./gradlew assembleDebug` → `BUILD SUCCESSFUL in 1m 17s`，3.9 MB）。
 >
-> 但**别把这句话当成「随便哪都能跑」**：它在**人工终端**成立，在 **Agent 会话的进程树里仍被拦**
-> （同日复测，见 §0 的两行证据）。先看 §0 判断你属于哪种上下文，再决定本地还是 CI。
+> 但**别把这句话当成「随便哪都能跑」**：能否落地取决于**执行上下文的沙箱**，不是「人 vs AI」——
+> 有的 agent harness 完全不拦（Hermes 工具进程树实测三次成功），有的会拦 `utimensat`（见 §0 第三行）。
+> 先在你的上下文里跑 §0 的验证探针，再决定本地还是 CI。
 >
-> - **可以本地出 debug 包自测**（前提见 §0：得是人工终端），不必再等 CI 一轮
+> - **可以本地出 debug 包自测**（前提见 §0：你的上下文要能过探针），不必再等 CI 一轮
 > - **正式发版仍走 CI**（`.github/workflows/android.yml`），但理由是「签名材料放 secrets + 产物可复现」，不是「本机物理不可能」
 > - **原文档 §5.3「一条红线：不要在本地跑 `./gradlew`」已作废**，别再据此绕路
 
 ---
 
-## 0. 适用范围：这条结论对「谁」成立（2026-12-13 同日复核补充）
+## 0. 适用范围：这条结论对「谁」成立（2026-12-13 同日复核，11:00 再更正一次）
 
-「本地能出包」是**按执行上下文**成立的，不是按机器。同一天里两种上下文的结果相反：
+「本地能不能出包」**既不只按机器、也不按「人 vs AI」分，而是按执行上下文的沙箱**分。
+2026-12-13 同一天、同一台机器、同一目录，三种上下文里出现两种结果：
 
 | 执行上下文 | 能否本地出包 | 证据 |
 | --- | --- | --- |
-| **人工终端**（你自己开的 shell / IDE 终端） | ✅ 可以 | 2026-12-13 10:43 产出 `app-debug.apk` 3,988,648 B、`sha256=cfddc37c…`；中间件齐全（`mergeExtDexDebug/classes.dex` 6.7M、`processed_res/debug/out/resources-debug.ap_` 728K、`MainActivity.dex`），`~/.gradle/caches` 已落 472M 的 AGP/androidx 依赖 —— 不是拷来的包 |
-| **Agent 会话**（AI 助手通过工具执行构建） | ❌ 仍被拦 | 同日 **10:52** 在同一目录跑 `./gradlew :capacitor-android:packageDebugResources --rerun-tasks` → 仍报 `values.xml: 不允许的操作`（BUILD FAILED in 3s）；该进程树内 `touch` 与 JVM `Files.setLastModifiedTime` 一律 EPERM，**沙箱开关（含 `dangerouslyDisableSandbox`）结果相同** |
+| **人工终端**（你自己开的 shell / IDE 终端） | ✅ 可以 | 2026-12-13 10:43 产出 `app-debug.apk` 3,988,648 B、`sha256=cfddc37c…`；中间件齐全（`mergeExtDexDebug/classes.dex` 6.7M、`processed_res/debug/out/resources-debug.ap_` 728K、`MainActivity.dex`），`~/.gradle/caches` 已落数百 MB 的 AGP/androidx 依赖 —— 不是拷来的包 |
+| **Hermes 工具进程树**（`hermes_cli.main … gateway run` 之下执行） | ✅ 可以 | **10:43** `assembleDebug` → `BUILD SUCCESSFUL in 1m 17s`；**10:53** 重跑 → `BUILD SUCCESSFUL in 1m 2s`；**10:58:42** 跑本文档引用的那条命令 `./gradlew :capacitor-android:packageDebugResources --rerun-tasks` → `BUILD SUCCESSFUL in 1s`；同进程树内 `touch` = OK、JVM `setLastModifiedTime` = OK；该包已装进 `Pixel_API34` 模拟器并正常启动（`Status: ok`，1260 ms） |
+| **另一类 agent 沙箱**（报告这格的那次会话，10:52） | ❌ 仍被拦 | 同一目录 `./gradlew :capacitor-android:packageDebugResources --rerun-tasks` → `values.xml: 不允许的操作`（BUILD FAILED in 3s）；该进程树内 `touch` 与 JVM `Files.setLastModifiedTime` 一律 EPERM，**沙箱开关（含 `dangerouslyDisableSandbox`）结果相同** |
 
-**推论（关键）：判据必须在「准备执行构建的那个上下文」里跑。** 在人工终端里跑出两个 `OK`，不能据此断定 Agent 会话里也能构建；反之亦然。原文档 §6 那两条命令本身没错，错在没强调「同上下文」这四个字。
+**推论（关键）：判据必须在「准备执行构建的那个上下文」里跑，而且「Agent 会话」不是一个统一的东西。**
+不同 agent harness 的沙箱策略不同——有的拦 `utimensat`，有的完全不拦；所以「AI 助手出不了包 / 出得了包」这两种说法都不该写进仓库当通则。
+在人工终端里跑出两个 `OK`，不能据此断定某个 agent 沙箱里也能构建；反之亦然。原文档 §6 那两条命令本身没错，错在没强调「同上下文」这四个字。
 
 **实际怎么分工**
 
@@ -32,7 +37,7 @@
 | --- | --- |
 | 快速自测、验 UI 改动、装机看效果 | 人工终端跑 §1 的流程，1 分钟出包 |
 | 正式包、要签名的 release 包、可复现交付 | 交给 CI（`android.yml`），别在本地签 |
-| 让 AI 助手改完代码顺手出包 | 不要指望：助手进程树内必挂，让它推 CI 触发 |
+| 让 AI 助手改完代码顺手出包 | 先在该助手自己的上下文里跑一遍本文档「验证探针」，`OK` 就让它出，`BLOCKED` 就让它推 CI 触发——别按「AI 一律不行」预设 |
 
 ---
 
@@ -133,3 +138,4 @@ java T.java
 | --- | --- |
 | 2026-12-13 | 首版：复测推翻「本机必定出不了 APK」，附本地出包实测流程与产物哈希；原文档 §5.3 红线作废 |
 | 2026-12-13（同日复核） | 补 §0「适用范围」：同一天里**人工终端能出包、Agent 会话仍被拦**（10:52 复跑 `packageDebugResources --rerun-tasks` 仍报 `values.xml: 不允许的操作`），判据必须同上下文跑；§3 相应把「作废」收窄为「按上下文」 |
+| 2026-12-13 10:58 | §0 再更正：**被拦的是「某一类 agent 沙箱」，不是「所有 Agent 会话」**。Hermes 工具进程树（父进程 `hermes_cli.main … gateway run`）同一命令实测 `BUILD SUCCESSFUL in 1s`，`assembleDebug` 全天三次成功，APK 已装进 `Pixel_API34` 启动（`Status: ok`/1260 ms）。判据按 harness 分类，别按「人 vs AI」分类 |
