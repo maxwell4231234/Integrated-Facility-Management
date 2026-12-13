@@ -1,8 +1,21 @@
 # 构建环境 · 本机无法产出 APK 的原因与对策
 
-> 结论先行：**这台开发机不能构建 Android APK，原因不在项目配置，也不在 SDK 装得对不对**，而是本机对「文件元数据写入」按**可执行文件**做了拦截：同一台机器、同一个文件上，`python3` 能改 mtime，`touch` 和 JVM 都拿到 `EPERM`。而 AGP 的资源合并必然要 `Files.copy(..., COPY_ATTRIBUTES)`，所以 `assembleDebug` 在本机**必定失败**。
-> 对策：APK 由 GitHub Actions 产出（`.github/workflows/android.yml`），本地只负责「构建 web 产物 + 同步进原生工程」。
-> 定位日期：2026-12-12 ｜ 涉及提交：`f127114`、`7fe8d23`、`eadb0bf`、`755c003`
+> ⚠️ **本文结论已于 2026-12-13 被部分推翻，读正文前先看这条。**
+> 同日复测（**人工终端**）：`touch` 改 mtime = OK、JVM `setLastModifiedTime` = OK、同/跨卷 `COPY_ATTRIBUTES` = OK、
+> `npx cap sync android` = OK、`./gradlew assembleDebug` = **BUILD SUCCESSFUL in 1m 17s**（产物 3.9 MB）。
+>
+> **但同日复核（10:52）发现这是「按执行上下文」而不是「按机器」**：在 Agent 会话的进程树里跑同一个
+> `:capacitor-android:packageDebugResources --rerun-tasks`，仍然报 `values.xml: 不允许的操作`，
+> 且该进程树内 `touch` / JVM 写时间戳一律 EPERM（`dangerouslyDisableSandbox` 也一样）。
+>
+> 所以本文对**「Agent 会话内构建」仍然成立**，对**「人工终端构建」已经失效**。
+> 两边的判据、分工与最新流程见
+> **[构建环境-本机APK构建-复测更正与本地出包指南](./构建环境-本机APK构建-复测更正与本地出包指南.md)** 的 §0。
+> 下文保留为 2026-12-12 的记录（定位方法论值得参考），但 **§5.3「不要在本地跑 `./gradlew`」应读作「不要在 Agent 会话内跑」**。
+
+> 结论先行（**2026-12-12 的记录，现仅对「Agent 会话内构建」成立**）：**Agent 会话的进程树内不能构建 Android APK**，原因不在项目配置，也不在 SDK 装得对不对，而在该进程树里「文件元数据写入」被拦：同一个文件上 `python3` 能改 mtime，`touch` 和 JVM 都拿到 `EPERM`。而 AGP 的资源合并必然要 `Files.copy(..., COPY_ATTRIBUTES)`，所以 Agent 会话内 `assembleDebug` 必定失败。
+> 对策（不变）：**正式包永远由 GitHub Actions 产出**（`.github/workflows/android.yml`）；本地自测包由人工终端出。
+> 定位日期：2026-12-12 ｜ 上下文分级补充：2026-12-13 ｜ 涉及提交：`f127114`、`7fe8d23`、`eadb0bf`、`755c003`
 
 ---
 
@@ -119,15 +132,24 @@ BUILD FAILED
 | 改 AGP 字节码绕过 `FileUtils.copyFile` | 能绕，但要给每次 AGP 升级都打补丁，不可维护；CI 已经免费解决了问题 |
 | 本地开 Docker 跑 Android 构建镜像 | 本机拿不到嵌套虚拟化/特权，且属于「为了绕一个问题引入一层更重的东西」 |
 
-### 5.3 一条红线
+### 5.3 一条红线（**2026-12-13 收窄**：只管 Agent 会话，见顶部横幅）
 
-**不要在本地跑 `./gradlew`**。除了必然失败，它还会先从 `services.gradle.org` 拉 100MB 发行包（本机实测约 70B/s），一卡就是几十分钟。需要验证配置改没改坏，只跑 `./gradlew help`（也不必要——CI 会在推送后替你验）。
+> **本条由「本机一律不许跑」收窄为「Agent 会话内不许跑」。** 人工终端现在能出包（实测 1m17s），
+> 原文保留仅为记录当时的判断；`~/.gradle` 已缓存 gradle 8.2.1 发行包（273M），
+> 「拉 100MB、70B/s」的前提也不存在了。现行流程与上下文分工见
+> 《构建环境-本机APK构建-复测更正与本地出包指南》§0。
+
+**Agent 会话内不要跑 `./gradlew assembleDebug`**。这个进程树里它必然失败（`values.xml: 不允许的操作`），
+跑一次白等一轮；要验配置改没改坏，推 CI 让它替你验。
 
 ---
 
 ## 6. 换机器时怎么快速判断
 
-新机器接手前，两条命令定性（30 秒）：
+新机器接手前，两条命令定性（30 秒）。
+
+> ⚠️ **2026-12-13 补充：必须在「准备执行构建的那个上下文」里跑。** 人工终端跑出 `OK`，
+> 不能据此断定 Agent 会话也能构建（同一台机器上两者结果相反，见顶部横幅）。
 
 ```bash
 # 1) 系统层面：C 程序能不能改 mtime

@@ -2,11 +2,16 @@ name: 构建 Android 壳（APK）
 
 # 目的：把 pm-mobile 打进 Capacitor 壳，产出可安装的 APK。
 #
-# 为什么在 CI 而不是本地出包：
-#   开发机的文件元数据写入（utimensat / copy+COPY_ATTRIBUTES）被环境策略按可执行文件拦截，
-#   `touch` 与 JVM 都拿到 EPERM（同一文件用 python os.utime 却成功），
-#   而 AGP 的 resource merger 必然走 Files.copy(COPY_ATTRIBUTES)，本地 assembleDebug 必定失败。
-#   runner 上没有这个限制，且签名材料本就该放 secrets，所以 APK 以 CI 为唯一权威来源。
+# 为什么正式包仍以 CI 为准：
+#   1) 签名材料本就该放 secrets，不该留在任何开发机上；
+#   2) 产物体积 / 哈希可复现，Release 附件与 artifact 同一份来源。
+#
+# 注意（2026-12-13 复核）：曾有一份《构建环境-本机无法产出 APK 的原因与对策》称
+#   `utimensat` / `Files.copy(COPY_ATTRIBUTES)` 被策略拦截、本地 assembleDebug 必定失败。
+#   人工终端里该限制已不存在（2026-12-13 实测 1m17s 出包 3.9MB），本地自测包可以在终端里跑；
+#   但 Agent 会话的进程树里仍会被拦（同日复测同一个 packageDebugResources 仍报「不允许的操作」）。
+#   上下文分级见 docs/构建环境-本机APK构建-复测更正与本地出包指南.md 的 §0。
+#   正式包一律走这里，本地只出 debug 自测包。
 #
 # 产物：Actions 页面的 artifact（保留 30 天）。正式发版仍以 Release 里的 .tar.gz 为准，
 #       APK 只是同一份 web 资源的另一种包装。
