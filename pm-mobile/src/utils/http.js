@@ -42,6 +42,42 @@ function toLogin() {
   }
 }
 
+/**
+ * HTTP 层错误一律换成人话。
+ *
+ * 为什么不直接弹 `err.message`：现场看到的是 `Request failed with status code 404`
+ * 这种英文报文（2026-12-13 无头浏览器实测），既看不懂也不知道下一步做什么。
+ * 后端业务错误走的是上面 `code !== 0` 分支，这里的 message 本来就是中文，不覆盖。
+ */
+const HTTP_HINT = {
+  400: '请求内容有误，请返回重试',
+  401: '登录已失效，请重新登录',
+  403: '没有这个操作的权限',
+  404: '服务器上找不到这个接口，可能后端版本过旧',
+  405: '接口调用方式不对，请升级 App',
+  408: '请求超时，请重试',
+  413: '上传内容太大，请换一张照片',
+  429: '操作太频繁，请稍后再试',
+  500: '服务器内部错误，请联系管理员',
+  502: '服务器网关异常，请联系管理员',
+  503: '服务暂时不可用，请稍后再试',
+  504: '服务器响应超时，请稍后再试'
+}
+
+function friendlyMessage(err) {
+  if (err && err.friendly) return err.friendly
+  if (!err.response) {
+    if (err.code === 'ECONNABORTED' || /timeout/i.test(err.message || '')) {
+      return '请求超时，请检查网络后重试'
+    }
+    return '网络不可用，填写内容已保留'
+  }
+  const status = err.response.status
+  if (HTTP_HINT[status]) return HTTP_HINT[status]
+  if (status >= 500) return '服务器出错，请稍后再试'
+  return '请求失败，请重试'
+}
+
 http.interceptors.response.use(
   (resp) => {
     // 二进制（照片预览 / 下载）直接把整个响应交回去
@@ -67,12 +103,10 @@ http.interceptors.response.use(
       toLogin()
       throw err
     }
-    // 现场弱网：断网/timeout 给一句人话，页面据此保留草稿
-    const offline = !err.response
-    showToast({
-      message: offline ? '网络不可用，填写内容已保留' : (err.message || '网络异常'),
-      position: 'bottom'
-    })
+    const message = friendlyMessage(err)
+    showToast({ message, position: 'bottom' })
+    // 页面 catch 里要能拿到中文话术，不必再判断 AxiosError 的形状
+    err.friendly = message
     throw err
   }
 )

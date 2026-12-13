@@ -16,7 +16,14 @@
       <van-notice-bar v-if="timeoutCount > 0" left-icon="warning-o" wrapable class="mb8"
                       :text="`有 ${timeoutCount} 条任务已超时，仍可执行但会记入逾期`" />
 
-      <div v-if="!(data[tab] || []).length" class="empty-box">
+      <!-- 加载失败不能显示成「没有待办」：现场会以为真没活，实际是接口没通 -->
+      <div v-if="loadError" class="empty-box">
+        <van-icon name="warning-o" size="34" color="#ee0a24" />
+        <p>{{ loadError }}</p>
+        <van-button size="small" plain type="primary" @click="load">重试</van-button>
+      </div>
+
+      <div v-else-if="!(data[tab] || []).length" class="empty-box">
         <van-icon name="passed" size="34" />
         <p>{{ emptyText }}</p>
         <van-button v-if="tab === 'todo'" size="small" plain type="primary" @click="goScan">去扫码</van-button>
@@ -66,6 +73,8 @@ const tab = ref('todo')
 const refreshing = ref(false)
 const loading = ref(false)
 const data = reactive({ todo: [], done: [], timeout: [] })
+/** 加载失败要说出来；空列表和「接口挂了」在界面上必须长得不一样 */
+const loadError = ref('')
 
 const tabs = [
   { name: 'todo', label: '待办' },
@@ -123,11 +132,18 @@ function toDate(v) {
 async function load() {
   if (loading.value) return
   loading.value = true
+  loadError.value = ''
   try {
     const res = (await myTasks()) || {}
     data.todo = res.todo || []
     data.done = res.done || []
     data.timeout = res.timeout || []
+  } catch (e) {
+    // 提示已由 http 层弹过；这里只负责让页面别把失败画成「没有任务」
+    loadError.value = e?.friendly || '任务没能加载，请检查网络后重试'
+    data.todo = []
+    data.done = []
+    data.timeout = []
   } finally {
     loading.value = false
     refreshing.value = false

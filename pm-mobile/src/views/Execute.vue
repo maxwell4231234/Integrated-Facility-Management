@@ -139,6 +139,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showImagePreview, showToast } from 'vant'
 import { photoObjectUrl, submitRecord, taskDetail, tplVersionItems, uploadPhoto } from '@/api'
+import { localDateTime } from '@/utils/datetime'
 import { compressImage } from '@/utils/compress'
 
 defineOptions({ name: 'Execute' })
@@ -153,8 +154,11 @@ const task = ref(null)
 const items = ref([])
 const remark = ref('')
 const form = reactive({})
-const startedAt = new Date().toISOString().slice(0, 19)
+// 开始时间按本地时间记：UTC 会让「是否超时」的判断差 8 小时
+const startedAt = localDateTime()
 const draftRestored = ref(false)
+/** 提交成功后置 true：卸载/防抖都不能再写草稿，否则下次进同一单会弹「已恢复未提交内容」 */
+const submitted = ref(false)
 
 const DRAFT_KEY = `pm_m_draft_${taskId}`
 
@@ -259,11 +263,15 @@ async function onPick(it, ev) {
   ev.target.value = ''
   if (!file) return
   const key = `${it.id}-${Date.now()}`
-  const slot = { key, id: null, url: null }
-  form[it.id].photos.push(slot)
+  form[it.id].photos.push({ key, id: null, url: null })
+  // 必须从数组里把 proxy 取回来再赋值：直接改 push 进去的那个原始对象，
+  // 数据变了但视图不刷新（进度不加、加载圈不消失、用户会以为没传上再拍一张）。
+  const slotOf = () => form[it.id].photos.find((p) => p.key === key)
   try {
     const compressed = await compressImage(file)
-    const vo = await uploadPhoto(compressed, { takenAt: new Date().toISOString().slice(0, 19) })
+    const vo = await uploadPhoto(compressed, { takenAt: localDateTime() })
+    const slot = slotOf()
+    if (!slot) return // 上传期间用户把这张删了，不用再回填
     slot.id = vo?.id || null
     slot.url = await photoObjectUrl(slot.id)
   } catch (e) {
@@ -337,7 +345,7 @@ let draftTimer = null
 watch(
   () => [JSON.stringify(form), remark.value],
   () => {
-    if (loading.value) return
+    if (loading.value || submitted.value) return
     clearTimeout(draftTimer)
     draftTimer = setTimeout(saveDraft, 400)
   }
@@ -445,11 +453,12 @@ async function submit() {
       taskId,
       clientRecordId,
       startedAt,
-      clientTime: new Date().toISOString().slice(0, 19),
+      clientTime: localDateTime(),
       deviceInfo: String(navigator.userAgent || '').slice(0, 200),
       remark: remark.value.trim() || null,
       items: buildItems()
     })
+    submitted.value = true
     clearDraft()
     showToast({ message: '已提交', position: 'bottom' })
     if (record?.id) router.replace(`/records/${record.id}`)
@@ -486,8 +495,9 @@ function uuid() {
 onMounted(load)
 onBeforeUnmount(() => {
   clearTimeout(draftTimer)
-  // 页面走了也要存一次，防止刚好在防抖窗口内退出
-  if (items.value.length) saveDraft()
+  // 页面走了也要存一次，防止刚好在防抖窗口内退出；
+  // 但提交成功后跳转也会走到这里，那时不能再存回草稿
+  if (!submitted.value && items.value.length) saveDraft()
 })
 </script>
 
