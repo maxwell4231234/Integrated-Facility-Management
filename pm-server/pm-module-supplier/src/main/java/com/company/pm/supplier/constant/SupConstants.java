@@ -22,6 +22,13 @@ public final class SupConstants {
     /** 模块编码，与 ModuleCode.SUPPLIER 一致 */
     public static final String MODULE = "supplier";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_ALERTS = MODULE + ".alerts";
+    public static final String SUB_CONTACTS = MODULE + ".contacts";
+    public static final String SUB_EVALUATIONS = MODULE + ".evaluations";
+    public static final String SUB_QUALIFICATIONS = MODULE + ".qualifications";
+    public static final String SUB_SUPPLIERS = MODULE + ".suppliers";
+
     // ---------------------------------------------------------------- 准入状态
 
     /** 待准入：新建默认态，不能被合同引用 */

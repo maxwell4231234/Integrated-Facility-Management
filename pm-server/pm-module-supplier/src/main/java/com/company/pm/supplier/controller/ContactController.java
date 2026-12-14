@@ -31,20 +31,20 @@ public class ContactController {
     }
 
     @GetMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_CONTACTS, action = "view")
     public R<List<ContactVo>> list(@RequestParam Long supplierId) {
         return R.ok(contactService.listBySupplier(supplierId));
     }
 
     @PostMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_CONTACTS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "create", target = "sup_contact")
     public R<Long> create(@RequestParam Long supplierId, @RequestBody ContactSaveRequest req) {
         return R.ok(contactService.create(supplierId, req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_CONTACTS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "update", target = "sup_contact")
     public R<Void> update(@PathVariable Long id, @RequestBody ContactSaveRequest req) {
         contactService.update(id, req);
@@ -53,7 +53,7 @@ public class ContactController {
 
     /** 设为主联系人：自动把原主联系人降级，不需要先取消 */
     @PutMapping("/{id}/primary")
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_CONTACTS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "update", target = "sup_contact")
     public R<Void> setPrimary(@PathVariable Long id) {
         contactService.setPrimary(id);
@@ -61,7 +61,7 @@ public class ContactController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "delete")
+    @RequirePermission(module = SupConstants.SUB_CONTACTS, action = "delete")
     @AuditLog(module = SupConstants.MODULE, action = "delete", target = "sup_contact")
     public R<Void> delete(@PathVariable Long id) {
         contactService.delete(id);

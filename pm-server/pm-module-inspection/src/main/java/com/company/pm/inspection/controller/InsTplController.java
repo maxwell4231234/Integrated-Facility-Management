@@ -41,32 +41,32 @@ public class InsTplController {
     }
 
     @GetMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "view")
     public R<PageResult<InsTplVo>> page(InsTplQuery q) {
         return R.ok(tplService.page(q));
     }
 
     @GetMapping("/options")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "view")
     public R<List<InsTplVo>> options() {
         return R.ok(tplService.options());
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "view")
     public R<InsTplVo> detail(@PathVariable Long id) {
         return R.ok(tplService.detail(id));
     }
 
     @PostMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "create", target = "ins_tpl")
     public R<Long> create(@RequestBody @Valid InsTplSaveRequest req) {
         return R.ok(tplService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_tpl")
     public R<Void> update(@PathVariable Long id, @RequestBody @Valid InsTplSaveRequest req) {
         tplService.update(id, req);
@@ -74,7 +74,7 @@ public class InsTplController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "delete")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "delete")
     @AuditLog(module = InsConstants.MODULE, action = "delete", target = "ins_tpl")
     public R<Void> delete(@PathVariable Long id) {
         tplService.delete(id);
@@ -84,27 +84,27 @@ public class InsTplController {
     // ---------------------------------------------------------------- 版本
 
     @GetMapping("/{tplId}/versions")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "view")
     public R<List<InsTplVerVo>> versions(@PathVariable Long tplId) {
         return R.ok(tplService.versions(tplId));
     }
 
     /** 另存新版本：复制最新版本的全部快照，状态草稿 */
     @PostMapping("/{tplId}/versions")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "create", target = "ins_tpl_ver")
     public R<Long> createVersion(@PathVariable Long tplId) {
         return R.ok(tplService.createVersion(tplId));
     }
 
     @GetMapping("/versions/{verId}/items")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "view")
     public R<List<InsTplItemVo>> items(@PathVariable Long verId) {
         return R.ok(tplService.items(verId));
     }
 
     @PutMapping("/versions/{verId}/items")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_tpl_item")
     public R<Void> saveItems(@PathVariable Long verId,
                              @RequestBody List<InsTplItemSaveRequest> items) {
@@ -113,7 +113,7 @@ public class InsTplController {
     }
 
     @PostMapping("/versions/{verId}/publish")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "publish", target = "ins_tpl_ver")
     public R<Void> publish(@PathVariable Long verId, @RequestBody @Valid InsTplPublishRequest req) {
         tplService.publish(verId, req);
@@ -121,7 +121,7 @@ public class InsTplController {
     }
 
     @PostMapping("/versions/{verId}/archive")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TEMPLATES, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "archive", target = "ins_tpl_ver")
     public R<Void> archive(@PathVariable Long verId) {
         tplService.archive(verId);

@@ -33,33 +33,33 @@ public class InsGroupController {
     }
 
     @GetMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_GROUPS, action = "view")
     public R<PageResult<InsGroupVo>> page(InsBaseQuery q) {
         return R.ok(groupService.page(q));
     }
 
     /** 下拉：只返回启用的分组（计划里选执行分组用） */
     @GetMapping("/options")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_GROUPS, action = "view")
     public R<List<InsGroupVo>> options() {
         return R.ok(groupService.options());
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_GROUPS, action = "view")
     public R<InsGroupVo> detail(@PathVariable Long id) {
         return R.ok(groupService.detail(id));
     }
 
     @PostMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_GROUPS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "create", target = "ins_group")
     public R<Long> create(@RequestBody @Valid InsGroupSaveRequest req) {
         return R.ok(groupService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_GROUPS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_group")
     public R<Void> update(@PathVariable Long id, @RequestBody @Valid InsGroupSaveRequest req) {
         groupService.update(id, req);
@@ -67,7 +67,7 @@ public class InsGroupController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "delete")
+    @RequirePermission(module = InsConstants.SUB_GROUPS, action = "delete")
     @AuditLog(module = InsConstants.MODULE, action = "delete", target = "ins_group")
     public R<Void> delete(@PathVariable Long id) {
         groupService.delete(id);

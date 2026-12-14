@@ -21,6 +21,11 @@ public final class TrnConstants {
 
     public static final String MODULE = "training";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_ATTACHMENTS = MODULE + ".attachments";
+    public static final String SUB_PLANS = MODULE + ".plans";
+    public static final String SUB_RECORDS = MODULE + ".records";
+
     // ---------------------------------------------------------------- 培训形式
 
     public static final String FORM_CENTER = "CENTER";

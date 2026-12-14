@@ -32,7 +32,7 @@ public class SupplierController {
     }
 
     @GetMapping("/all")
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_SUPPLIERS, action = "view")
     public R<List<SupOption>> all() {
         return R.ok(supLookupService.qualifiedOptions());
     }

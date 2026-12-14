@@ -1,5 +1,6 @@
 package com.company.pm.maintenance.controller;
 
+import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.maintenance.constant.MntConstants;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +21,7 @@ import java.util.Map;
 public class MetaController {
 
     @GetMapping
+    @RequirePermission(module = MntConstants.MODULE, action = "view")
     public R<Map<String, Object>> meta() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("systems", options(MntConstants.SYSTEMS));

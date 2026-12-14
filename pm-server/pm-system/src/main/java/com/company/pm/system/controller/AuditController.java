@@ -3,6 +3,7 @@ package com.company.pm.system.controller;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.PageResult;
 import com.company.pm.common.api.R;
+import com.company.pm.system.constant.SysConstants;
 import com.company.pm.system.entity.SysAuditLog;
 import com.company.pm.system.service.impl.AuditServiceImpl;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -28,7 +29,7 @@ public class AuditController {
     }
 
     @GetMapping
-    @RequirePermission(module = "system", action = "audit")
+    @RequirePermission(module = SysConstants.SUB_AUDIT_LOGS, action = "audit")
     public R<PageResult<SysAuditLog>> page(@RequestParam(required = false) String module,
                                            @RequestParam(required = false) String action,
                                            @RequestParam(required = false) String keyword,

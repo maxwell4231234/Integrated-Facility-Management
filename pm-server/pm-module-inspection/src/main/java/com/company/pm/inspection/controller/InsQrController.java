@@ -40,14 +40,14 @@ public class InsQrController {
 
     /** 单台取码（设备详情页「打印二维码」） */
     @GetMapping("/asset/{assetId}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_QR, action = "view")
     public R<InsQrCodeVo> codeOf(@PathVariable Long assetId) {
         return R.ok(qrService.codeOf(assetId));
     }
 
     /** 批量取码（勾选多台一次打印）；不可用设备自动跳过，不回整体失败 */
     @PostMapping("/batch")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_QR, action = "view")
     public R<List<InsQrCodeVo>> batch(@RequestBody List<Long> assetIds) {
         return R.ok(qrService.batch(assetIds));
     }
@@ -57,14 +57,14 @@ public class InsQrController {
      * 签名不匹配一律 13010（不区分「旧标签」还是「被篡改」，避免成为探测手段）。
      */
     @GetMapping("/scan")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_QR, action = "view")
     public R<InsQrResolvedVo> scan(@RequestParam String code) {
         return R.ok(qrService.resolve(code));
     }
 
     /** 重生成：qr_ver + 1，旧标签立即失效 */
     @PostMapping("/asset/{assetId}/regenerate")
-    @RequirePermission(module = InsConstants.MODULE, action = "audit")
+    @RequirePermission(module = InsConstants.SUB_QR, action = "audit")
     @AuditLog(module = InsConstants.MODULE, action = "regenerate", target = "eqp_asset")
     public R<Map<String, Object>> regenerate(@PathVariable Long assetId) {
         int ver = qrService.regenerate(assetId);

@@ -34,32 +34,32 @@ public class InsPlanController {
     }
 
     @GetMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_PLANS, action = "view")
     public R<PageResult<InsPlanVo>> page(InsPlanQuery q) {
         return R.ok(planService.page(q));
     }
 
     @GetMapping("/options")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_PLANS, action = "view")
     public R<List<InsPlanVo>> options() {
         return R.ok(planService.options());
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_PLANS, action = "view")
     public R<InsPlanVo> detail(@PathVariable Long id) {
         return R.ok(planService.detail(id));
     }
 
     @PostMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_PLANS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "create", target = "ins_plan")
     public R<Long> create(@RequestBody @Valid InsPlanSaveRequest req) {
         return R.ok(planService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_PLANS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_plan")
     public R<Void> update(@PathVariable Long id, @RequestBody @Valid InsPlanSaveRequest req) {
         planService.update(id, req);
@@ -68,7 +68,7 @@ public class InsPlanController {
 
     /** 启停用：停用后不再生成，已生成的未执行任务不自动作废（由设备状态巡检与人工处理） */
     @PutMapping("/{id}/active")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_PLANS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_plan")
     public R<Void> setActive(@PathVariable Long id, @RequestParam Integer active) {
         planService.setActive(id, active);
@@ -76,7 +76,7 @@ public class InsPlanController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "delete")
+    @RequirePermission(module = InsConstants.SUB_PLANS, action = "delete")
     @AuditLog(module = InsConstants.MODULE, action = "delete", target = "ins_plan")
     public R<Void> delete(@PathVariable Long id) {
         planService.delete(id);

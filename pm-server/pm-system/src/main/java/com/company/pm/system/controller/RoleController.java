@@ -4,6 +4,7 @@ import com.company.pm.common.annotation.AuditLog;
 import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
+import com.company.pm.system.constant.SysConstants;
 import com.company.pm.system.dto.PermModuleVo;
 import com.company.pm.system.dto.RolePermSaveRequest;
 import com.company.pm.system.dto.RolePermVo;
@@ -38,33 +39,33 @@ public class RoleController {
 
     /** 权限矩阵的列定义：模块 × 可用动作 */
     @GetMapping("/meta")
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     public R<List<PermModuleVo>> meta() {
         return R.ok(rolePermService.moduleMeta());
     }
 
     /** 数据范围下拉选项：全部数据 / 本部门及下级 / 仅本人 */
     @GetMapping("/data-scopes")
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     public R<List<Map<String, String>>> dataScopes() {
         return R.ok(rolePermService.dataScopeOptions());
     }
 
     @GetMapping
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     public R<List<RoleVo>> list() {
         return R.ok(rolePermService.listRoles());
     }
 
     @GetMapping("/{id}/perms")
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     public R<RolePermVo> perms(@PathVariable Long id) {
         return R.ok(rolePermService.permsOf(id));
     }
 
     @PutMapping("/{id}/perms")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     @AuditLog(module = "system", action = "role_perm_update", target = "role")
     public R<Void> savePerms(@PathVariable Long id, @Valid @RequestBody RolePermSaveRequest req) {
         rolePermService.savePerms(id, req.getPerms(), req.getDataScope());
@@ -73,7 +74,7 @@ public class RoleController {
 
     @PostMapping
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     @AuditLog(module = "system", action = "role_create", target = "role")
     public R<Long> create(@RequestBody Map<String, String> body) {
         return R.ok(rolePermService.createRole(body.get("code"), body.get("name"), body.get("remark")));
@@ -81,7 +82,7 @@ public class RoleController {
 
     @PutMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     @AuditLog(module = "system", action = "role_update", target = "role")
     public R<Void> update(@PathVariable Long id, @RequestBody Map<String, String> body) {
         rolePermService.updateRole(id, body.get("name"), body.get("remark"));
@@ -90,7 +91,7 @@ public class RoleController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "user")
+    @RequirePermission(module = SysConstants.SUB_ROLES, action = "user")
     @AuditLog(module = "system", action = "role_delete", target = "role")
     public R<Void> delete(@PathVariable Long id) {
         rolePermService.deleteRole(id);

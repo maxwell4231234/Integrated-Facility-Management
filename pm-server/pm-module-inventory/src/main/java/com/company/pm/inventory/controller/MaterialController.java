@@ -38,20 +38,20 @@ public class MaterialController {
     }
 
     @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "view")
     public R<PageResult<MaterialVo>> page(MaterialQuery q) {
         return R.ok(materialService.page(q));
     }
 
     @GetMapping("/export")
-    @RequirePermission(module = InvConstants.MODULE, action = "export")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "export")
     @AuditLog(module = InvConstants.MODULE, action = "export", target = "inv_material")
     public void export(MaterialQuery q, HttpServletResponse response) {
         materialService.export(q, response);
     }
 
     @GetMapping("/template")
-    @RequirePermission(module = InvConstants.MODULE, action = "import")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "import")
     @AuditLog(module = InvConstants.MODULE, action = "download_template", target = "inv_material")
     public void template(HttpServletResponse response) {
         importService.template(response);
@@ -59,7 +59,7 @@ public class MaterialController {
 
     @PostMapping("/import")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "import")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "import")
     @AuditLog(module = InvConstants.MODULE, action = "import", target = "inv_material")
     public R<MaterialImportResultVo> importMaterials(@RequestParam("file") MultipartFile file,
                                                      @RequestParam(defaultValue = "false") boolean overwrite) {
@@ -67,20 +67,20 @@ public class MaterialController {
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "view")
     public R<MaterialVo> get(@PathVariable Long id) {
         return R.ok(materialService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "create", target = "inv_material")
     public R<Long> create(@RequestBody MaterialSaveRequest req) {
         return R.ok(materialService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "update", target = "inv_material")
     public R<Void> update(@PathVariable Long id, @RequestBody MaterialSaveRequest req) {
         materialService.update(id, req);
@@ -89,7 +89,7 @@ public class MaterialController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
+    @RequirePermission(module = InvConstants.SUB_MATERIALS, action = "delete")
     @AuditLog(module = InvConstants.MODULE, action = "delete", target = "inv_material")
     public R<Void> delete(@PathVariable Long id) {
         materialService.delete(id);

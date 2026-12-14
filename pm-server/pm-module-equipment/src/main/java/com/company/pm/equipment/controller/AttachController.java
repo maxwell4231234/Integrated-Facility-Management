@@ -44,14 +44,14 @@ public class AttachController {
     }
 
     @GetMapping
-    @RequirePermission(module = EqpConstants.MODULE, action = "view")
+    @RequirePermission(module = EqpConstants.SUB_ATTACHMENTS, action = "view")
     public R<List<AttachVo>> list(@RequestParam Long assetId,
                                   @RequestParam(required = false) String kind) {
         return R.ok(attachService.listByAsset(assetId, kind));
     }
 
     @PostMapping
-    @RequirePermission(module = EqpConstants.MODULE, action = "write")
+    @RequirePermission(module = EqpConstants.SUB_ATTACHMENTS, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "upload", target = "eqp_attach")
     public R<List<AttachVo>> upload(@RequestParam("files") MultipartFile[] files,
                                     @RequestParam Long assetId,
@@ -60,7 +60,7 @@ public class AttachController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = EqpConstants.MODULE, action = "delete")
+    @RequirePermission(module = EqpConstants.SUB_ATTACHMENTS, action = "delete")
     @AuditLog(module = EqpConstants.MODULE, action = "delete_attach", target = "eqp_attach")
     public R<Void> delete(@PathVariable Long id) {
         attachService.delete(id);
@@ -68,7 +68,7 @@ public class AttachController {
     }
 
     @GetMapping("/{id}/download")
-    @RequirePermission(module = EqpConstants.MODULE, action = "view")
+    @RequirePermission(module = EqpConstants.SUB_ATTACHMENTS, action = "view")
     public void download(@PathVariable Long id, HttpServletResponse response) throws IOException {
         EqpAttach a = attachService.getEntity(id);
         Path path = storageService.resolve(a.getFilePath());
@@ -85,7 +85,7 @@ public class AttachController {
     }
 
     @GetMapping("/{id}/preview")
-    @RequirePermission(module = EqpConstants.MODULE, action = "view")
+    @RequirePermission(module = EqpConstants.SUB_ATTACHMENTS, action = "view")
     public void preview(@PathVariable Long id, HttpServletResponse response) throws IOException {
         EqpAttach a = attachService.getEntity(id);
         String name = a.getFileName() == null ? "" : a.getFileName();

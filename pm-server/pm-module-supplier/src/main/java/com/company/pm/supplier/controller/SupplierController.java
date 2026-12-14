@@ -41,20 +41,20 @@ public class SupplierController {
     }
 
     @GetMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "view")
     public R<PageResult<SupplierVo>> page(SupplierQuery q) {
         return R.ok(supplierService.page(q));
     }
 
     @GetMapping("/all")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "view")
     public R<List<SupOption>> all(@RequestParam(defaultValue = "false") boolean includeAll) {
         return R.ok(supplierService.listOptions(includeAll));
     }
 
     /** 录入前查重：creditDup 为硬错误，nameDup 仅提示 */
     @GetMapping("/check")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "view")
     public R<Map<String, Object>> check(@RequestParam(required = false) String name,
                                         @RequestParam(required = false) String creditCode,
                                         @RequestParam(required = false) Long excludeId) {
@@ -62,20 +62,20 @@ public class SupplierController {
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "view")
     public R<SupplierVo> detail(@PathVariable Long id) {
         return R.ok(supplierService.detail(id));
     }
 
     @PostMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "create", target = "sup_supplier")
     public R<Long> create(@RequestBody SupplierSaveRequest req) {
         return R.ok(supplierService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "update", target = "sup_supplier")
     public R<Void> update(@PathVariable Long id, @RequestBody SupplierSaveRequest req) {
         supplierService.update(id, req);
@@ -84,7 +84,7 @@ public class SupplierController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = SupConstants.MODULE, action = "delete")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "delete")
     @AuditLog(module = SupConstants.MODULE, action = "delete", target = "sup_supplier")
     public R<Void> delete(@PathVariable Long id) {
         supplierService.delete(id);
@@ -96,7 +96,7 @@ public class SupplierController {
      * 合同经办能录供应商但不能批自己录的，维护与审批分开。
      */
     @PostMapping("/{id}/status")
-    @RequirePermission(module = SupConstants.MODULE, action = "audit")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "audit")
     @AuditLog(module = SupConstants.MODULE, action = "status", target = "sup_supplier")
     public R<Void> changeStatus(@PathVariable Long id, @RequestBody StatusChangeRequest req) {
         supplierService.changeStatus(id, req);
@@ -105,7 +105,7 @@ public class SupplierController {
 
     /** 流转历史，新的在前 */
     @GetMapping("/{id}/status-logs")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_SUPPLIERS, action = "view")
     public R<List<StatusLogVo>> statusLogs(@PathVariable Long id) {
         return R.ok(supplierService.listStatusLogs(id));
     }

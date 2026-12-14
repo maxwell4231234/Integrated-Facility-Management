@@ -18,6 +18,12 @@ public final class EqpConstants {
 
     public static final String MODULE = "equipment";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_ASSETS = MODULE + ".assets";
+    public static final String SUB_ATTACHMENTS = MODULE + ".attachments";
+    public static final String SUB_CATEGORIES = MODULE + ".categories";
+    public static final String SUB_LOCATIONS = MODULE + ".locations";
+
     // ---------------------------------------------------------------- 生命周期状态
 
     public static final String STATUS_STOCK = "STOCK";

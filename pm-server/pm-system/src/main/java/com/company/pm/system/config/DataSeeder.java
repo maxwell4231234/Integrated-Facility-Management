@@ -2,7 +2,9 @@ package com.company.pm.system.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.base.DataScope;
+import com.company.pm.common.base.ModuleCode;
 import com.company.pm.common.base.PermissionAction;
+import com.company.pm.common.security.PermissionCatalog;
 import com.company.pm.system.entity.SysDept;
 import com.company.pm.system.entity.SysDict;
 import com.company.pm.system.entity.SysManagePwd;
@@ -27,6 +29,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 初始化种子数据：角色、演示账号、三档权限、字典、全局管理密码。
@@ -35,17 +38,22 @@ import java.util.List;
  * <p><b>三档权限模型</b>（详见 docs/权限管控方案.md）：
  * <ul>
  *   <li>A 系统管理员 {@code ADMIN}：{@code *:*}，删除、导入、配置、账号全权</li>
- *   <li>B 日常操作 {@code ENGINEER}：7 个业务模块的 view + write + export，
- *       外加系统模块的归档与任务日志只读；<b>无 delete / import / template</b></li>
- *   <li>C 仅查看 {@code OPERATOR}：7 个业务模块的 view，连导出都不给</li>
+ *   <li>B 日常操作 {@code ENGINEER}：每个业务模块「整模块只读 + 逐子模块新增/修改/导出/执行/复核」，
+ *       外加系统模块的归档与任务日志；<b>无 delete / import / template / 账号管理</b></li>
+ *   <li>C 仅查看 {@code OPERATOR}：每个业务模块的整模块只读，连导出都不给</li>
+ *   <li>D 点检员 {@code INSPECTOR}：点检模块只读 + 任务/记录/照片/移动端的 execute</li>
  * </ul>
+ *
+ * <p><b>清单不写在这里</b>：模块与子模块全部从 {@link PermissionCatalog} 读。
+ * 以前这里写着 {@code BIZ_MODULES} 十个模块名，新加模块时忘了改这里，那个模块对所有人都是 403；
+ * 现在目录登记即生效，播种只负责「按档位选动作」这条策略。
  *
  * <p>注意：本类只做「补齐」，不删除任何已有授权。老库里 {@code X:manage}、
  * {@code X:import} 这类超配记录由 {@code sql/06-permission-3tier.sql} 一次性清理，
  * 这样现场在界面上按需开的 {@code maintenance:template} 不会被重启冲掉。
  *
- * <p>演示账号：admin / Admin@123（A）、engineer / Test@123（B）、viewer / View@123（C）。
- * 全局管理密码：Manage@123（首次上线必须修改）。
+ * <p>演示账号：admin / Admin@123（A）、engineer / Test@123（B）、viewer / View@123（C）、
+ * inspector / Inspector@123（D）。全局管理密码：Manage@123（首次上线必须修改）。
  */
 @Component
 @Order(1)
@@ -53,12 +61,33 @@ public class DataSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
 
-    /** 十个业务模块，三档授权的授予维度 */
-    private static final String[] BIZ_MODULES = {
-            "maintenance", "training", "contract", "project",
-            "schedule", "doc", "equipment", "inventory", "task", "supplier",
-            "inspection"
-    };
+    /** 系统模块：日常操作档只给归档与任务日志，账号、审计、字典、存储都不给 */
+    private static final String SYS_MODULE = ModuleCode.SYSTEM.getCode();
+
+    /** 日常操作档不授的动作：会毁数据或改口径的，一律只给管理员 */
+    private static final Set<String> WITHHELD = Set.of(
+            PermissionAction.DELETE, PermissionAction.IMPORT, PermissionAction.TEMPLATE,
+            PermissionAction.USER, PermissionAction.ARCHIVE, PermissionAction.JOB);
+
+    /** 敏感字段动作：不勾则接口返回空或掩码 */
+    private static final Set<String> SENSITIVE = Set.of(
+            PermissionAction.AMOUNT, PermissionAction.CONTACT);
+
+    /**
+     * 敏感字段只对这两个模块开给日常操作档。
+     *
+     * <p>供应商档案也登记了 amount/contact，但供应商报价、对接人电话属商务信息，
+     * 日常操作档默认不给——要在界面上勾也随时能加。
+     */
+    private static final Set<String> SENSITIVE_MODULES = Set.of(
+            ModuleCode.CONTRACT.getCode(), ModuleCode.PROJECT.getCode());
+
+    /**
+     * 点检员能「执行」的子模块：任务（认领/开始）、记录（提交/修订）、现场照片、移动端。
+     * 模板、项目库、计划、分组一律只读——执行与配置分离是这套权限模型的出发点。
+     */
+    private static final Set<String> INSPECTOR_EXECUTE = Set.of(
+            "tasks", "records", "photos", "mobile");
 
     private final SysUserMapper userMapper;
     private final SysRoleMapper roleMapper;
@@ -95,32 +124,52 @@ public class DataSeeder implements ApplicationRunner {
         // ---- A 系统管理员：全部放开 ----
         ensurePermission(adminRoleId, "*", "*");
 
-        // ---- B 日常操作：能录、能改、能导出；不能删、不能批量导入、不能改配置 ----
-        for (String module : BIZ_MODULES) {
-            ensurePermission(engineerRoleId, module, PermissionAction.VIEW);
-            ensurePermission(engineerRoleId, module, PermissionAction.WRITE);
-            ensurePermission(engineerRoleId, module, PermissionAction.EXPORT);
+        // ---- B 日常操作：逐子模块授权（清单来自目录） ----
+        for (PermissionCatalog.Module m : PermissionCatalog.modules()) {
+            if (SYS_MODULE.equals(m.code())) {
+                continue;
+            }
+            for (PermissionCatalog.Sub s : m.subs()) {
+                String code = s.fullCode(m.code());
+                for (String action : s.actions()) {
+                    // 会毁数据/改口径的动作不发；敏感字段只给指定模块
+                    if (WITHHELD.contains(action)) {
+                        continue;
+                    }
+                    if (SENSITIVE.contains(action) && !SENSITIVE_MODULES.contains(m.code())) {
+                        continue;
+                    }
+                    ensurePermission(engineerRoleId, code, action);
+                }
+            }
         }
-        // 合同/工程的金额与联系方式：日常操作档要看，仅查看档不给（接口层直接返回空/掩码）
-        for (String module : new String[]{"contract", "project"}) {
-            ensurePermission(engineerRoleId, module, PermissionAction.AMOUNT);
-            ensurePermission(engineerRoleId, module, PermissionAction.CONTACT);
+        // 系统模块只给「版本归档」和「定时任务日志」；账号、审计、字典、存储不给
+        ensurePermission(engineerRoleId,
+                PermissionCatalog.subCode(ModuleCode.SYSTEM, "archives"), PermissionAction.ARCHIVE);
+        ensurePermission(engineerRoleId,
+                PermissionCatalog.subCode(ModuleCode.SYSTEM, "jobLogs"), PermissionAction.JOB);
+
+        // ---- D 点检员：只看和执行，标准与配置（模板/项目库/计划/分组）只读 ----
+        for (PermissionCatalog.Sub s : PermissionCatalog.module(ModuleCode.INSPECTION.getCode()).subs()) {
+            String code = s.fullCode(ModuleCode.INSPECTION.getCode());
+            if (s.actions().contains(PermissionAction.VIEW)) {
+                ensurePermission(inspectorRoleId, code, PermissionAction.VIEW);
+            }
+            if (INSPECTOR_EXECUTE.contains(s.code()) && s.actions().contains(PermissionAction.EXECUTE)) {
+                ensurePermission(inspectorRoleId, code, PermissionAction.EXECUTE);
+            }
         }
-        // 系统模块只给「版本归档」和「任务日志」；用户管理、审计日志不给
-        ensurePermission(engineerRoleId, "system", "archive");
-        ensurePermission(engineerRoleId, "system", "job");
-        // 点检：日常操作档同时是「班组长」——能执行、能复核关闭异常单，
-        // 但不额外给 delete（作废任务、删主档仍要管理员）
-        ensurePermission(engineerRoleId, "inspection", PermissionAction.EXECUTE);
-        ensurePermission(engineerRoleId, "inspection", PermissionAction.AUDIT);
 
-        // ---- D 点检员：只看和执行，标准与配置一律不给 ----
-        ensurePermission(inspectorRoleId, "inspection", PermissionAction.VIEW);
-        ensurePermission(inspectorRoleId, "inspection", PermissionAction.EXECUTE);
-
-        // ---- C 仅查看：只看不改；导出默认不给，需要时在权限表里单独开 X:export ----
-        for (String module : BIZ_MODULES) {
-            ensurePermission(operatorRoleId, module, PermissionAction.VIEW);
+        // ---- C 仅查看：只看不改；导出默认不给，需要时在权限表里单独开某子模块的 export ----
+        for (PermissionCatalog.Module m : PermissionCatalog.modules()) {
+            if (SYS_MODULE.equals(m.code())) {
+                continue;
+            }
+            for (PermissionCatalog.Sub s : m.subs()) {
+                if (s.actions().contains(PermissionAction.VIEW)) {
+                    ensurePermission(operatorRoleId, s.fullCode(m.code()), PermissionAction.VIEW);
+                }
+            }
         }
 
         // ---- 部门（仅在部门表为空时播种，已有部门的现场不动） ----

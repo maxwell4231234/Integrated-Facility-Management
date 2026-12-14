@@ -16,6 +16,10 @@ public final class TskConstants {
 
     public static final String MODULE = "task";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_DELIVERABLES = MODULE + ".deliverables";
+    public static final String SUB_TASKS = MODULE + ".tasks";
+
     // ---------------------------------------------------------------- 任务状态
 
     public static final String STATUS_TODO = "TODO";

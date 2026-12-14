@@ -45,7 +45,7 @@ public class ScheduleController {
 
     /** 年度矩阵：项目 × 12 月 */
     @GetMapping("/matrix")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_SCHEDULE, action = "view")
     public R<MatrixVo> matrix(@RequestParam(required = false) Integer year,
                               @RequestParam(required = false) String system,
                               @RequestParam(required = false) String mode,
@@ -56,7 +56,7 @@ public class ScheduleController {
 
     /** 点格改周期：code 传空即该月不排 */
     @PostMapping("/cell")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_SCHEDULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update_cell", target = "mnt_work")
     public R<Map<String, Object>> updateCell(@Valid @RequestBody CellUpdateRequest req) {
         int n = workService.updateCell(req.getYear(), req.getItemId(), req.getMonth(),
@@ -67,7 +67,7 @@ public class ScheduleController {
     /** 一键重算排程：不传 itemIds 表示全部启用项目 */
     @PostMapping("/auto")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "delete")
+    @RequirePermission(module = MntConstants.SUB_SCHEDULE, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "auto_schedule", target = "mnt_work")
     public R<Map<String, Object>> auto(@Valid @RequestBody AutoScheduleRequest req) {
         List<MntItem> items;

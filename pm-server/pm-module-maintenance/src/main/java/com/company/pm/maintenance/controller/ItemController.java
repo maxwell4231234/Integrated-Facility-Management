@@ -47,24 +47,26 @@ public class ItemController {
     }
 
     @GetMapping
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "view")
     public R<PageResult<ItemVo>> page(ItemQuery query) {
         return R.ok(itemService.page(query));
     }
 
+    /** 下拉：报告/作业填条目时取项目库，算 maintenance 的只读能力 */
     @GetMapping("/options")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "view")
     public R<List<Map<String, Object>>> options() {
         return R.ok(itemService.options());
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "view")
     public R<ItemVo> get(@PathVariable Long id, @RequestParam(required = false) Integer year) {
         return R.ok(itemService.get(id, year));
     }
 
     @PostMapping
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_item")
     public R<Long> create(@Valid @RequestBody ItemSaveRequest req) {
         req.setId(null);
@@ -72,7 +74,7 @@ public class ItemController {
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_item")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ItemSaveRequest req) {
         itemService.update(id, req);
@@ -81,7 +83,7 @@ public class ItemController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "delete")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "delete", target = "mnt_item")
     public R<Void> delete(@PathVariable Long id) {
         itemService.delete(id);
@@ -89,7 +91,7 @@ public class ItemController {
     }
 
     @PostMapping("/{id}/toggle")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "toggle", target = "mnt_item")
     public R<Map<String, Object>> toggle(@PathVariable Long id) {
         return R.ok(Map.of("active", itemService.toggle(id)));
@@ -97,7 +99,7 @@ public class ItemController {
 
     /** 排程预览：改周期/起始月/基准日时先算给用户看，不落库 */
     @GetMapping("/schedule-preview")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "view")
     public R<SchedulePreviewVo> preview(@RequestParam(required = false) Integer year,
                                         @RequestParam(required = false) String cycle,
                                         @RequestParam(required = false) Integer startMonth,
@@ -106,14 +108,14 @@ public class ItemController {
     }
 
     @GetMapping("/export")
-    @RequirePermission(module = MntConstants.MODULE, action = "export")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "export")
     @AuditLog(module = MntConstants.MODULE, action = "export", target = "mnt_item")
     public void export(ItemQuery query, HttpServletResponse response) {
         itemService.export(query, response);
     }
 
     @GetMapping("/template")
-    @RequirePermission(module = MntConstants.MODULE, action = "import")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "import")
     @AuditLog(module = MntConstants.MODULE, action = "download_template", target = "mnt_item")
     public void template(HttpServletResponse response) {
         itemService.template(response);
@@ -122,7 +124,7 @@ public class ItemController {
     /** 导入第一步：解析 + 冲突识别，返回预览，不写库 */
     @PostMapping("/import/preview")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "import")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "import")
     @AuditLog(module = MntConstants.MODULE, action = "import_preview", target = "mnt_item")
     public R<ImportPreviewVo> importPreview(@RequestParam("file") MultipartFile file,
                                            @RequestParam(required = false) Integer year) {
@@ -132,7 +134,7 @@ public class ItemController {
     /** 导入第二步：确认提交 */
     @PostMapping("/import/commit")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "import")
+    @RequirePermission(module = MntConstants.SUB_ITEMS, action = "import")
     @AuditLog(module = MntConstants.MODULE, action = "import", target = "mnt_item")
     public R<Map<String, Object>> importCommit(@Valid @RequestBody ImportCommitRequest req) {
         return R.ok(importService.commit(req, UserContext.userId()));

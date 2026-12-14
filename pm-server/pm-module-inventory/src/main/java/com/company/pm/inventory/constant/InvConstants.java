@@ -8,6 +8,16 @@ public final class InvConstants {
     /** 模块编码，与 ModuleCode.INVENTORY 一致 */
     public static final String MODULE = "inventory";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_CATEGORIES = MODULE + ".categories";
+    public static final String SUB_CHECKS = MODULE + ".checks";
+    public static final String SUB_LOCATIONS = MODULE + ".locations";
+    public static final String SUB_MATERIALS = MODULE + ".materials";
+    public static final String SUB_ORDERS = MODULE + ".orders";
+    public static final String SUB_STOCKS = MODULE + ".stocks";
+    public static final String SUB_SUPPLIERS = MODULE + ".suppliers";
+    public static final String SUB_WAREHOUSES = MODULE + ".warehouses";
+
     // ---- 单据类型 ----
     public static final String TYPE_IN = "IN";
     public static final String TYPE_OUT = "OUT";

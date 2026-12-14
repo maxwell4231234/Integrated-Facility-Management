@@ -46,14 +46,14 @@ public class ReportBundleController {
     // ---------------------------------------------------------------- 文件清单
 
     @GetMapping("/files")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "view")
     public R<List<BundleFileVo>> files(@PathVariable Long id) {
         return R.ok(bundleService.listFiles(id));
     }
 
     /** 下载/预览包内文件：图片与 PDF 走 inline，json 与其它走 attachment */
     @GetMapping("/files/{fileName}")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "view")
     public void file(@PathVariable Long id, @PathVariable String fileName,
                      HttpServletResponse response) throws IOException {
         Path path = bundleService.file(id, fileName);
@@ -76,13 +76,13 @@ public class ReportBundleController {
     // ---------------------------------------------------------------- 照片
 
     @GetMapping("/photos")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "view")
     public R<List<ReportPhotoVo>> photos(@PathVariable Long id) {
         return R.ok(bundleService.listPhotos(id));
     }
 
     @PostMapping("/photos")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "upload_photo", target = "mnt_report_photo")
     public R<ReportPhotoVo> uploadPhoto(@PathVariable Long id,
                                         @RequestParam int pageNo,
@@ -92,7 +92,7 @@ public class ReportBundleController {
     }
 
     @DeleteMapping("/photos")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "delete_photo", target = "mnt_report_photo")
     public R<Void> deletePhoto(@PathVariable Long id,
                                @RequestParam int pageNo,
@@ -105,7 +105,7 @@ public class ReportBundleController {
 
     /** 「存项目」：项目文件落包目录 */
     @PostMapping("/json")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "save_project", target = "mnt_report")
     public R<String> saveJson(@PathVariable Long id,
                               @RequestPart("file") MultipartFile file) throws IOException {
@@ -122,7 +122,7 @@ public class ReportBundleController {
      * <p>调用前必须先把报告和照片存好（前端保存顺序：入库 → 照片 → json → 本接口）。
      */
     @PostMapping("/pdf")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "save_pdf", target = "mnt_report")
     public R<String> generatePdf(@PathVariable Long id) {
         return R.ok(bundleService.generatePdf(id));

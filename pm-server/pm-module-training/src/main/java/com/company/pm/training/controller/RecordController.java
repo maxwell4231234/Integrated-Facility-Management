@@ -34,20 +34,20 @@ public class RecordController {
     }
 
     @GetMapping("/plans/{planId}/records")
-    @RequirePermission(module = TrnConstants.MODULE, action = "view")
+    @RequirePermission(module = TrnConstants.SUB_RECORDS, action = "view")
     public R<List<RecordVo>> list(@PathVariable Long planId) {
         return R.ok(recordService.listByPlan(planId));
     }
 
     @PostMapping("/plans/{planId}/records")
-    @RequirePermission(module = TrnConstants.MODULE, action = "write")
+    @RequirePermission(module = TrnConstants.SUB_RECORDS, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "record_create", target = "trn_record")
     public R<Long> create(@PathVariable Long planId, @Valid @RequestBody RecordSaveRequest req) {
         return R.ok(recordService.create(planId, req));
     }
 
     @PutMapping("/records/{id}")
-    @RequirePermission(module = TrnConstants.MODULE, action = "write")
+    @RequirePermission(module = TrnConstants.SUB_RECORDS, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "record_update", target = "trn_record")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody RecordSaveRequest req) {
         recordService.update(id, req);
@@ -56,7 +56,7 @@ public class RecordController {
 
     @DeleteMapping("/records/{id}")
     @RequireManagePassword
-    @RequirePermission(module = TrnConstants.MODULE, action = "delete")
+    @RequirePermission(module = TrnConstants.SUB_RECORDS, action = "delete")
     @AuditLog(module = TrnConstants.MODULE, action = "record_delete", target = "trn_record")
     public R<Void> delete(@PathVariable Long id) {
         recordService.delete(id);

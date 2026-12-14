@@ -1,5 +1,6 @@
 package com.company.pm.task.controller;
 
+import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.task.constant.TskConstants;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +20,7 @@ import java.util.Map;
 public class MetaController {
 
     @GetMapping
+    @RequirePermission(module = TskConstants.MODULE, action = "view")
     public R<Map<String, Object>> meta() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("types", options(TskConstants.TASK_TYPES));

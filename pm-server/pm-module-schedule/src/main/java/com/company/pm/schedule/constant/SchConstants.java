@@ -16,6 +16,13 @@ public final class SchConstants {
 
     public static final String MODULE = "schedule";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_POSTS = MODULE + ".posts";
+    public static final String SUB_SCHEDULES = MODULE + ".schedules";
+    public static final String SUB_SHIFTS = MODULE + ".shifts";
+    public static final String SUB_STAFFS = MODULE + ".staffs";
+    public static final String SUB_VERSIONS = MODULE + ".versions";
+
     /** 排班明细状态 */
     public static final String STATUS_WORK = "WORK";
     public static final String STATUS_REST = "REST";

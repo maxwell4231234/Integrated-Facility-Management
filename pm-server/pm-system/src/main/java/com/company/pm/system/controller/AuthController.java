@@ -1,5 +1,6 @@
 package com.company.pm.system.controller;
 
+import com.company.pm.common.annotation.PublicApi;
 import com.company.pm.common.api.R;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.security.LoginUser;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
+@PublicApi(reason = "认证入口：登录/当前用户/登出，权限由登录状态本身保证（未登录时本就调不通）")
 @RestController
 @RequestMapping("/api/system/auth")
 public class AuthController {

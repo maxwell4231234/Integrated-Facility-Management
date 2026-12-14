@@ -42,32 +42,32 @@ public class TaskController {
     }
 
     @GetMapping
-    @RequirePermission(module = TskConstants.MODULE, action = "view")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "view")
     public R<PageResult<TaskVo>> page(TaskQuery query) {
         return R.ok(taskService.page(query));
     }
 
     @GetMapping("/expiring")
-    @RequirePermission(module = TskConstants.MODULE, action = "view")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "view")
     public R<List<TaskVo>> expiring(@RequestParam(required = false) Integer days) {
         return R.ok(taskService.expiring(days));
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = TskConstants.MODULE, action = "view")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "view")
     public R<TaskVo> get(@PathVariable Long id) {
         return R.ok(taskService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "create", target = "tsk_task")
     public R<Long> create(@Valid @RequestBody TaskSaveRequest req) {
         return R.ok(taskService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "update", target = "tsk_task")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody TaskSaveRequest req) {
         taskService.update(id, req);
@@ -76,7 +76,7 @@ public class TaskController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = TskConstants.MODULE, action = "delete")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "delete")
     @AuditLog(module = TskConstants.MODULE, action = "delete", target = "tsk_task")
     public R<Void> delete(@PathVariable Long id) {
         taskService.delete(id);
@@ -84,14 +84,14 @@ public class TaskController {
     }
 
     @PostMapping("/{id}/start")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "start", target = "tsk_task")
     public R<TaskVo> start(@PathVariable Long id) {
         return R.ok(taskService.start(id));
     }
 
     @PostMapping("/{id}/progress")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "report_progress", target = "tsk_task")
     public R<TaskVo> reportProgress(@PathVariable Long id, @Valid @RequestBody ProgressRequest req) {
         return R.ok(taskService.reportProgress(id, req));
@@ -99,14 +99,14 @@ public class TaskController {
 
     @PostMapping("/{id}/progress-rollback")
     @RequireManagePassword
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "rollback_progress", target = "tsk_task")
     public R<TaskVo> rollbackProgress(@PathVariable Long id, @Valid @RequestBody ProgressRollbackRequest req) {
         return R.ok(taskService.rollbackProgress(id, req));
     }
 
     @PostMapping("/{id}/complete")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "complete", target = "tsk_task")
     public R<TaskVo> complete(@PathVariable Long id) {
         return R.ok(taskService.complete(id));
@@ -114,7 +114,7 @@ public class TaskController {
 
     @PostMapping("/{id}/cancel")
     @RequireManagePassword
-    @RequirePermission(module = TskConstants.MODULE, action = "delete")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "delete")
     @AuditLog(module = TskConstants.MODULE, action = "cancel", target = "tsk_task")
     public R<Void> cancel(@PathVariable Long id, @RequestParam String reason) {
         taskService.cancel(id, reason);
@@ -122,14 +122,14 @@ public class TaskController {
     }
 
     @GetMapping("/export")
-    @RequirePermission(module = TskConstants.MODULE, action = "export")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "export")
     @AuditLog(module = TskConstants.MODULE, action = "export", target = "tsk_task")
     public void export(TaskQuery query, HttpServletResponse response) {
         taskService.export(query, response);
     }
 
     @GetMapping("/template")
-    @RequirePermission(module = TskConstants.MODULE, action = "import")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "import")
     @AuditLog(module = TskConstants.MODULE, action = "download_template", target = "tsk_task")
     public void template(HttpServletResponse response) {
         taskService.template(response);
@@ -137,7 +137,7 @@ public class TaskController {
 
     @PostMapping("/import")
     @RequireManagePassword
-    @RequirePermission(module = TskConstants.MODULE, action = "import")
+    @RequirePermission(module = TskConstants.SUB_TASKS, action = "import")
     @AuditLog(module = TskConstants.MODULE, action = "import", target = "tsk_task")
     public R<TaskImportResultVo> importTasks(@RequestParam("file") MultipartFile file,
                                              @RequestParam(required = false, defaultValue = "false") boolean overwrite) {

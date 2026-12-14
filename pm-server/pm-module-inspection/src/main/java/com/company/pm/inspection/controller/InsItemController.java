@@ -34,32 +34,32 @@ public class InsItemController {
     }
 
     @GetMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "view")
     public R<PageResult<InsItemVo>> page(InsItemQuery q) {
         return R.ok(itemService.page(q));
     }
 
     @GetMapping("/options")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "view")
     public R<List<InsItemVo>> options(@RequestParam(required = false) String itemType) {
         return R.ok(itemService.options(itemType));
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "view")
     public R<InsItemVo> detail(@PathVariable Long id) {
         return R.ok(itemService.detail(id));
     }
 
     @PostMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "create", target = "ins_item")
     public R<Long> create(@RequestBody @Valid InsItemSaveRequest req) {
         return R.ok(itemService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_item")
     public R<Void> update(@PathVariable Long id, @RequestBody @Valid InsItemSaveRequest req) {
         itemService.update(id, req);
@@ -68,14 +68,14 @@ public class InsItemController {
 
     /** 停用：返回仍引用它的已发布版本条数，前端提示「历史模板不受影响」 */
     @PutMapping("/{id}/disable")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_item")
     public R<Integer> disable(@PathVariable Long id) {
         return R.ok(itemService.disable(id));
     }
 
     @PutMapping("/{id}/enable")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "update", target = "ins_item")
     public R<Void> enable(@PathVariable Long id) {
         itemService.enable(id);
@@ -83,7 +83,7 @@ public class InsItemController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "delete")
+    @RequirePermission(module = InsConstants.SUB_ITEMS, action = "delete")
     @AuditLog(module = InsConstants.MODULE, action = "delete", target = "ins_item")
     public R<Void> delete(@PathVariable Long id) {
         itemService.delete(id);

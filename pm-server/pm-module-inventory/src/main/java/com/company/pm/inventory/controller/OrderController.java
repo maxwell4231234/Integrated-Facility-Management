@@ -29,26 +29,26 @@ public class OrderController {
     }
 
     @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_ORDERS, action = "view")
     public R<PageResult<OrderVo>> page(OrderQuery q) {
         return R.ok(orderService.page(q));
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_ORDERS, action = "view")
     public R<OrderVo> get(@PathVariable Long id) {
         return R.ok(orderService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_ORDERS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "create", target = "inv_order")
     public R<Long> create(@RequestBody OrderSaveRequest req) {
         return R.ok(orderService.create(req));
     }
 
     @PostMapping("/{id}/confirm")
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_ORDERS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "confirm", target = "inv_order")
     public R<Void> confirm(@PathVariable Long id) {
         orderService.confirm(id);
@@ -57,7 +57,7 @@ public class OrderController {
 
     @PostMapping("/{id}/reverse")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
+    @RequirePermission(module = InvConstants.SUB_ORDERS, action = "delete")
     @AuditLog(module = InvConstants.MODULE, action = "reverse", target = "inv_order")
     public R<Long> reverse(@PathVariable Long id) {
         return R.ok(orderService.reverse(id));
@@ -65,7 +65,7 @@ public class OrderController {
 
     @PostMapping("/{id}/void")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
+    @RequirePermission(module = InvConstants.SUB_ORDERS, action = "delete")
     @AuditLog(module = InvConstants.MODULE, action = "void", target = "inv_order")
     public R<Void> void_(@PathVariable Long id) {
         orderService.void_(id);

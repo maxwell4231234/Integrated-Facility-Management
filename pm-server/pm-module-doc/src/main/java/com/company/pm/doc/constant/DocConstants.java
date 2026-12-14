@@ -22,6 +22,9 @@ public final class DocConstants {
     /** 模块编码，必须与 ModuleCode.DOC.code 一致；写成字面量是因为注解属性要求编译期常量 */
     public static final String MODULE = "doc";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_FILES = MODULE + ".files";
+
     /** 归档前缀：随模块中文名走（ModuleCode.DOC.label = 作业文件） */
     public static final String ARCHIVE_LABEL = "作业文件";
 

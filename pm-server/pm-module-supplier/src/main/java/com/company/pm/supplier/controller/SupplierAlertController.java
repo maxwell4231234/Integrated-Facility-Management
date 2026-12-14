@@ -28,7 +28,7 @@ public class SupplierAlertController {
 
     /** 已过期 + days 天内到期的证照，带供应商编码与名称 */
     @GetMapping("/expiring-qualifications")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_ALERTS, action = "view")
     public R<List<QualificationVo>> expiring(@RequestParam(defaultValue = "30") int days) {
         return R.ok(qualService.expiring(days));
     }

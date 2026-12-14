@@ -58,33 +58,33 @@ public class DocFileController {
     // ---------------------------------------------------------------- 台账
 
     @GetMapping
-    @RequirePermission(module = DocConstants.MODULE, action = "view")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "view")
     public R<PageResult<DocFileVo>> page(DocQuery query) {
         return R.ok(docService.page(query));
     }
 
     @GetMapping("/export")
-    @RequirePermission(module = DocConstants.MODULE, action = "export")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "export")
     @AuditLog(module = DocConstants.MODULE, action = "export", target = "doc_file")
     public void export(DocQuery query, HttpServletResponse response) {
         docService.export(query, response);
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = DocConstants.MODULE, action = "view")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "view")
     public R<DocFileVo> get(@PathVariable Long id) {
         return R.ok(docService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = DocConstants.MODULE, action = "write")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "create", target = "doc_file")
     public R<Long> create(@Valid @RequestBody DocSaveRequest req) {
         return R.ok(docService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = DocConstants.MODULE, action = "write")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "update", target = "doc_file")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody DocSaveRequest req) {
         docService.update(id, req);
@@ -93,7 +93,7 @@ public class DocFileController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "delete")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "delete")
     @AuditLog(module = DocConstants.MODULE, action = "delete", target = "doc_file")
     public R<Void> delete(@PathVariable Long id) {
         docService.delete(id);
@@ -103,14 +103,14 @@ public class DocFileController {
     // ---------------------------------------------------------------- 版本
 
     @GetMapping("/{id}/versions")
-    @RequirePermission(module = DocConstants.MODULE, action = "view")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "view")
     public R<List<DocVersionVo>> versions(@PathVariable Long id) {
         return R.ok(docService.versions(id));
     }
 
     /** 上传新版本：版本号自动递增；已发布文件上传后会退回「待发布」，需重新发布 */
     @PostMapping("/{id}/versions")
-    @RequirePermission(module = DocConstants.MODULE, action = "write")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "version_upload", target = "doc_version")
     public R<DocVersionVo> uploadVersion(@PathVariable Long id,
                                          @RequestParam(value = "changeNote", required = false) String changeNote,
@@ -119,7 +119,7 @@ public class DocFileController {
     }
 
     @GetMapping("/{id}/versions/{versionId}/file")
-    @RequirePermission(module = DocConstants.MODULE, action = "view")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "view")
     public void download(@PathVariable Long id, @PathVariable Long versionId,
                          HttpServletResponse response) throws IOException {
         DocVersion v = docService.getVersion(id, versionId);
@@ -139,7 +139,7 @@ public class DocFileController {
 
     /** 在线预览：PDF / 图片内联，Office 走 soffice 转 PDF，其余 415 让前端提示下载 */
     @GetMapping("/{id}/versions/{versionId}/preview")
-    @RequirePermission(module = DocConstants.MODULE, action = "view")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "view")
     public void preview(@PathVariable Long id, @PathVariable Long versionId,
                         HttpServletResponse response) throws IOException {
         DocVersion v = docService.getVersion(id, versionId);
@@ -181,7 +181,7 @@ public class DocFileController {
     // ---------------------------------------------------------------- 发布 / 作废
 
     @PostMapping("/{id}/publish")
-    @RequirePermission(module = DocConstants.MODULE, action = "write")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "publish", target = "doc_file")
     public R<Map<String, Object>> publish(@PathVariable Long id,
                                           @RequestBody(required = false) PublishRequest req) {
@@ -190,7 +190,7 @@ public class DocFileController {
 
     @PostMapping("/{id}/obsolete")
     @RequireManagePassword
-    @RequirePermission(module = DocConstants.MODULE, action = "delete")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "delete")
     @AuditLog(module = DocConstants.MODULE, action = "obsolete", target = "doc_file")
     public R<Map<String, Object>> obsolete(@PathVariable Long id, @Valid @RequestBody ObsoleteRequest req) {
         docService.obsolete(id, req.getReason());

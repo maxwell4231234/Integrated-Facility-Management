@@ -58,6 +58,7 @@ public class MetaController {
 
     /** 状态 / 动作 / 岗位休息规则 / 星期 / 来源的中文，前端图例与表单直接用 */
     @GetMapping("/labels")
+    @RequirePermission(module = SchConstants.MODULE, action = "view")
     public R<Map<String, Object>> labels() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("statuses", toOptions(SchConstants.STATUS_LABELS));

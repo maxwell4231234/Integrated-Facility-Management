@@ -33,26 +33,26 @@ public class WarehouseController {
     }
 
     @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_WAREHOUSES, action = "view")
     public R<PageResult<InvWarehouse>> page(BaseQuery q) {
         return R.ok(warehouseService.page(q));
     }
 
     @GetMapping("/all")
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_WAREHOUSES, action = "view")
     public R<List<InvWarehouse>> all() {
         return R.ok(warehouseService.listAll());
     }
 
     @PostMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_WAREHOUSES, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "create", target = "inv_warehouse")
     public R<Long> create(@RequestBody WarehouseSaveRequest req) {
         return R.ok(warehouseService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_WAREHOUSES, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "update", target = "inv_warehouse")
     public R<Void> update(@PathVariable Long id, @RequestBody WarehouseSaveRequest req) {
         warehouseService.update(id, req);
@@ -61,7 +61,7 @@ public class WarehouseController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
+    @RequirePermission(module = InvConstants.SUB_WAREHOUSES, action = "delete")
     @AuditLog(module = InvConstants.MODULE, action = "delete", target = "inv_warehouse")
     public R<Void> delete(@PathVariable Long id) {
         warehouseService.delete(id);

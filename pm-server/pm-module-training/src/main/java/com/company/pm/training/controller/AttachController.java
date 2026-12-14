@@ -45,7 +45,7 @@ public class AttachController {
 
     /** 某计划下全部材料（含各实施记录的签到表与照片） */
     @GetMapping
-    @RequirePermission(module = TrnConstants.MODULE, action = "view")
+    @RequirePermission(module = TrnConstants.SUB_ATTACHMENTS, action = "view")
     public R<List<AttachVo>> list(@RequestParam Long planId,
                                   @RequestParam(required = false) String kind) {
         return R.ok(attachService.listByPlan(planId, kind));
@@ -55,7 +55,7 @@ public class AttachController {
      * 上传。ownerType=PLAN 传计划 id，ownerType=RECORD 传记录 id。
      */
     @PostMapping
-    @RequirePermission(module = TrnConstants.MODULE, action = "write")
+    @RequirePermission(module = TrnConstants.SUB_ATTACHMENTS, action = "write")
     @AuditLog(module = TrnConstants.MODULE, action = "upload", target = "trn_attach")
     public R<List<AttachVo>> upload(@RequestParam("files") MultipartFile[] files,
                                     @RequestParam(defaultValue = "PLAN") String ownerType,
@@ -65,7 +65,7 @@ public class AttachController {
     }
 
     @GetMapping("/{id}/download")
-    @RequirePermission(module = TrnConstants.MODULE, action = "view")
+    @RequirePermission(module = TrnConstants.SUB_ATTACHMENTS, action = "view")
     public void download(@PathVariable Long id, HttpServletResponse response) throws IOException {
         TrnAttach a = attachService.getEntity(id);
         Path path = storageService.resolve(a.getFilePath());
@@ -82,7 +82,7 @@ public class AttachController {
     }
 
     @GetMapping("/{id}/preview")
-    @RequirePermission(module = TrnConstants.MODULE, action = "view")
+    @RequirePermission(module = TrnConstants.SUB_ATTACHMENTS, action = "view")
     public void preview(@PathVariable Long id, HttpServletResponse response) throws IOException {
         TrnAttach a = attachService.getEntity(id);
         String ext = a.getFileType() == null ? "" : a.getFileType().toLowerCase();
@@ -121,7 +121,7 @@ public class AttachController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = TrnConstants.MODULE, action = "delete")
+    @RequirePermission(module = TrnConstants.SUB_ATTACHMENTS, action = "delete")
     @AuditLog(module = TrnConstants.MODULE, action = "delete", target = "trn_attach")
     public R<Void> delete(@PathVariable Long id) {
         attachService.delete(id);

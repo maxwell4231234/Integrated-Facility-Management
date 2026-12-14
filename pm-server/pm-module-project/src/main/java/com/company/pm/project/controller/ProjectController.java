@@ -59,33 +59,33 @@ public class ProjectController {
     // ---------------------------------------------------------------- 台账
 
     @GetMapping
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public R<PageResult<ProjectVo>> page(ProjectQuery query) {
         return R.ok(projectService.page(query));
     }
 
     @GetMapping("/export")
-    @RequirePermission(module = PrjConstants.MODULE, action = "export")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "export")
     @AuditLog(module = PrjConstants.MODULE, action = "export", target = "prj_project")
     public void export(ProjectQuery query, HttpServletResponse response) {
         projectService.export(query, response);
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public R<ProjectVo> get(@PathVariable Long id) {
         return R.ok(projectService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = PrjConstants.MODULE, action = "write")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "create", target = "prj_project")
     public R<Long> create(@Valid @RequestBody ProjectSaveRequest req) {
         return R.ok(projectService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = PrjConstants.MODULE, action = "write")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "update", target = "prj_project")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ProjectSaveRequest req) {
         projectService.update(id, req);
@@ -94,7 +94,7 @@ public class ProjectController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = PrjConstants.MODULE, action = "delete")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "delete")
     @AuditLog(module = PrjConstants.MODULE, action = "delete", target = "prj_project")
     public R<Void> delete(@PathVariable Long id) {
         projectService.delete(id);
@@ -105,7 +105,7 @@ public class ProjectController {
 
     /** 进度上报：只能递增，日常操作不需要管理密码（与维保「完成登记」同强度） */
     @PostMapping("/{id}/progress")
-    @RequirePermission(module = PrjConstants.MODULE, action = "write")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "progress", target = "prj_progress")
     public R<Map<String, Object>> reportProgress(@PathVariable Long id,
                                                 @Valid @RequestBody ProgressReportRequest req) {
@@ -114,7 +114,7 @@ public class ProjectController {
 
     /** 进度回退 / 修正：需管理密码 + 原因必填，落库留痕 */
     @PostMapping("/{id}/progress/adjust")
-    @RequirePermission(module = PrjConstants.MODULE, action = "write")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "progress_adjust", target = "prj_progress")
     public R<Map<String, Object>> adjustProgress(@PathVariable Long id,
                                                 @Valid @RequestBody ProgressAdjustRequest req) {
@@ -122,7 +122,7 @@ public class ProjectController {
     }
 
     @GetMapping("/{id}/progress")
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public R<List<ProgressVo>> progresses(@PathVariable Long id) {
         return R.ok(projectService.progresses(id));
     }
@@ -130,14 +130,14 @@ public class ProjectController {
     // ---------------------------------------------------------------- 现场照片
 
     @PostMapping("/{id}/photos")
-    @RequirePermission(module = PrjConstants.MODULE, action = "write")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
     public R<Map<String, Object>> uploadPhoto(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
         return R.ok(projectService.uploadPhoto(id, file));
     }
 
     /** 照片预览（图片一律内联返回，走 proveOwner 防越权） */
     @GetMapping("/{id}/photos")
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public void photo(@PathVariable Long id, @RequestParam("path") String path,
                       HttpServletResponse response) throws IOException {
         projectService.photoOwner(id, path);
@@ -155,14 +155,14 @@ public class ProjectController {
     // ---------------------------------------------------------------- 施工资料
 
     @GetMapping("/{id}/docs")
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public R<List<DocVo>> docs(@PathVariable Long id) {
         return R.ok(projectService.docs(id));
     }
 
     /** 资料缺口：必备类别里还缺哪些（前端弹窗与列表「缺 N 项」同源） */
     @GetMapping("/{id}/docs/missing")
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public R<Map<String, Object>> missingDocs(@PathVariable Long id) {
         List<String> codes = projectService.missingCategories(id);
         List<Map<String, Object>> items = codes.stream()
@@ -172,7 +172,7 @@ public class ProjectController {
     }
 
     @PostMapping("/{id}/docs")
-    @RequirePermission(module = PrjConstants.MODULE, action = "write")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "doc_upload", target = "prj_archive")
     public R<DocVo> uploadDoc(@PathVariable Long id,
                               @RequestParam("category") String category,
@@ -182,7 +182,7 @@ public class ProjectController {
     }
 
     @GetMapping("/{id}/docs/{docId}/file")
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public void downloadDoc(@PathVariable Long id, @PathVariable Long docId,
                             HttpServletResponse response) throws IOException {
         PrjArchive d = projectService.docEntity(id, docId);
@@ -202,7 +202,7 @@ public class ProjectController {
 
     /** 资料预览：图片与 PDF 内联，Office 走 soffice 转 PDF，其余 415 */
     @GetMapping("/{id}/docs/{docId}/preview")
-    @RequirePermission(module = PrjConstants.MODULE, action = "view")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "view")
     public void previewDoc(@PathVariable Long id, @PathVariable Long docId,
                            HttpServletResponse response) throws IOException {
         PrjArchive d = projectService.docEntity(id, docId);
@@ -239,7 +239,7 @@ public class ProjectController {
     }
 
     @DeleteMapping("/{id}/docs/{docId}")
-    @RequirePermission(module = PrjConstants.MODULE, action = "delete")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "delete")
     @AuditLog(module = PrjConstants.MODULE, action = "doc_delete", target = "prj_archive")
     public R<Void> deleteDoc(@PathVariable Long id, @PathVariable Long docId) {
         projectService.deleteDoc(id, docId);

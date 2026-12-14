@@ -7,6 +7,7 @@ import com.company.pm.common.api.PageResult;
 import com.company.pm.common.api.R;
 import com.company.pm.common.config.AppProperties;
 import com.company.pm.common.exception.BizException;
+import com.company.pm.system.constant.SysConstants;
 import com.company.pm.system.entity.SysArchiveRecord;
 import com.company.pm.system.mapper.SysArchiveRecordMapper;
 import org.springframework.core.io.FileSystemResource;
@@ -39,7 +40,7 @@ public class ArchiveController {
     }
 
     @GetMapping
-    @RequirePermission(module = "system", action = "archive")
+    @RequirePermission(module = SysConstants.SUB_ARCHIVES, action = "archive")
     public R<PageResult<SysArchiveRecord>> page(@RequestParam(required = false) String module,
                                                 @RequestParam(required = false) String objectType,
                                                 @RequestParam(required = false) Long objectId,
@@ -54,7 +55,7 @@ public class ArchiveController {
     }
 
     @GetMapping("/{id}/download")
-    @RequirePermission(module = "system", action = "archive")
+    @RequirePermission(module = SysConstants.SUB_ARCHIVES, action = "archive")
     public ResponseEntity<Resource> download(@PathVariable Long id) {
         SysArchiveRecord rec = mapper.selectById(id);
         if (rec == null) {

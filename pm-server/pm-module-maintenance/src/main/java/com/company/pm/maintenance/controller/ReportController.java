@@ -37,32 +37,32 @@ public class ReportController {
     }
 
     @GetMapping
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "view")
     public R<PageResult<ReportVo>> page(ReportQuery query) {
         return R.ok(reportService.page(query));
     }
 
     @GetMapping("/options")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "view")
     public R<Map<String, Object>> options() {
         return R.ok(reportService.options());
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "view")
     public R<ReportVo> get(@PathVariable Long id) {
         return R.ok(reportService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_report")
     public R<Long> create(@Valid @RequestBody ReportSaveRequest req) {
         return R.ok(reportService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ReportSaveRequest req) {
         reportService.update(id, req);
@@ -71,7 +71,7 @@ public class ReportController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.MODULE, action = "delete")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "delete", target = "mnt_report")
     public R<Void> delete(@PathVariable Long id) {
         reportService.delete(id);
@@ -79,7 +79,7 @@ public class ReportController {
     }
 
     @PostMapping("/{id}/status")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report")
     public R<Void> changeStatus(@PathVariable Long id, @RequestParam String status) {
         reportService.changeStatus(id, status);
@@ -92,7 +92,7 @@ public class ReportController {
      * 本接口作为通用能力保留，如需重新开放入口直接调用即可。
      */
     @PostMapping("/{id}/duplicate")
-    @RequirePermission(module = MntConstants.MODULE, action = "write")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_report")
     public R<Long> duplicate(@PathVariable Long id) {
         return R.ok(reportService.duplicate(id));
@@ -100,7 +100,7 @@ public class ReportController {
 
     /** 从维保作业生成报告初始值（模板按项目所属系统自动匹配） */
     @GetMapping("/prefill/work/{workId}")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "view")
     public R<Map<String, Object>> prefillByWork(@PathVariable Long workId) {
         return R.ok(reportService.prefillByWork(workId));
     }

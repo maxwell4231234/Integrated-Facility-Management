@@ -21,6 +21,14 @@ public final class MntConstants {
 
     public static final String MODULE = "maintenance";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_ITEMS = MODULE + ".items";
+    public static final String SUB_REPORTS = MODULE + ".reports";
+    public static final String SUB_REPORT_TEMPLATES = MODULE + ".reportTemplates";
+    public static final String SUB_SCHEDULE = MODULE + ".schedule";
+    public static final String SUB_WORKS = MODULE + ".works";
+    public static final String SUB_WORK_ATTACHMENTS = MODULE + ".workAttachments";
+
     // ---------------------------------------------------------------- 系统分类
 
     /** 11 类系统，顺序即前端下拉顺序 */

@@ -92,17 +92,26 @@ print('管理态已就绪\n')
 
 print('1. 元数据与角色列表')
 meta = call('GET', '/api/system/roles/meta', admin)
-mods = meta['data']
-check('模块数 8', len(mods) == 8, '实际 %d' % len(mods))
-codes = [m['code'] for m in mods]
-check('模块编码齐全', codes == ['maintenance', 'training', 'contract', 'project',
-                             'schedule', 'doc', 'equipment', 'system'], str(codes))
-sys_mod = [m for m in mods if m['code'] == 'system'][0]
-check('system 用 4 个专用动作', [a['code'] for a in sys_mod['actions']] == ['archive', 'job', 'user', 'audit'],
-      str([a['code'] for a in sys_mod['actions']]))
-mt = [m for m in mods if m['code'] == 'maintenance'][0]
-check('maintenance 有 import + template',
-      'import' in [a['code'] for a in mt['actions']] and 'template' in [a['code'] for a in mt['actions']])
+rows = meta['data']
+# 矩阵行 = 子模块（55 个），不再有「一个模块一行」
+mods = sorted({r['module'] for r in rows})
+check('矩阵行 = 子模块', all('.' in r['code'] for r in rows), '共 %d 行' % len(rows))
+check('模块数 12', len(mods) == 12, '实际 %d：%s' % (len(mods), mods))
+check('每行带模块分组信息', all(r['module'] and r['moduleLabel'] for r in rows))
+check('每个动作带中文名与说明',
+      all(a.get('label') and a.get('shortLabel') and a.get('hint') for r in rows for a in r['actions']))
+codes = [r['code'] for r in rows]
+check('覆盖 12 个模块的首个子模块', all(any(c.startswith(m + '.') for c in codes) for m in mods))
+sys_codes = [c for c in codes if c.startswith('system.')]
+check('system 8 个子模块', sys_codes == ['system.users', 'system.roles', 'system.depts', 'system.dict',
+                                        'system.archives', 'system.auditLogs', 'system.jobLogs',
+                                        'system.storage'], str(sys_codes))
+by_code = {r['code']: r for r in rows}
+check('维保报告 3 个动作', [a['code'] for a in by_code['maintenance.reports']['actions']] == ['view', 'write', 'delete'],
+      str([a['code'] for a in by_code['maintenance.reports']['actions']]))
+check('维保项目库有 import', 'import' in [a['code'] for a in by_code['maintenance.items']['actions']])
+check('报告模板用 template', 'template' in [a['code'] for a in by_code['maintenance.reportTemplates']['actions']])
+check('点检移动端只有 execute', [a['code'] for a in by_code['inspection.mobile']['actions']] == ['execute'])
 
 roles = call('GET', '/api/system/roles', admin)['data']
 bycode = {r['code']: r for r in roles}
@@ -113,17 +122,26 @@ check('角色带用户数', int(bycode['ENGINEER']['userCount']) >= 1, 'engineer
 
 print('2. 权限读取')
 p = call('GET', '/api/system/roles/%d/perms' % int(bycode['ENGINEER']['id']), admin)['data']
-# 7 模块 × (view+write+export) = 21，+ system:archive/job = 23，
-# + contract/project 的 amount/contact 各 2 = 27
-check('engineer 权限 27 项', len(p['perms']) == 27, '实际 %d' % len(p['perms']))
+# 播种按目录走：每个业务子模块的非破坏性动作 + system 的归档/任务日志，条数随目录变化，
+# 这里只钉住「该有的有、不该有的没有」，不钉总数（加一个模块就会变）
+check('engineer 有维保报告的新增', 'maintenance.reports:write' in p['perms'], '共 %d 项' % len(p['perms']))
+check('engineer 有合同金额', 'contract.contracts:amount' in p['perms'])
 check('engineer 无 delete', not any(x.endswith(':delete') for x in p['perms']))
+check('engineer 无 import / template / 账号管理',
+      not any(x.endswith((':import', ':template', ':user', ':archive')) and not x.startswith('system.archives')
+              for x in p['perms']))
+check('engineer 只有 system 的归档与任务日志',
+      [x for x in p['perms'] if x.startswith('system')] == ['system.archives:archive', 'system.jobLogs:job'],
+      str([x for x in p['perms'] if x.startswith('system')]))
 
 print('3. ADMIN 权限不可改')
 r = call('PUT', '/api/system/roles/%d/perms' % int(bycode['ADMIN']['id']), admin, {'perms': ['maintenance:view']})
 check('拒绝修改 ADMIN', r.get('code') == 1001, str(r.get('message')))
 
 print('4. 非法权限点被拒')
-for bad, desc in [(['nope:view'], '未知模块'), (['maintenance:fly'], '未知动作'),
+for bad, desc in [(['nope:view'], '未知模块'), (['nope.something:view'], '未知子模块'),
+                  (['maintenance.reports:fly'], '未知动作'),
+                  (['maintenance.nope:view'], '未登记的子模块'),
                   (['maintenance:manage'], '历史 manage 动作'), (['maintenance'], '缺冒号')]:
     r = call('PUT', '/api/system/roles/%d/perms' % int(bycode['ENGINEER']['id']), admin, {'perms': bad})
     check('拒绝 ' + desc, r.get('code') == 1001, str(r.get('message')))
@@ -138,21 +156,21 @@ for name, tok in [('engineer', eng), ('viewer', viewer)]:
 print('6. 改 engineer 权限 → 生效 → 还原')
 eng_id = int(bycode['ENGINEER']['id'])
 orig = p['perms']
-new_perms = [x for x in orig if x != 'maintenance:export'] + ['contract:delete']
+new_perms = [x for x in orig if x != 'maintenance.works:export'] + ['contract.contracts:delete']
 r = call('PUT', '/api/system/roles/%d/perms' % eng_id, admin, {'perms': new_perms})
 check('保存成功', r.get('code') == 0, str(r.get('message')))
 
 after = call('GET', '/api/system/roles/%d/perms' % eng_id, admin)['data']['perms']
 check('落库条数一致', len(after) == len(set(new_perms)), '%d vs %d' % (len(after), len(set(new_perms))))
-check('export 已移除', 'maintenance:export' not in after)
-check('contract:delete 已加入', 'contract:delete' in after)
+check('export 已移除', 'maintenance.works:export' not in after)
+check('contract.contracts:delete 已加入', 'contract.contracts:delete' in after)
 
 # 权限写在 JWT 里：旧令牌仍带 export，重新登录后才是新权限
 check('旧令牌仍可导出（JWT 内嵌）', probe_export(eng) == 'xlsx', probe_export(eng))
 eng2 = login('engineer', 'Test@123')
 new_tok_perms = call('GET', '/api/system/auth/me', eng2)['data']['perms']
 check('重新登录后 export 被收回', probe_export(eng2).startswith('deny'), probe_export(eng2))
-check('重新登录后 contract:delete 生效', 'contract:delete' in new_tok_perms,
+check('重新登录后 contract.contracts:delete 生效', 'contract.contracts:delete' in new_tok_perms,
       '共 %d 项' % len(new_tok_perms))
 
 r = call('PUT', '/api/system/roles/%d/perms' % eng_id, admin, {'perms': orig})
@@ -173,7 +191,7 @@ r = call('POST', '/api/system/roles', admin, {'code': 'ADMIN', 'name': '撞内�
 check('撞内置编码被拒', r.get('code') == 1001, str(r.get('message')))
 
 r = call('PUT', '/api/system/roles/%d/perms' % int(new_id), admin,
-         {'perms': ['maintenance:view', 'maintenance:export', 'system:audit']})
+         {'perms': ['maintenance.reports:view', 'maintenance.works:export', 'system.auditLogs:audit']})
 check('新角色配权限', r.get('code') == 0, str(r.get('message')))
 np = call('GET', '/api/system/roles/%d/perms' % int(new_id), admin)['data']['perms']
 check('新角色权限 3 项', len(np) == 3, str(np))

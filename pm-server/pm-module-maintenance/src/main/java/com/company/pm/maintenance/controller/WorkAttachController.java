@@ -39,7 +39,7 @@ public class WorkAttachController {
     }
 
     @GetMapping("/{id}/download")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_WORK_ATTACHMENTS, action = "view")
     public void download(@PathVariable Long id, HttpServletResponse response) throws IOException {
         MntWorkAttach a = workService.getAttachment(id);
         Path path = storageService.resolve(a.getFilePath());
@@ -56,7 +56,7 @@ public class WorkAttachController {
     }
 
     @GetMapping("/{id}/preview")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_WORK_ATTACHMENTS, action = "view")
     public void preview(@PathVariable Long id, HttpServletResponse response) throws IOException {
         MntWorkAttach a = workService.getAttachment(id);
         String ext = a.getFileType() == null ? "" : a.getFileType().toLowerCase();
@@ -88,7 +88,7 @@ public class WorkAttachController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "delete")
+    @RequirePermission(module = MntConstants.SUB_WORK_ATTACHMENTS, action = "delete")
     @AuditLog(module = MntConstants.MODULE, action = "delete", target = "mnt_work_attach")
     public R<Void> delete(@PathVariable Long id) {
         workService.deleteAttachment(id);

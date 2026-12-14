@@ -28,13 +28,13 @@ public class StockController {
     }
 
     @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_STOCKS, action = "view")
     public R<PageResult<StockVo>> page(StockQuery q) {
         return R.ok(stockService.page(q));
     }
 
     @GetMapping("/flows")
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_STOCKS, action = "view")
     public R<PageResult<FlowVo>> flows(@RequestParam(required = false) Long materialId,
                                        @RequestParam(required = false) Long warehouseId,
                                        @RequestParam(required = false) Integer page,
@@ -44,7 +44,7 @@ public class StockController {
 
     /** 联动预留：校验某物料可用量 */
     @GetMapping("/available")
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_STOCKS, action = "view")
     public R<Map<String, Object>> available(@RequestParam Long materialId,
                                             @RequestParam(required = false) BigDecimal qty) {
         return R.ok(stockService.available(materialId, qty));

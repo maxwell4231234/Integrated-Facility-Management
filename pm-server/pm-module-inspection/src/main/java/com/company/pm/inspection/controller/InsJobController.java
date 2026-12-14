@@ -34,7 +34,7 @@ public class InsJobController {
 
     /** 立即执行超时标记：PENDING 且 窗口 + 延后期 已过 → TIMEOUT */
     @PostMapping("/overdue/run")
-    @RequirePermission(module = InsConstants.MODULE, action = "audit")
+    @RequirePermission(module = InsConstants.SUB_JOBS, action = "audit")
     @AuditLog(module = InsConstants.MODULE, action = "run-job", target = "ins_task")
     public R<Map<String, Object>> runOverdue() {
         int marked = genService.markOverdue();
@@ -43,7 +43,7 @@ public class InsJobController {
 
     /** 立即执行设备状态巡检：停用/报废设备的 PENDING 任务作废（原因 DEVICE_STATUS） */
     @PostMapping("/device-sweep/run")
-    @RequirePermission(module = InsConstants.MODULE, action = "audit")
+    @RequirePermission(module = InsConstants.SUB_JOBS, action = "audit")
     @AuditLog(module = InsConstants.MODULE, action = "run-job", target = "ins_task")
     public R<Map<String, Object>> runDeviceSweep() {
         int voided = genService.sweepInactiveDevices();

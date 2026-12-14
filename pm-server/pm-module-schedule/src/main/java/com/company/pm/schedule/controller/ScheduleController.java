@@ -41,7 +41,7 @@ public class ScheduleController {
 
     /** 月度排班表：人员行 × 日期列 + 缺人明细 + 统计 */
     @GetMapping
-    @RequirePermission(module = SchConstants.MODULE, action = "view")
+    @RequirePermission(module = SchConstants.SUB_SCHEDULES, action = "view")
     public R<MatrixVo> matrix(@RequestParam(required = false) Integer year,
                               @RequestParam(required = false) Integer month) {
         return R.ok(scheduleService.matrix(year, month));
@@ -50,7 +50,7 @@ public class ScheduleController {
     /** 自动排班：已有数据必须显式 overwrite 才覆盖 */
     @PostMapping("/generate")
     @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "delete")
+    @RequirePermission(module = SchConstants.SUB_SCHEDULES, action = "delete")
     @AuditLog(module = SchConstants.MODULE, action = "generate", target = "sch_schedule")
     public R<Map<String, Object>> generate(@RequestBody GenerateRequest req) {
         return R.ok(scheduleService.generate(req));
@@ -58,7 +58,7 @@ public class ScheduleController {
 
     /** 换班 / 置休：shiftId 传空即置休 */
     @PutMapping("/cell")
-    @RequirePermission(module = SchConstants.MODULE, action = "write")
+    @RequirePermission(module = SchConstants.SUB_SCHEDULES, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "update", target = "sch_schedule")
     public R<Map<String, Object>> saveCell(@Valid @RequestBody CellSaveRequest req) {
         return R.ok(scheduleService.saveCell(req));
@@ -66,7 +66,7 @@ public class ScheduleController {
 
     /** 替岗：请假/缺人的当天，指定另一个人顶这个班 */
     @PostMapping("/substitute")
-    @RequirePermission(module = SchConstants.MODULE, action = "write")
+    @RequirePermission(module = SchConstants.SUB_SCHEDULES, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "substitute", target = "sch_schedule")
     public R<Map<String, Object>> substitute(@Valid @RequestBody SubstituteRequest req) {
         return R.ok(scheduleService.substitute(req));
@@ -74,7 +74,7 @@ public class ScheduleController {
 
     /** 确认当月排班：拍一条 CONFIRM 版本快照 */
     @PostMapping("/confirm")
-    @RequirePermission(module = SchConstants.MODULE, action = "write")
+    @RequirePermission(module = SchConstants.SUB_SCHEDULES, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "confirm", target = "sch_schedule")
     public R<Map<String, Object>> confirm(@RequestParam Integer year, @RequestParam Integer month) {
         return R.ok(versionService.confirm(year, month));
@@ -83,7 +83,7 @@ public class ScheduleController {
     /** 清空当月排班：整月格全删，但会先拍一个版本，随时能回滚回来 */
     @DeleteMapping
     @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "delete")
+    @RequirePermission(module = SchConstants.SUB_SCHEDULES, action = "delete")
     @AuditLog(module = SchConstants.MODULE, action = "reset", target = "sch_schedule")
     public R<Map<String, Object>> reset(@RequestParam(required = false) Integer year,
                                         @RequestParam(required = false) Integer month) {
@@ -91,7 +91,7 @@ public class ScheduleController {
     }
 
     @GetMapping("/export")
-    @RequirePermission(module = SchConstants.MODULE, action = "export")
+    @RequirePermission(module = SchConstants.SUB_SCHEDULES, action = "export")
     @AuditLog(module = SchConstants.MODULE, action = "export", target = "sch_schedule")
     public void export(@RequestParam(required = false) Integer year,
                        @RequestParam(required = false) Integer month,

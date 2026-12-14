@@ -43,21 +43,21 @@ public class InsTaskController {
     }
 
     @GetMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "view")
     public R<PageResult<InsTaskVo>> page(InsTaskQuery q) {
         return R.ok(taskService.page(q));
     }
 
     /** 某业务日按计划 + 设备分组的任务数（回归脚本核对目标展开用） */
     @GetMapping("/count-by-plan")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "view")
     public R<List<Map<String, Object>>> countByPlan(@RequestParam String date) {
         return R.ok(taskService.countByPlan(LocalDate.parse(date.trim())));
     }
 
     /** 详情带操作轨迹（ins_task_log） */
     @GetMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "view")
     public R<InsTaskVo> detail(@PathVariable Long id) {
         return R.ok(taskService.detail(id));
     }
@@ -69,7 +69,7 @@ public class InsTaskController {
      * @param date 业务日，缺省今天；传历史日期可补跑
      */
     @PostMapping("/generate")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "write")
     @AuditLog(module = InsConstants.MODULE, action = "create", target = "ins_task")
     public R<InsTaskGenService.GenStat> generate(@RequestParam(required = false) String date) {
         LocalDate d = (date == null || date.isBlank()) ? LocalDate.now() : LocalDate.parse(date.trim());
@@ -78,14 +78,14 @@ public class InsTaskController {
 
     /** 现场手工发起任务：plan_id 为空、source=MANUAL，不受 uk_ins_task_slot 约束 */
     @PostMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "execute")
     @AuditLog(module = InsConstants.MODULE, action = "create", target = "ins_task")
     public R<Long> createManual(@RequestBody @Valid InsManualTaskRequest req) {
         return R.ok(taskService.createManual(req));
     }
 
     @PostMapping("/{id}/claim")
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "execute")
     @AuditLog(module = InsConstants.MODULE, action = "claim", target = "ins_task")
     public R<Void> claim(@PathVariable Long id) {
         taskService.claim(id);
@@ -94,7 +94,7 @@ public class InsTaskController {
 
     /** 转派：仅 PENDING，其余状态返回 13005（断言 14） */
     @PostMapping("/{id}/transfer")
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "execute")
     @AuditLog(module = InsConstants.MODULE, action = "transfer", target = "ins_task")
     public R<Void> transfer(@PathVariable Long id,
                             @RequestParam Long toUserId,
@@ -105,7 +105,7 @@ public class InsTaskController {
 
     /** 开始执行：PENDING → IN_PROGRESS，重复调用幂等 */
     @PostMapping("/{id}/start")
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "execute")
     @AuditLog(module = InsConstants.MODULE, action = "start", target = "ins_task")
     public R<Void> start(@PathVariable Long id) {
         taskService.start(id);
@@ -114,7 +114,7 @@ public class InsTaskController {
 
     /** 作废：需管理态；PENDING / IN_PROGRESS 可作废，已结束的一律 13005 */
     @PostMapping("/{id}/void")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "write")
     @RequireManagePassword
     @AuditLog(module = InsConstants.MODULE, action = "void", target = "ins_task")
     public R<Void> voidTask(@PathVariable Long id, @RequestParam String reason) {
@@ -124,7 +124,7 @@ public class InsTaskController {
 
     /** 强制释放回待认领：需管理态；仅 PENDING */
     @PostMapping("/{id}/release")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_TASKS, action = "write")
     @RequireManagePassword
     @AuditLog(module = InsConstants.MODULE, action = "release", target = "ins_task")
     public R<Void> release(@PathVariable Long id, @RequestParam(required = false) String note) {

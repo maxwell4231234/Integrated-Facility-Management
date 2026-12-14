@@ -33,13 +33,13 @@ public class CategoryController {
     }
 
     @GetMapping("/tree")
-    @RequirePermission(module = EqpConstants.MODULE, action = "view")
+    @RequirePermission(module = EqpConstants.SUB_CATEGORIES, action = "view")
     public R<List<CategoryNodeVo>> tree(@RequestParam(required = false) Integer activeOnly) {
         return R.ok(categoryService.tree(activeOnly));
     }
 
     @PostMapping
-    @RequirePermission(module = EqpConstants.MODULE, action = "write")
+    @RequirePermission(module = EqpConstants.SUB_CATEGORIES, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "create", target = "eqp_category")
     public R<Long> create(@Valid @RequestBody CategorySaveRequest req) {
         req.setId(null);
@@ -47,7 +47,7 @@ public class CategoryController {
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = EqpConstants.MODULE, action = "write")
+    @RequirePermission(module = EqpConstants.SUB_CATEGORIES, action = "write")
     @AuditLog(module = EqpConstants.MODULE, action = "update", target = "eqp_category")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody CategorySaveRequest req) {
         categoryService.update(id, req);
@@ -56,7 +56,7 @@ public class CategoryController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = EqpConstants.MODULE, action = "delete")
+    @RequirePermission(module = EqpConstants.SUB_CATEGORIES, action = "delete")
     @AuditLog(module = EqpConstants.MODULE, action = "delete", target = "eqp_category")
     public R<Void> delete(@PathVariable Long id) {
         categoryService.delete(id);

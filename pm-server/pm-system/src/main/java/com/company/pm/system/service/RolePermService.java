@@ -2,9 +2,9 @@ package com.company.pm.system.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.base.DataScope;
-import com.company.pm.common.base.ModuleCode;
 import com.company.pm.common.base.PermissionAction;
 import com.company.pm.common.exception.BizException;
+import com.company.pm.common.security.PermissionCatalog;
 import com.company.pm.system.dto.PermModuleVo;
 import com.company.pm.system.dto.RolePermVo;
 import com.company.pm.system.dto.RoleVo;
@@ -31,7 +31,7 @@ import java.util.Set;
 /**
  * 角色与权限配置：把「改权限要改代码/改库」变成界面操作。
  *
- * <p>权限模型是三档（系统管理员 / 日常操作 / 仅查看），矩阵的行是模块、列是动作，
+ * <p>权限模型是三档（系统管理员 / 日常操作 / 仅查看），矩阵的行是<b>子模块</b>、列是动作，
  * 动作上下位关系由 {@link PermissionAction} 定义：{@code manage} 蕴含 {@code write} 与 {@code delete}。
  * 界面上不再出现 {@code manage}——它是历史动作，新授权一律用细粒度动作。
  *
@@ -64,50 +64,32 @@ public class RolePermService {
     // ------------------------------------------------------------------ 元数据
 
     /**
-     * 权限矩阵的列定义。模块与动作只在这里维护一份，前端按返回结果渲染。
-     * 动作按模块的实际接口给，不搞「全模块都一样」——给了没有接口用的动作只会误导。
+     * 权限矩阵的行定义：**一个子模块一行**，全部由 {@link PermissionCatalog} 生成。
+     *
+     * <p>上一版这里手写了一份「8 个模块 × 若干动作」的清单，结果是 55 个子模块里有 4 个模块
+     * （点检、库存、供应商、任务）在界面上根本勾不到，只能改库。现在不再手写：
+     * 目录登记了什么，这里就有什么；新增模块只要目录加一行，界面自动跟上。
+     *
+     * <p>为什么不给模块留一行「整模块全选」：模块级授权在判定上是「父级覆盖子模块」，
+     * 勾了整模块而子模块行不显示，界面上就会出现「看着没勾、实际有权限」的假象。
+     * 模块级请求（概览看板、表单下拉、敏感字段掩码）由 {@code LoginUser#hasPerm} 反向聚合子模块授权，
+     * 不需要也不应该在这里单独授权。
      */
     public List<PermModuleVo> moduleMeta() {
-        List<PermModuleVo> list = new ArrayList<>();
-        list.add(biz(ModuleCode.MAINTENANCE, true, true, false));
-        list.add(biz(ModuleCode.TRAINING, true, false, false));
-        list.add(biz(ModuleCode.CONTRACT, false, false, true));
-        list.add(biz(ModuleCode.PROJECT, false, false, true));
-        list.add(biz(ModuleCode.SCHEDULE, false, false, false));
-        list.add(biz(ModuleCode.DOC, false, false, false));
-        list.add(biz(ModuleCode.EQUIPMENT, true, false, false));
-        list.add(new PermModuleVo(ModuleCode.SYSTEM.getCode(), ModuleCode.SYSTEM.getLabel(), List.of(
-                new PermModuleVo.Action("archive", "版本归档", "查归档台账、下载归档文件"),
-                new PermModuleVo.Action("job", "任务日志", "查定时任务执行记录"),
-                new PermModuleVo.Action("user", "用户与权限", "管账号、重置密码、配角色权限"),
-                new PermModuleVo.Action("audit", "审计日志", "查操作审计（只读，不可删）")
-        )));
-        return list;
-    }
-
-    /**
-     * @param withSensitive 是否带金额/联系方式两个敏感字段开关。只给真有这两个字段的模块开：
-     *                      合同、工程。别的模块给了也没有接口去判，勾了不生效反而误导。
-     */
-    private PermModuleVo biz(ModuleCode m, boolean withImport, boolean withTemplate, boolean withSensitive) {
-        List<PermModuleVo.Action> actions = new ArrayList<>();
-        actions.add(new PermModuleVo.Action(PermissionAction.VIEW, "查看", "列表、详情、看板、下拉选项"));
-        actions.add(new PermModuleVo.Action(PermissionAction.WRITE, "新增/修改", "建单、改单、进度上报、附件上传"));
-        actions.add(new PermModuleVo.Action(PermissionAction.DELETE, "删除/作废", "删除、作废、撤回定稿、回滚、批量重算"));
-        actions.add(new PermModuleVo.Action(PermissionAction.EXPORT, "导出", "导出 Excel"));
-        if (withImport) {
-            actions.add(new PermModuleVo.Action(PermissionAction.IMPORT, "批量导入", "一次性写入或覆盖大量数据"));
+        List<PermModuleVo> rows = new ArrayList<>();
+        for (PermissionCatalog.Module m : PermissionCatalog.modules()) {
+            for (PermissionCatalog.Sub s : m.subs()) {
+                List<PermModuleVo.Action> actions = new ArrayList<>();
+                for (String code : s.actions()) {
+                    PermissionCatalog.ActionMeta meta = PermissionCatalog.actionMeta(code);
+                    actions.add(new PermModuleVo.Action(code, meta.label(), meta.shortLabel(),
+                            meta.hint()));
+                }
+                rows.add(new PermModuleVo(s.fullCode(m.code()), s.label(), m.code(), m.label(),
+                        actions));
+            }
         }
-        if (withTemplate) {
-            actions.add(new PermModuleVo.Action(PermissionAction.TEMPLATE, "模板配置", "改维保报告模板，影响所有人填报口径"));
-        }
-        if (withSensitive) {
-            actions.add(new PermModuleVo.Action(PermissionAction.AMOUNT, "金额",
-                    "看合同额、工程造价与看板合计；不勾则接口返回空，界面显示 ***"));
-            actions.add(new PermModuleVo.Action(PermissionAction.CONTACT, "联系方式",
-                    "看联系人、电话；不勾则返回掩码，如 138****5678"));
-        }
-        return new PermModuleVo(m.getCode(), m.getLabel(), actions);
+        return rows;
     }
 
     /** 数据范围下拉选项 */
@@ -177,23 +159,25 @@ public class RolePermService {
         if (hasWildcard(roleId)) {
             throw BizException.param("该角色是通配授权（*:*），请先收回通配授权再按矩阵配置");
         }
-        // 校验：模块与动作都必须是登记过的，避免写进脏数据导致权限判定失效
-        Map<String, Set<String>> allowed = allowedMap();
+        // 校验：权限码与动作都必须是在权限目录里登记过的，
+        // 否则写进库的是一条永远判不通过的授权——界面看着打了勾，实际什么都没开
         Set<String> normalized = new LinkedHashSet<>();
         if (perms != null) {
             for (String p : perms) {
                 if (!StringUtils.hasText(p) || !p.contains(":")) {
-                    throw BizException.param("权限点格式不对：" + p + "（应为 模块:动作）");
+                    throw BizException.param("权限点格式不对：" + p + "（应为 模块[.子模块]:动作）");
                 }
                 String[] kv = p.split(":", 2);
-                Set<String> acts = allowed.get(kv[0]);
-                if (acts == null) {
-                    throw BizException.param("未知模块：" + kv[0]);
+                String code = kv[0].trim();
+                String action = kv[1].trim();
+                if (!PermissionCatalog.isValidCode(code)) {
+                    throw BizException.param("未知权限码：" + code + "（未在权限目录登记）");
                 }
-                if (!acts.contains(kv[1])) {
-                    throw BizException.param("模块 " + kv[0] + " 不支持动作 " + kv[1]);
+                if (!PermissionCatalog.allows(code, action)) {
+                    throw BizException.param(code + " 不支持动作 " + action
+                            + "，可授动作见 GET /api/system/permissions/catalog");
                 }
-                normalized.add(kv[0] + ":" + kv[1]);
+                normalized.add(code + ":" + action);
             }
         }
         // 全量替换：先清后插，保证界面上的勾选就是库里的真实状态
@@ -220,16 +204,6 @@ public class RolePermService {
         }
         log.info("角色 {}({}) 权限已更新为 {} 项，数据范围 {}：{}",
                 role.getName(), role.getCode(), normalized.size(), role.getDataScope(), normalized);
-    }
-
-    private Map<String, Set<String>> allowedMap() {
-        Map<String, Set<String>> map = new LinkedHashMap<>();
-        for (PermModuleVo m : moduleMeta()) {
-            Set<String> acts = new LinkedHashSet<>();
-            m.getActions().forEach(a -> acts.add(a.getCode()));
-            map.put(m.getCode(), acts);
-        }
-        return map;
     }
 
     public Long createRole(String code, String name, String remark) {

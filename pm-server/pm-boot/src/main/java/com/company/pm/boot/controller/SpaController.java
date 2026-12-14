@@ -2,6 +2,7 @@ package com.company.pm.boot.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.company.pm.common.annotation.PublicApi;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -23,6 +24,7 @@ import java.nio.file.Paths;
  * 只匹配「不超过 3 段且不含点」的路径（现有页面最深是 /maintenance/works/:id），
  * 带扩展名的请求与 /api/** 不会进来，避免把 HTML 当静态资源返回。
  */
+@PublicApi(reason = "前端页面入口：只返回静态 HTML，真正的数据仍由 /api/** 鉴权")
 @Controller
 public class SpaController {
 

@@ -48,20 +48,20 @@ public class DeliverableController {
     }
 
     @GetMapping("/tasks/{taskId}/deliverables")
-    @RequirePermission(module = TskConstants.MODULE, action = "view")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "view")
     public R<List<DeliverableVo>> list(@PathVariable Long taskId) {
         return R.ok(deliverableService.listByTask(taskId));
     }
 
     @PostMapping("/tasks/{taskId}/deliverables")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "create_deliverable", target = "tsk_deliverable")
     public R<Long> create(@PathVariable Long taskId, @Valid @RequestBody DeliverableSaveRequest req) {
         return R.ok(deliverableService.create(taskId, req));
     }
 
     @PutMapping("/deliverables/{id}")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "update_deliverable", target = "tsk_deliverable")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody DeliverableSaveRequest req) {
         deliverableService.update(id, req);
@@ -69,7 +69,7 @@ public class DeliverableController {
     }
 
     @DeleteMapping("/deliverables/{id}")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "delete_deliverable", target = "tsk_deliverable")
     public R<Void> delete(@PathVariable Long id) {
         deliverableService.delete(id);
@@ -78,28 +78,28 @@ public class DeliverableController {
 
     /** 上传附件并提交（PENDING → SUBMITTED） */
     @PostMapping("/deliverables/{id}/submit")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "submit_deliverable", target = "tsk_deliverable")
     public R<DeliverableVo> submit(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
         return R.ok(deliverableService.submit(id, file));
     }
 
     @PostMapping("/deliverables/{id}/accept")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "accept_deliverable", target = "tsk_deliverable")
     public R<DeliverableVo> accept(@PathVariable Long id) {
         return R.ok(deliverableService.accept(id));
     }
 
     @PostMapping("/deliverables/{id}/reject")
-    @RequirePermission(module = TskConstants.MODULE, action = "write")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "reject_deliverable", target = "tsk_deliverable")
     public R<DeliverableVo> reject(@PathVariable Long id) {
         return R.ok(deliverableService.reject(id));
     }
 
     @GetMapping("/deliverables/{id}/download")
-    @RequirePermission(module = TskConstants.MODULE, action = "view")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "view")
     public void download(@PathVariable Long id, HttpServletResponse response) throws IOException {
         TskDeliverable d = deliverableService.getEntity(id);
         if (d.getFilePath() == null) {
@@ -120,7 +120,7 @@ public class DeliverableController {
     }
 
     @GetMapping("/deliverables/{id}/preview")
-    @RequirePermission(module = TskConstants.MODULE, action = "view")
+    @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "view")
     public void preview(@PathVariable Long id, HttpServletResponse response) throws IOException {
         TskDeliverable d = deliverableService.getEntity(id);
         if (d.getFilePath() == null) {

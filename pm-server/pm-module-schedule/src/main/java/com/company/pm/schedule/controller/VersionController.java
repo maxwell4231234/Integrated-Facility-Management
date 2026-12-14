@@ -33,20 +33,20 @@ public class VersionController {
     }
 
     @GetMapping
-    @RequirePermission(module = SchConstants.MODULE, action = "view")
+    @RequirePermission(module = SchConstants.SUB_VERSIONS, action = "view")
     public R<List<VersionVo>> list(@RequestParam Integer year, @RequestParam Integer month) {
         return R.ok(versionService.list(year, month));
     }
 
     @GetMapping("/compare")
-    @RequirePermission(module = SchConstants.MODULE, action = "view")
+    @RequirePermission(module = SchConstants.SUB_VERSIONS, action = "view")
     public R<CompareVo> compare(@RequestParam Long leftId, @RequestParam Long rightId) {
         return R.ok(versionService.compare(leftId, rightId));
     }
 
     @PostMapping("/{id}/rollback")
     @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "delete")
+    @RequirePermission(module = SchConstants.SUB_VERSIONS, action = "delete")
     @AuditLog(module = SchConstants.MODULE, action = "rollback", target = "sch_version")
     public R<Map<String, Object>> rollback(@PathVariable Long id) {
         return R.ok(versionService.rollback(id));

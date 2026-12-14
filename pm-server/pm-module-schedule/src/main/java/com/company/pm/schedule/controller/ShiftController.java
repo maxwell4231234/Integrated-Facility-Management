@@ -34,13 +34,13 @@ public class ShiftController {
     }
 
     @GetMapping
-    @RequirePermission(module = SchConstants.MODULE, action = "view")
+    @RequirePermission(module = SchConstants.SUB_SHIFTS, action = "view")
     public R<List<ShiftVo>> list() {
         return R.ok(shiftService.list());
     }
 
     @PostMapping
-    @RequirePermission(module = SchConstants.MODULE, action = "write")
+    @RequirePermission(module = SchConstants.SUB_SHIFTS, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "create", target = "sch_shift")
     public R<Long> create(@Valid @RequestBody ShiftSaveRequest req) {
         req.setId(null);
@@ -48,7 +48,7 @@ public class ShiftController {
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = SchConstants.MODULE, action = "write")
+    @RequirePermission(module = SchConstants.SUB_SHIFTS, action = "write")
     @AuditLog(module = SchConstants.MODULE, action = "update", target = "sch_shift")
     public R<Void> update(@PathVariable Long id, @Valid @RequestBody ShiftSaveRequest req) {
         shiftService.update(id, req);
@@ -57,7 +57,7 @@ public class ShiftController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = SchConstants.MODULE, action = "delete")
+    @RequirePermission(module = SchConstants.SUB_SHIFTS, action = "delete")
     @AuditLog(module = SchConstants.MODULE, action = "delete", target = "sch_shift")
     public R<Void> delete(@PathVariable Long id) {
         shiftService.delete(id);

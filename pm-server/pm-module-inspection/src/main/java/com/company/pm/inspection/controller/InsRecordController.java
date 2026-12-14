@@ -41,14 +41,14 @@ public class InsRecordController {
 
     /** 列表：默认只返回最新版本（{@code superseded=0}），{@code includeHistory=1} 才带被修订的旧版 */
     @GetMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_RECORDS, action = "view")
     public R<PageResult<InsRecordVo>> page(InsRecordQuery q) {
         return R.ok(recordService.page(q));
     }
 
     /** 详情：明细（逐项值 / 判定 / 异常说明）+ 照片 */
     @GetMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_RECORDS, action = "view")
     public R<InsRecordVo> detail(@PathVariable Long id) {
         return R.ok(recordService.detail(id));
     }
@@ -57,7 +57,7 @@ public class InsRecordController {
      * 提交点检记录。一次事务写任务状态、记录、明细、照片；{@code clientRecordId} 相同则返回首次那条。
      */
     @PostMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_RECORDS, action = "execute")
     @AuditLog(module = InsConstants.MODULE, action = "submit", target = "ins_record")
     public R<InsRecordVo> submit(@Valid @RequestBody InsRecordSubmitRequest req) {
         return R.ok(recordService.submit(req));
@@ -68,7 +68,7 @@ public class InsRecordController {
      * 只能修最新一版，修旧版返回 13008。
      */
     @PostMapping("/{id}/revise")
-    @RequirePermission(module = InsConstants.MODULE, action = "write")
+    @RequirePermission(module = InsConstants.SUB_RECORDS, action = "write")
     @RequireManagePassword
     @AuditLog(module = InsConstants.MODULE, action = "revise", target = "ins_record")
     public R<InsRecordVo> revise(@PathVariable Long id, @Valid @RequestBody InsRecordReviseRequest req) {

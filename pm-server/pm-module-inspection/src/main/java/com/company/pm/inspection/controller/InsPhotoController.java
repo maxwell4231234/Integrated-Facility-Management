@@ -50,7 +50,7 @@ public class InsPhotoController {
      * @param watermark 水印信息 JSON（时间/地点/设备），可不传
      */
     @PostMapping
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_PHOTOS, action = "execute")
     @AuditLog(module = InsConstants.MODULE, action = "upload-photo", target = "ins_record_photo")
     public R<InsPhotoVo> upload(@RequestParam("file") MultipartFile file,
                                @RequestParam(required = false) String takenAt,
@@ -60,7 +60,7 @@ public class InsPhotoController {
 
     /** 预览：内联返回图片，前端 <img src> 直接指这里 */
     @GetMapping("/{id}")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_PHOTOS, action = "view")
     public void preview(@PathVariable Long id, HttpServletResponse response) throws IOException {
         InsRecordPhoto p = photoService.requireReadable(id);
         Path file = photoService.pathOf(p);
@@ -78,7 +78,7 @@ public class InsPhotoController {
 
     /** 下载原图：取证、写报告附件时用 */
     @GetMapping("/{id}/download")
-    @RequirePermission(module = InsConstants.MODULE, action = "view")
+    @RequirePermission(module = InsConstants.SUB_PHOTOS, action = "view")
     public void download(@PathVariable Long id, HttpServletResponse response) throws IOException {
         InsRecordPhoto p = photoService.requireReadable(id);
         Path file = photoService.pathOf(p);

@@ -32,20 +32,20 @@ public class LocationController {
     }
 
     @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_LOCATIONS, action = "view")
     public R<List<InvLocation>> list(@RequestParam(required = false) Long warehouseId) {
         return R.ok(locationService.listByWarehouse(warehouseId));
     }
 
     @PostMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_LOCATIONS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "create", target = "inv_location")
     public R<Long> create(@RequestBody LocationSaveRequest req) {
         return R.ok(locationService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_LOCATIONS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "update", target = "inv_location")
     public R<Void> update(@PathVariable Long id, @RequestBody LocationSaveRequest req) {
         locationService.update(id, req);
@@ -54,7 +54,7 @@ public class LocationController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
+    @RequirePermission(module = InvConstants.SUB_LOCATIONS, action = "delete")
     @AuditLog(module = InvConstants.MODULE, action = "delete", target = "inv_location")
     public R<Void> delete(@PathVariable Long id) {
         locationService.delete(id);

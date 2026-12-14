@@ -5,6 +5,7 @@ import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.common.config.AppProperties;
+import com.company.pm.system.constant.SysConstants;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,7 +43,7 @@ public class StorageAdminController {
 
     /** 各目录占用与当前策略，运维一眼看清盘被谁吃了 */
     @GetMapping("/status")
-    @RequirePermission(module = "system", action = "view")
+    @RequirePermission(module = SysConstants.SUB_STORAGE, action = "view")
     public R<Map<String, Object>> status() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("attachmentRoot", props.getAttachmentRoot());
@@ -59,7 +60,7 @@ public class StorageAdminController {
 
     /** 试算：只列孤儿清单，不动文件 */
     @GetMapping("/gc/preview")
-    @RequirePermission(module = "system", action = "job")
+    @RequirePermission(module = SysConstants.SUB_STORAGE, action = "job")
     public R<GcResult> preview() {
         return R.ok(gcService.run(true));
     }
@@ -67,7 +68,7 @@ public class StorageAdminController {
     /** 真跑一次回收：文件移入 .gc 目录，不是删除 */
     @PostMapping("/gc/run")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "job")
+    @RequirePermission(module = SysConstants.SUB_STORAGE, action = "job")
     @AuditLog(module = "system", action = "file_gc", target = "attachment")
     public R<GcResult> run() {
         return R.ok(gcService.run(false));
@@ -76,7 +77,7 @@ public class StorageAdminController {
     /** 清预览缓存（可指定保留天数） */
     @PostMapping("/cache/clean")
     @RequireManagePassword
-    @RequirePermission(module = "system", action = "job")
+    @RequirePermission(module = SysConstants.SUB_STORAGE, action = "job")
     @AuditLog(module = "system", action = "cache_clean", target = "preview_cache")
     public R<CleanResult> cleanCache(@RequestParam(required = false) Integer days) {
         return R.ok(days == null ? cacheService.clean() : cacheService.clean(days));

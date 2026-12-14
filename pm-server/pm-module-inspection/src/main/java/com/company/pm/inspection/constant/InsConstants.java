@@ -22,6 +22,18 @@ public final class InsConstants {
 
     public static final String MODULE = "inspection";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_GROUPS = MODULE + ".groups";
+    public static final String SUB_ITEMS = MODULE + ".items";
+    public static final String SUB_JOBS = MODULE + ".jobs";
+    public static final String SUB_MOBILE = MODULE + ".mobile";
+    public static final String SUB_PHOTOS = MODULE + ".photos";
+    public static final String SUB_PLANS = MODULE + ".plans";
+    public static final String SUB_QR = MODULE + ".qr";
+    public static final String SUB_RECORDS = MODULE + ".records";
+    public static final String SUB_TASKS = MODULE + ".tasks";
+    public static final String SUB_TEMPLATES = MODULE + ".templates";
+
     /** 二维码内容前缀：{@code IFM1|A|{assetId}|{hmac16}}，版本位留给后续换算法 */
     public static final String QR_PREFIX = "IFM1";
     /** 二维码目标类型：A=设备 */

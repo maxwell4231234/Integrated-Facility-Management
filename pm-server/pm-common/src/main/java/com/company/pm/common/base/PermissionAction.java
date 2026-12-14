@@ -55,8 +55,26 @@ public final class PermissionAction {
     public static final String AMOUNT = "amount";
     /** 敏感字段：联系方式可见 */
     public static final String CONTACT = "contact";
+    /**
+     * 账号与组织管理：建/停用账号、分配角色、调整部门。
+     *
+     * <p>为什么要独立于 {@code write}：这是「管人」不是「管业务数据」。
+     * 给一个主管 {@code system.users:write} 只应意味着他能改自己的资料，
+     * 而不是能给任何人分配角色（提权）。历史上的注解就写着 {@code action = "user"}，
+     * 这里补上常量，判定行为不变。
+     */
+    public static final String USER = "user";
+    /** 数据归档：触发归档 / 解归档（会动大批历史数据） */
+    public static final String ARCHIVE = "archive";
+    /** 定时任务：手工触发、查看任务日志 */
+    public static final String JOB = "job";
     /** 通配符 */
     public static final String ALL = "*";
+
+    /** 所有已登记动作，供自检与前端渲染 */
+    public static final java.util.List<String> ALL_ACTIONS = java.util.List.of(
+            VIEW, WRITE, DELETE, EXPORT, IMPORT, TEMPLATE, MANAGE, AUDIT, EXECUTE,
+            AMOUNT, CONTACT, USER, ARCHIVE, JOB);
 
     private PermissionAction() {
     }

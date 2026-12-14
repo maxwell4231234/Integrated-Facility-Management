@@ -19,6 +19,9 @@ public final class CtrConstants {
 
     public static final String MODULE = "contract";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_CONTRACTS = MODULE + ".contracts";
+
     // ---------------------------------------------------------------- 合同类型
 
     public static final String TYPE_SERVICE = "SERVICE";

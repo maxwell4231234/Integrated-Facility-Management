@@ -31,20 +31,20 @@ public class CategoryController {
     }
 
     @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_CATEGORIES, action = "view")
     public R<List<InvCategory>> tree() {
         return R.ok(categoryService.tree());
     }
 
     @PostMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_CATEGORIES, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "create", target = "inv_category")
     public R<Long> create(@RequestBody CategorySaveRequest req) {
         return R.ok(categoryService.create(req));
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_CATEGORIES, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "update", target = "inv_category")
     public R<Void> update(@PathVariable Long id, @RequestBody CategorySaveRequest req) {
         categoryService.update(id, req);
@@ -53,7 +53,7 @@ public class CategoryController {
 
     @DeleteMapping("/{id}")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
+    @RequirePermission(module = InvConstants.SUB_CATEGORIES, action = "delete")
     @AuditLog(module = InvConstants.MODULE, action = "delete", target = "inv_category")
     public R<Void> delete(@PathVariable Long id) {
         categoryService.delete(id);

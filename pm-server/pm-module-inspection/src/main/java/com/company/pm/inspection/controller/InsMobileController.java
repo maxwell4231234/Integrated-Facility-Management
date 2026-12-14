@@ -44,7 +44,7 @@ public class InsMobileController {
      * 默认只看最近 7 个业务日，够现场回看，又不会把半年的历史全拉下来。
      */
     @GetMapping("/tasks")
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_MOBILE, action = "execute")
     public R<Map<String, Object>> tasks(@RequestParam(required = false) String dateFrom,
                                         @RequestParam(required = false) Integer limit) {
         LocalDate from = StringUtils.hasText(dateFrom) ? LocalDate.parse(dateFrom) : null;
@@ -59,7 +59,7 @@ public class InsMobileController {
      *         设备停用报废 13003、签名不符 13010
      */
     @GetMapping("/scan")
-    @RequirePermission(module = InsConstants.MODULE, action = "execute")
+    @RequirePermission(module = InsConstants.SUB_MOBILE, action = "execute")
     public R<InsScanVo> scan(@RequestParam String code) {
         return R.ok(mobileService.scan(code));
     }

@@ -22,6 +22,9 @@ public final class PrjConstants {
 
     public static final String MODULE = "project";
 
+    /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
+    public static final String SUB_PROJECTS = MODULE + ".projects";
+
     // ---------------------------------------------------------------- 类型
 
     public static final String TYPE_RENOVATE = "RENOVATE";

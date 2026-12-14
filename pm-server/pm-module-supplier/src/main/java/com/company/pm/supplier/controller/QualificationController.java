@@ -49,19 +49,19 @@ public class QualificationController {
     }
 
     @GetMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "view")
     public R<List<QualificationVo>> list(@RequestParam Long supplierId) {
         return R.ok(qualService.listBySupplier(supplierId));
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "view")
     public R<QualificationVo> detail(@PathVariable Long id) {
         return R.ok(QualificationVo.of(qualService.getEntity(id)));
     }
 
     @PostMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "create", target = "sup_qualification")
     public R<Long> create(@RequestParam Long supplierId,
                           @RequestBody QualificationSaveRequest req) {
@@ -69,7 +69,7 @@ public class QualificationController {
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "update", target = "sup_qualification")
     public R<Void> update(@PathVariable Long id, @RequestBody QualificationSaveRequest req) {
         qualService.update(id, req);
@@ -77,7 +77,7 @@ public class QualificationController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "delete")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "delete")
     @AuditLog(module = SupConstants.MODULE, action = "delete", target = "sup_qualification")
     public R<Void> delete(@PathVariable Long id) {
         qualService.delete(id);
@@ -86,7 +86,7 @@ public class QualificationController {
 
     /** 上传/替换扫描件。前端上传完再刷新该供应商的证照列表。 */
     @PostMapping("/{id}/file")
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "upload", target = "sup_qualification")
     public R<QualificationVo> upload(@PathVariable Long id,
                                      @RequestParam("file") MultipartFile file) {
@@ -94,7 +94,7 @@ public class QualificationController {
     }
 
     @GetMapping("/{id}/download")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "view")
     public void download(@PathVariable Long id, HttpServletResponse response) throws IOException {
         SupQualification q = qualService.getEntity(id);
         Path path = resolveExisting(q);
@@ -110,7 +110,7 @@ public class QualificationController {
 
     /** 图片/PDF 直接内联，Office 走 LibreOffice 转 PDF；不可预览返回 204 让前端提示下载 */
     @GetMapping("/{id}/preview")
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_QUALIFICATIONS, action = "view")
     public void preview(@PathVariable Long id, HttpServletResponse response) throws IOException {
         SupQualification q = qualService.getEntity(id);
         String ext = QualificationVo.extOf(q.getFilePath());

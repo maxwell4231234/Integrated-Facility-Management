@@ -1,5 +1,6 @@
 package com.company.pm.system.controller;
 
+import com.company.pm.common.annotation.PublicApi;
 import com.company.pm.common.annotation.AuditLog;
 import com.company.pm.common.api.R;
 import com.company.pm.common.manage.ManageAuthService;
@@ -15,6 +16,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
 
+@PublicApi(reason = "管理密码二次校验入口：它本身就是「提权前的校验」，不能再要求业务权限")
 @RestController
 @RequestMapping("/api/system/manage-auth")
 public class ManageAuthController {

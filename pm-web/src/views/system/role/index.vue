@@ -2,8 +2,9 @@
   <div class="page role-page">
     <h3 class="page-title">角色与权限</h3>
     <p class="page-desc">
-      行是模块、列是动作，勾选即授权。三档口径：<b>查看</b> → <b>新增/修改</b> → <b>删除/作废</b>，
-      删除与新增互不包含；<b>批量导入</b>、<b>模板配置</b>属高危动作，一般只给系统管理员。
+      行是<b>子模块</b>（按业务模块分组）、列是动作，勾选即授权——所以「只能填维保报告、不能改报告模板」
+      这种口径也能表达。三档口径：<b>查看</b> → <b>新增/修改</b> → <b>删除/作废</b>，删除与新增互不包含；
+      <b>批量导入</b>、<b>模板配置</b>属高危动作，一般只给系统管理员。
       <span class="warn">权限写在登录令牌里，保存后相关账号需重新登录才生效。</span>
     </p>
 
@@ -83,15 +84,32 @@
           <table class="perm-table">
             <thead>
               <tr>
-                <th class="mod-col">模块</th>
+                <th class="mod-col">子模块</th>
                 <th v-for="col in actionColumns" :key="col.code" :title="col.hint">
-                  {{ SHORT[col.code] || col.label }}
+                  {{ col.shortLabel || SHORT[col.code] || col.label }}
                 </th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="m in modules" :key="m.code">
+              <tr
+                v-for="(m, i) in modules"
+                :key="m.code"
+                :class="{ 'group-start': i === 0 || modules[i - 1].module !== m.module }"
+              >
                 <td class="mod-col">
+                  <div v-if="i === 0 || modules[i - 1].module !== m.module" class="grp">
+                    <span class="grp-name">{{ m.moduleLabel }}</span>
+                    <el-button
+                      v-if="!readonly"
+                      link
+                      type="primary"
+                      size="small"
+                      class="grp-all"
+                      @click="toggleModule(m.module, !moduleAllChecked(m.module))"
+                    >
+                      {{ moduleAllChecked(m.module) ? '清空' : '全选' }}
+                    </el-button>
+                  </div>
                   <span class="mod-name">{{ m.label }}</span>
                   <span class="mod-code">{{ m.code }}</span>
                 </td>
@@ -169,7 +187,7 @@ import {
   createRole, updateRole, deleteRole
 } from '@/api/system'
 
-/** 表头短名：后端给的是完整中文名，列宽不够，这里压缩 */
+/** 表头短名兜底：后端已经给了 shortLabel，这里只留一份老口径的兜底 */
 const SHORT = {
   view: '查看',
   write: '新增修改',
@@ -177,10 +195,11 @@ const SHORT = {
   export: '导出',
   import: '批量导入',
   template: '模板配置',
+  execute: '现场执行',
   archive: '归档',
   job: '任务日志',
   user: '用户权限',
-  audit: '审计',
+  audit: '复核',
   amount: '金额',
   contact: '联系方式'
 }
@@ -199,6 +218,10 @@ const dataScopes = ref([])
 const scopeValue = ref('ALL')
 const originalScope = ref('ALL')
 
+/** 列的固定顺序：按「查看→改→删→导出→高危→现场执行→复核→敏感字段→系统级」排，不随数据顺序抖动 */
+const ACTION_ORDER = ['view', 'write', 'delete', 'export', 'execute', 'audit', 'import', 'template',
+  'amount', 'contact', 'user', 'archive', 'job', 'manage']
+
 const actionColumns = computed(() => {
   const seen = new Map()
   for (const m of modules.value) {
@@ -206,7 +229,9 @@ const actionColumns = computed(() => {
       if (!seen.has(a.code)) seen.set(a.code, a)
     }
   }
-  return [...seen.values()]
+  return [...seen.values()].sort(
+    (a, b) => ACTION_ORDER.indexOf(a.code) - ACTION_ORDER.indexOf(b.code)
+  )
 })
 
 const readonly = computed(() => !!current.value?.wildcard)
@@ -234,33 +259,54 @@ const keyOf = (set) => [...set].sort().join(',')
 const scopeLabel = computed(() => dataScopes.value.find((s) => s.code === scopeValue.value)?.label || scopeValue.value)
 
 /**
- * 老库里的 X:manage 不在矩阵里，直接丢掉会让人以为权限"没配"。
- * 这里折算成 write + delete —— 与 manage 的实际效果等价，用户看得见、保存后落到新口径。
+ * 老库/老接口里的授权折算成新口径，避免「打开一看全空、一保存权限全丢」：
+ *  - {@code X:manage} → write + delete（与 manage 的实际效果等价）；
+ *  - 模块级 {@code X:action} → 展开成该模块下所有支持该动作的子模块（老数据全是模块级）；
+ *  - 真不认识的码只提示、不落库。
  */
 function normalize(perms) {
   const set = new Set()
   const unknown = []
   let legacy = 0
+  let expanded = 0
+  const rowsByModule = new Map()
+  for (const m of modules.value) {
+    if (!rowsByModule.has(m.module)) rowsByModule.set(m.module, [])
+    rowsByModule.get(m.module).push(m)
+  }
+  const rowOf = (code) => modules.value.find((m) => m.code === code)
+  const supports = (code, action) => {
+    const row = rowOf(code)
+    return !!row && (row.actions || []).some((a) => a.code === action)
+  }
+  const add = (code, action) => {
+    if (supports(code, action)) {
+      set.add(`${code}:${action}`)
+      return true
+    }
+    const subs = rowsByModule.get(code) || []
+    const hits = subs.filter((r) => (r.actions || []).some((a) => a.code === action))
+    if (!hits.length) return false
+    hits.forEach((r) => set.add(`${r.code}:${action}`))
+    expanded++
+    return true
+  }
   for (const p of perms || []) {
-    const idx = p.indexOf(':')
+    const idx = p.lastIndexOf(':')
     if (idx < 0) continue
-    const module = p.slice(0, idx)
+    const code = p.slice(0, idx)
     const action = p.slice(idx + 1)
     if (action === 'manage') {
       legacy++
-      set.add(`${module}:write`)
-      set.add(`${module}:delete`)
+      add(code, 'write')
+      add(code, 'delete')
       continue
     }
-    const meta = modules.value.find((m) => m.code === module)
-    if (meta && (meta.actions || []).some((a) => a.code === action)) {
-      set.add(p)
-    } else {
-      unknown.push(p)
-    }
+    if (!add(code, action)) unknown.push(p)
   }
   const notes = []
   if (legacy) notes.push(`${legacy} 项历史 manage 授权已折算成「新增/修改 + 删除/作废」`)
+  if (expanded) notes.push(`${expanded} 项模块级授权已展开到对应子模块`)
   if (unknown.length) notes.push(`${unknown.length} 项未知授权被忽略（${unknown.join('、')}）`)
   return { set, note: notes.join('；') }
 }
@@ -291,6 +337,26 @@ function toggle(module, action, on) {
   const next = new Set(checked.value)
   if (on) next.add(key)
   else next.delete(key)
+  checked.value = next
+}
+
+/** 某个模块下的子模块是否已全选 */
+function moduleAllChecked(moduleCode) {
+  const rows = modules.value.filter((m) => m.module === moduleCode)
+  return rows.every((m) => (m.actions || []).every((a) => checked.value.has(`${m.code}:${a.code}`)))
+}
+
+/** 整模块勾选/清空：只动这个模块下的子模块 */
+function toggleModule(moduleCode, on) {
+  if (readonly.value) return
+  const next = new Set(checked.value)
+  for (const m of modules.value.filter((r) => r.module === moduleCode)) {
+    for (const a of m.actions || []) {
+      const key = `${m.code}:${a.code}`
+      if (on) next.add(key)
+      else next.delete(key)
+    }
+  }
   checked.value = next
 }
 
@@ -568,7 +634,28 @@ onMounted(async () => {
 .perm-table .mod-col {
   text-align: left;
   padding-left: 12px;
-  min-width: 148px;
+  min-width: 176px;
+}
+/* 模块分组：第一行加一条粗线 + 模块名，视觉上把子模块归到一起 */
+.perm-table tr.group-start td {
+  border-top: 2px solid var(--el-border-color);
+}
+.grp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.grp-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-color-primary);
+  letter-spacing: 0.02em;
+}
+.grp-all {
+  font-size: 11px;
+  padding: 0;
+  height: auto;
 }
 .mod-name {
   display: block;

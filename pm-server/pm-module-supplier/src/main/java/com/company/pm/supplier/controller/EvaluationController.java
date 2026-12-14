@@ -33,20 +33,20 @@ public class EvaluationController {
     }
 
     @GetMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "view")
+    @RequirePermission(module = SupConstants.SUB_EVALUATIONS, action = "view")
     public R<List<EvalVo>> list(@RequestParam Long supplierId) {
         return R.ok(evalService.listBySupplier(supplierId));
     }
 
     @PostMapping
-    @RequirePermission(module = SupConstants.MODULE, action = "write")
+    @RequirePermission(module = SupConstants.SUB_EVALUATIONS, action = "write")
     @AuditLog(module = SupConstants.MODULE, action = "create", target = "sup_evaluation")
     public R<Long> create(@RequestBody EvalSaveRequest req) {
         return R.ok(evalService.create(req));
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = SupConstants.MODULE, action = "delete")
+    @RequirePermission(module = SupConstants.SUB_EVALUATIONS, action = "delete")
     @AuditLog(module = SupConstants.MODULE, action = "delete", target = "sup_evaluation")
     public R<Void> delete(@PathVariable Long id) {
         evalService.delete(id);

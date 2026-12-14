@@ -37,19 +37,19 @@ public class ReportTplController {
     }
 
     @GetMapping
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORT_TEMPLATES, action = "view")
     public R<List<ReportTplVo>> list() {
         return R.ok(tplService.list());
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "view")
+    @RequirePermission(module = MntConstants.SUB_REPORT_TEMPLATES, action = "view")
     public R<ReportTplVo> get(@PathVariable Long id) {
         return R.ok(tplService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = MntConstants.MODULE, action = "template")
+    @RequirePermission(module = MntConstants.SUB_REPORT_TEMPLATES, action = "template")
     @AuditLog(module = MntConstants.MODULE, action = "create", target = "mnt_report_tpl")
     public R<Long> create(@Valid @RequestBody TplSaveRequest req) {
         req.setId(null);
@@ -57,7 +57,7 @@ public class ReportTplController {
     }
 
     @PutMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "template")
+    @RequirePermission(module = MntConstants.SUB_REPORT_TEMPLATES, action = "template")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report_tpl")
     public R<Long> update(@PathVariable Long id, @Valid @RequestBody TplSaveRequest req) {
         req.setId(id);
@@ -65,7 +65,7 @@ public class ReportTplController {
     }
 
     @DeleteMapping("/{id}")
-    @RequirePermission(module = MntConstants.MODULE, action = "template")
+    @RequirePermission(module = MntConstants.SUB_REPORT_TEMPLATES, action = "template")
     @AuditLog(module = MntConstants.MODULE, action = "delete", target = "mnt_report_tpl")
     public R<Void> delete(@PathVariable Long id) {
         tplService.delete(id);
@@ -74,7 +74,7 @@ public class ReportTplController {
 
     /** 恢复出厂模板：清空现有模板后重新灌入内置的 10 类 */
     @PostMapping("/reset")
-    @RequirePermission(module = MntConstants.MODULE, action = "template")
+    @RequirePermission(module = MntConstants.SUB_REPORT_TEMPLATES, action = "template")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report_tpl")
     public R<Integer> reset() throws Exception {
         return R.ok(tplService.reset(seeder.loadSeeds()));

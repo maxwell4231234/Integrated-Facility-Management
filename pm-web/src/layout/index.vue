@@ -15,102 +15,108 @@
           <span>总门户</span>
         </el-menu-item>
 
-        <el-sub-menu index="maintenance">
+        <el-sub-menu v-if="anyCan(['maintenance.works', 'view'], ['maintenance.reports', 'view'], ['maintenance.items', 'view'])" index="maintenance">
           <template #title>
             <el-icon><Tools /></el-icon>
             <span>维保管理</span>
           </template>
-          <el-menu-item index="/maintenance/dashboard">维保概览</el-menu-item>
-          <el-menu-item index="/maintenance/matrix">年度维保计划</el-menu-item>
-          <el-menu-item index="/maintenance/dispatch">月度维保计划</el-menu-item>
-          <el-menu-item index="/maintenance/items">维保项目库</el-menu-item>
-          <el-menu-item index="/maintenance/reports">维保报告</el-menu-item>
+          <el-menu-item v-if="can('maintenance.works', 'view')" index="/maintenance/dashboard">维保概览</el-menu-item>
+          <el-menu-item v-if="can('maintenance.works', 'view')" index="/maintenance/matrix">年度维保计划</el-menu-item>
+          <el-menu-item v-if="can('maintenance.works', 'view')" index="/maintenance/dispatch">月度维保计划</el-menu-item>
+          <el-menu-item v-if="can('maintenance.items', 'view')" index="/maintenance/items">维保项目库</el-menu-item>
+          <el-menu-item v-if="can('maintenance.reports', 'view')" index="/maintenance/reports">维保报告</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="training">
+        <el-sub-menu v-if="can('training.plans', 'view')" index="training">
           <template #title>
             <el-icon><Reading /></el-icon>
             <span>培训管理</span>
           </template>
-          <el-menu-item v-if="can('training', 'view')" index="/training/plans">年度培训计划</el-menu-item>
+          <el-menu-item index="/training/plans">年度培训计划</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="schedule">
+        <el-sub-menu v-if="can('schedule.schedules', 'view') || can('schedule.shifts', 'view')" index="schedule">
           <template #title>
             <el-icon><Calendar /></el-icon>
             <span>排班管理</span>
           </template>
-          <el-menu-item v-if="can('schedule', 'view')" index="/schedule/month">月度排班</el-menu-item>
-          <el-menu-item v-if="can('schedule', 'view')" index="/schedule/base">基础资料</el-menu-item>
+          <el-menu-item v-if="can('schedule.schedules', 'view')" index="/schedule/month">月度排班</el-menu-item>
+          <el-menu-item v-if="can('schedule.shifts', 'view')" index="/schedule/base">基础资料</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="equipment">
+        <el-sub-menu v-if="can('equipment.assets', 'view')" index="equipment">
           <template #title>
             <el-icon><Cpu /></el-icon>
             <span>设备台账</span>
           </template>
-          <el-menu-item v-if="can('equipment', 'view')" index="/equipment/assets">设备台账</el-menu-item>
+          <el-menu-item index="/equipment/assets">设备台账</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="contract">
+        <el-sub-menu v-if="can('contract.contracts', 'view') || can('supplier.suppliers', 'view')" index="contract">
           <template #title>
             <el-icon><Document /></el-icon>
             <span>合同管理</span>
           </template>
-          <el-menu-item v-if="can('contract', 'view')" index="/contract/list">合同台账</el-menu-item>
-          <el-menu-item v-if="can('supplier', 'view')" index="/supplier/list">供应商管理</el-menu-item>
+          <el-menu-item v-if="can('contract.contracts', 'view')" index="/contract/list">合同台账</el-menu-item>
+          <el-menu-item v-if="can('supplier.suppliers', 'view')" index="/supplier/list">供应商管理</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="inspection">
+        <el-sub-menu
+          v-if="anyCan(['inspection.tasks', 'view'], ['inspection.plans', 'view'], ['inspection.records', 'view'], ['inspection.items', 'view'], ['inspection.templates', 'view'])"
+          index="inspection"
+        >
           <template #title>
             <el-icon><Aim /></el-icon>
             <span>点检管理</span>
           </template>
-          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/tasks">点检任务</el-menu-item>
-          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/plans">点检计划</el-menu-item>
-          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/records">点检记录</el-menu-item>
-          <el-menu-item v-if="can('inspection', 'view')" index="/inspection/issues">异常处理</el-menu-item>
-          <el-menu-item v-if="can('inspection', 'write')" index="/inspection/items">点检项目库</el-menu-item>
-          <el-menu-item v-if="can('inspection', 'write')" index="/inspection/templates">点检模板</el-menu-item>
-          <el-menu-item v-if="can('inspection', 'write')" index="/inspection/groups">点检分组</el-menu-item>
-          <el-menu-item v-if="can('inspection', 'export')" index="/inspection/reports">点检报表</el-menu-item>
+          <el-menu-item v-if="can('inspection.tasks', 'view')" index="/inspection/tasks">点检任务</el-menu-item>
+          <el-menu-item v-if="can('inspection.plans', 'view')" index="/inspection/plans">点检计划</el-menu-item>
+          <el-menu-item v-if="can('inspection.records', 'view')" index="/inspection/records">点检记录</el-menu-item>
+          <el-menu-item v-if="can('inspection.issues', 'view')" index="/inspection/issues">异常处理</el-menu-item>
+          <el-menu-item v-if="can('inspection.items', 'view')" index="/inspection/items">点检项目库</el-menu-item>
+          <el-menu-item v-if="can('inspection.templates', 'view')" index="/inspection/templates">点检模板</el-menu-item>
+          <el-menu-item v-if="can('inspection.groups', 'view')" index="/inspection/groups">点检分组</el-menu-item>
+          <el-menu-item v-if="can('inspection.records', 'export')" index="/inspection/reports">点检报表</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="project">
+        <el-sub-menu v-if="can('project.projects', 'view')" index="project">
           <template #title>
             <el-icon><OfficeBuilding /></el-icon>
             <span>工程施工</span>
           </template>
-          <el-menu-item v-if="can('project', 'view')" index="/project/list">工程台账</el-menu-item>
+          <el-menu-item index="/project/list">工程台账</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="task">
+        <el-sub-menu v-if="can('task.tasks', 'view')" index="task">
           <template #title>
             <el-icon><List /></el-icon>
             <span>工程任务</span>
           </template>
-          <el-menu-item v-if="can('task', 'view')" index="/task/list">任务台账</el-menu-item>
+          <el-menu-item index="/task/list">任务台账</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="doc">
+        <el-sub-menu v-if="can('doc.files', 'view')" index="doc">
           <template #title>
             <el-icon><Files /></el-icon>
             <span>作业文件</span>
           </template>
-          <el-menu-item v-if="can('doc', 'view')" index="/doc/list">作业文件台账</el-menu-item>
+          <el-menu-item index="/doc/list">作业文件台账</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="inventory">
+        <el-sub-menu
+          v-if="anyCan(['inventory.stocks', 'view'], ['inventory.materials', 'view'], ['inventory.orders', 'view'], ['inventory.checks', 'view'], ['inventory.warehouses', 'view'])"
+          index="inventory"
+        >
           <template #title>
             <el-icon><Box /></el-icon>
             <span>仓库管理</span>
           </template>
-          <el-menu-item v-if="can('inventory', 'view')" index="/inventory/dashboard">仓库概览</el-menu-item>
-          <el-menu-item v-if="can('inventory', 'view')" index="/inventory/material">物料档案</el-menu-item>
-          <el-menu-item v-if="can('inventory', 'view')" index="/inventory/order">出入库单</el-menu-item>
-          <el-menu-item v-if="can('inventory', 'view')" index="/inventory/stock">库存台账</el-menu-item>
-          <el-menu-item v-if="can('inventory', 'view')" index="/inventory/check">盘点管理</el-menu-item>
-          <el-menu-item v-if="can('inventory', 'view')" index="/inventory/base">基础资料</el-menu-item>
+          <el-menu-item v-if="can('inventory.stocks', 'view')" index="/inventory/dashboard">仓库概览</el-menu-item>
+          <el-menu-item v-if="can('inventory.materials', 'view')" index="/inventory/material">物料档案</el-menu-item>
+          <el-menu-item v-if="can('inventory.orders', 'view')" index="/inventory/order">出入库单</el-menu-item>
+          <el-menu-item v-if="can('inventory.stocks', 'view')" index="/inventory/stock">库存台账</el-menu-item>
+          <el-menu-item v-if="can('inventory.checks', 'view')" index="/inventory/check">盘点管理</el-menu-item>
+          <el-menu-item v-if="can('inventory.warehouses', 'view')" index="/inventory/base">基础资料</el-menu-item>
         </el-sub-menu>
 
         <el-menu-item v-for="m in plannedModules" :key="m.code" :index="`/placeholder/${m.code}`">
@@ -124,12 +130,12 @@
             <el-icon><Setting /></el-icon>
             <span>系统管理</span>
           </template>
-          <el-menu-item v-if="can('system', 'user')" index="/system/users">用户与权限</el-menu-item>
-          <el-menu-item v-if="can('system', 'user')" index="/system/depts">部门管理</el-menu-item>
-          <el-menu-item v-if="can('system', 'user')" index="/system/roles">角色与权限</el-menu-item>
-          <el-menu-item v-if="can('system', 'audit')" index="/system/audit">审计日志</el-menu-item>
-          <el-menu-item v-if="can('system', 'archive')" index="/system/archives">版本归档</el-menu-item>
-          <el-menu-item v-if="can('system', 'job')" index="/system/job-logs">任务日志</el-menu-item>
+          <el-menu-item v-if="can('system.users', 'user')" index="/system/users">用户与权限</el-menu-item>
+          <el-menu-item v-if="can('system.depts', 'user')" index="/system/depts">部门管理</el-menu-item>
+          <el-menu-item v-if="can('system.roles', 'user')" index="/system/roles">角色与权限</el-menu-item>
+          <el-menu-item v-if="can('system.auditLogs', 'audit')" index="/system/audit">审计日志</el-menu-item>
+          <el-menu-item v-if="can('system.archives', 'archive')" index="/system/archives">版本归档</el-menu-item>
+          <el-menu-item v-if="can('system.jobLogs', 'job')" index="/system/job-logs">任务日志</el-menu-item>
         </el-sub-menu>
       </el-menu>
     </el-aside>
@@ -181,9 +187,19 @@ const openeds = route.path.startsWith('/system')
 
 const can = (module, action) => userStore.hasPerm(module, action)
 
-/** 系统管理下四个页面一个都看不到时，整个二级菜单不显示 */
+/** 任一命中即可见：用来决定整个二级分组要不要显示 */
+const anyCan = (...pairs) => pairs.some(([m, a]) => userStore.hasPerm(m, a))
+
+/** 系统管理下六个页面一个都看不到时，整个二级菜单不显示 */
 const canSystem = computed(() =>
-  ['user', 'audit', 'archive', 'job'].some((a) => userStore.hasPerm('system', a))
+  anyCan(
+    ['system.users', 'user'],
+    ['system.depts', 'user'],
+    ['system.roles', 'user'],
+    ['system.auditLogs', 'audit'],
+    ['system.archives', 'archive'],
+    ['system.jobLogs', 'job']
+  )
 )
 
 async function onLogout() {

@@ -31,26 +31,26 @@ public class CheckController {
     }
 
     @GetMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_CHECKS, action = "view")
     public R<PageResult<CheckVo>> page(CheckQuery q) {
         return R.ok(checkService.page(q));
     }
 
     @GetMapping("/{id}")
-    @RequirePermission(module = InvConstants.MODULE, action = "view")
+    @RequirePermission(module = InvConstants.SUB_CHECKS, action = "view")
     public R<CheckVo> get(@PathVariable Long id) {
         return R.ok(checkService.get(id));
     }
 
     @PostMapping
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_CHECKS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "create", target = "inv_check")
     public R<Long> create(@RequestBody CheckCreateRequest req) {
         return R.ok(checkService.create(req));
     }
 
     @PutMapping("/{id}/items")
-    @RequirePermission(module = InvConstants.MODULE, action = "write")
+    @RequirePermission(module = InvConstants.SUB_CHECKS, action = "write")
     @AuditLog(module = InvConstants.MODULE, action = "update_items", target = "inv_check_item")
     public R<Void> updateItems(@PathVariable Long id, @RequestBody CheckItemUpdateRequest req) {
         checkService.updateItems(id, req);
@@ -59,7 +59,7 @@ public class CheckController {
 
     @PostMapping("/{id}/submit")
     @RequireManagePassword
-    @RequirePermission(module = InvConstants.MODULE, action = "delete")
+    @RequirePermission(module = InvConstants.SUB_CHECKS, action = "delete")
     @AuditLog(module = InvConstants.MODULE, action = "submit", target = "inv_check")
     public R<Void> submit(@PathVariable Long id) {
         checkService.submit(id);
