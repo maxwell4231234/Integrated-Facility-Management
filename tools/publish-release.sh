@@ -89,11 +89,24 @@ echo "标签    ：$TAG"
 echo "交付包  ：$(basename "$PKG")（$(du -h "$PKG" | cut -f1)）"
 
 # ---------- 发布说明 ----------
+# 有 docs/release-notes-<VERSION>.md 就默认拿它当正文：里面写的是给部署的人看的话
+# （升级必读、增量脚本、已知限制），比从 git log 拼提交标题有用得多。
+# 显式传 --notes-file 时以显式为准。
+if [ -z "$NOTES_FILE" ] && [ -f "$REPO_ROOT/docs/release-notes-$VERSION.md" ]; then
+  NOTES_FILE="$REPO_ROOT/docs/release-notes-$VERSION.md"
+  echo "发布说明：docs/release-notes-$VERSION.md"
+fi
+
 if [ -n "$NOTES_FILE" ] && [ -f "$NOTES_FILE" ]; then
   BODY="$(cat "$NOTES_FILE")"
 else
-  BODY="$(git -C "$REPO_ROOT" log --pretty='- %s' "$TAG"^1.."$TAG" 2>/dev/null | head -30)"
-  [ -n "$BODY" ] || BODY="$(git -C "$REPO_ROOT" log -1 --pretty='%s')"
+  # tag 可能还没推（本地首发就发包），此时 "vX.Y.Z"^1.."vX.Y.Z" 返回 128。
+  # set -e 下这一行会直接把脚本干掉 —— 而且死在「建 release」之前，
+  # 现象就是 CI 里 gate 与打包全绿、只有「发布到 Releases」红，release 一个都没建出来。
+  BODY="$(git -C "$REPO_ROOT" log --pretty='- %s' "$TAG"^1.."$TAG" 2>/dev/null | head -30 || true)"
+  # tag 还不存在 / 就是首个提交：退化成最近 30 个提交，而不是交个空正文出去
+  [ -n "$BODY" ] || BODY="$(git -C "$REPO_ROOT" log --pretty='- %s' -30 2>/dev/null || true)"
+  [ -n "$BODY" ] || BODY="$(git -C "$REPO_ROOT" log -1 --pretty='%s' 2>/dev/null || true)"
   BODY="$(printf '## 变更\n\n%s\n\n## 交付物\n\n- `%s`\n- `%s`\n\n> 升级见 `deploy/debian/README-安装说明.md`；安装包内已含 `VERSION`、`sql/migrations.conf` 与 jar/web 产物。\n' \
     "$BODY" "$(basename "$PKG")" "$(basename "$SUM")")"
 fi
