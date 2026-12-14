@@ -126,6 +126,10 @@ p = call('GET', '/api/system/roles/%d/perms' % int(bycode['ENGINEER']['id']), ad
 # 这里只钉住「该有的有、不该有的没有」，不钉总数（加一个模块就会变）
 check('engineer 有维保报告的新增', 'maintenance.reports:write' in p['perms'], '共 %d 项' % len(p['perms']))
 check('engineer 有合同金额', 'contract.contracts:amount' in p['perms'])
+# 工程负责人电话是按 project + PHONE 掩码的，少了这个动作，界面上永远勾不到
+check('engineer 有工程联系方式', 'project.projects:contact' in p['perms'])
+check('工程行带 contact 动作', 'contact' in [a['code'] for a in by_code['project.projects']['actions']],
+      str([a['code'] for a in by_code['project.projects']['actions']]))
 check('engineer 无 delete', not any(x.endswith(':delete') for x in p['perms']))
 check('engineer 无 import / template / 账号管理',
       not any(x.endswith((':import', ':template', ':user', ':archive')) and not x.startswith('system.archives')

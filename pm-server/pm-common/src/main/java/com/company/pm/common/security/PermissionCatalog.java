@@ -265,8 +265,11 @@ public final class PermissionCatalog {
                 s("alerts", "到期提醒", PermissionAction.VIEW)
         ));
         list.add(m("project", "工程管理",
+                // contact 是必须的：PrjProjectService 会按 project + PHONE 掩码负责人电话，
+                // 少了这个动作，「工程联系人」在界面上永远勾不到、勾了也被掩掉
                 s("projects", "工程项目", PermissionAction.VIEW, PermissionAction.WRITE,
-                        PermissionAction.DELETE, PermissionAction.EXPORT, PermissionAction.AMOUNT)
+                        PermissionAction.DELETE, PermissionAction.EXPORT, PermissionAction.AMOUNT,
+                        PermissionAction.CONTACT)
         ));
         list.add(m("task", "任务管理",
                 s("tasks", "任务", PermissionAction.VIEW, PermissionAction.WRITE,
