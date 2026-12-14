@@ -8,16 +8,19 @@
 探针用不存在的 id 与空 body，不会改动数据。
 """
 import json
+import os
+import sys
 import urllib.request
 import urllib.error
 
-BASE = 'http://127.0.0.1:18201'
+BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:18201'
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+# 口令可以被现场改掉；登录不上的账号在表里显示「—」，不让整轮回归挂住
 ACCOUNTS = [
-    ('admin', 'Admin@123', 'A 系统管理员'),
-    ('engineer', 'Test@123', 'B 日常操作'),
-    ('viewer', 'View@123', 'C 仅查看'),
+    ('admin', os.environ.get('PM_ADMIN_PWD', 'Admin@123'), 'A 系统管理员'),
+    ('engineer', os.environ.get('PM_ENGINEER_PWD', 'Test@123'), 'B 日常操作'),
+    ('viewer', os.environ.get('PM_VIEWER_PWD', 'View@123'), 'C 仅查看'),
 ]
 
 # (模块, 动作, 方法, 路径, body)
@@ -110,13 +113,21 @@ def verdict(st, raw):
 def main():
     tokens = {}
     for u, p, label in ACCOUNTS:
-        tok, prof = login(u, p)
+        try:
+            tok, prof = login(u, p)
+        except SystemExit:
+            tokens[u] = None
+            print('%s (%s) 登录不上，本轮跳过' % (label, u))
+            continue
         tokens[u] = tok
         print('%s (%s) roles=%s perms=%d' % (label, u, ','.join(prof.get('roles') or []), len(prof.get('perms') or [])))
 
     results = {}
     for u, _, _ in ACCOUNTS:
         results[u] = []
+        if tokens.get(u) is None:
+            results[u] = [(mod, act, 'SKIP', '未登录') for mod, act, _, _, _ in PROBES]
+            continue
         for mod, act, method, path, body in PROBES:
             st, raw = call(method, path, tokens[u], body)
             v, note = verdict(st, raw)
@@ -130,12 +141,12 @@ def main():
         cells = []
         for u, _, _ in ACCOUNTS:
             v = results[u][i][2]
-            cells.append({'PASS': '通过', 'DENY': '拒绝', 'PWD': '需密码'}[v])
+            cells.append({'PASS': '通过', 'DENY': '拒绝', 'PWD': '需密码', 'SKIP': '—'}[v])
         print('%-10s %-9s %-8s %-8s %-8s' % (mod, act, cells[0], cells[1], cells[2]))
 
     print()
     print('明细（B 日常操作）：')
-    for mod, act, v, note in results['engineer']:
+    for mod, act, v, note in results.get('engineer', []):
         print('  %-10s %-9s %-6s %s' % (mod, act, v, note))
 
 
