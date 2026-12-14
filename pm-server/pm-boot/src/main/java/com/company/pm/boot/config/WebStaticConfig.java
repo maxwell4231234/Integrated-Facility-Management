@@ -49,6 +49,26 @@ public class WebStaticConfig implements WebMvcConfigurer {
         registry.addResourceHandler("/favicon.ico", "/robots.txt")
                 .addResourceLocations(root.toUri().toString())
                 .setCachePeriod(3600);
+
+        /*
+         * 移动端产物挂在 web/m 下，必须单独映射一次。
+         *
+         * 2026-12-13 在 63 上踩到：升级到 1.3.5 后 `/m/index.html`、`/m/assets/*.js`
+         * 全是 404 —— 因为这里只登记了根下的 /assets，子目录没人管。
+         * 63 是 Spring Boot 单端口直接供页面的形态（没有 Nginx），
+         * 所以 Nginx 配置里的 `location /m/` 一点忙都帮不上，必须在后端放行。
+         *
+         * 同样：pattern 的 /m/assets 会被剥掉，位置必须指到 web/m/assets。
+         */
+        Path mobile = root.resolve("m");
+        if (Files.isDirectory(mobile) && Files.isReadable(mobile.resolve("index.html"))) {
+            log.info("内置移动端静态资源目录：{}", mobile);
+            registry.addResourceHandler("/m/assets/**")
+                    .addResourceLocations(mobile.resolve("assets").toUri().toString())
+                    .setCachePeriod(ASSET_CACHE_SECONDS);
+        } else {
+            log.info("未发现移动端产物 web/m（跳过 /m/assets 映射）：{}", mobile);
+        }
     }
 
     /** 目录可用则返回规范化路径，否则 null */

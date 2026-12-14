@@ -29,6 +29,8 @@ public class SpaController {
     private static final Logger log = LoggerFactory.getLogger(SpaController.class);
 
     private final Path index;
+    /** 移动端入口 web/m/index.html；没有产物时为 null */
+    private final Path mobileIndex;
 
     public SpaController(@Value("${app.web-root:}") String webRoot) {
         Path root = null;
@@ -39,8 +41,13 @@ public class SpaController {
             }
         }
         this.index = root == null ? null : root.resolve("index.html");
+        Path mi = root == null ? null : root.resolve("m").resolve("index.html");
+        this.mobileIndex = (mi != null && Files.isReadable(mi)) ? mi : null;
         if (this.index != null) {
             log.info("SPA 页面入口已启用：{}", this.index);
+        }
+        if (this.mobileIndex != null) {
+            log.info("移动端页面入口已启用：{}", this.mobileIndex);
         }
     }
 
@@ -52,9 +59,31 @@ public class SpaController {
         if (index == null) {
             return ResponseEntity.notFound().build();
         }
+        return html(index);
+    }
+
+    /**
+     * 移动端 SPA 入口：`/m`、`/m/`、`/m/records`、`/m/records/1` 一律回落到 `web/m/index.html`。
+     *
+     * 2026-12-13 在 63 上实测到的两个错：
+     * - `/m/`（带斜杠）不匹配任何映射 → 404，入口直接打不开；
+     * - `/m/records` 被上面的 `/{p1}/{p2}` 接走 → 返回 **PC 端** index.html（viewport=1366），
+     *   手机上打开深链接会跳进桌面版。
+     * 下面这组映射比 `/{p1}/**` 更具体，Spring 会优先选中。
+     */
+    @GetMapping({"/m", "/m/", "/m/{p1:[^\\.]*}", "/m/{p1:[^\\.]*}/{p2:[^\\.]*}",
+                 "/m/{p1:[^\\.]*}/{p2:[^\\.]*}/{p3:[^\\.]*}"})
+    public ResponseEntity<Resource> mobileSpa() {
+        if (mobileIndex == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return html(mobileIndex);
+    }
+
+    private ResponseEntity<Resource> html(Path file) {
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_HTML)
                 .cacheControl(CacheControl.noStore())
-                .body(new FileSystemResource(index));
+                .body(new FileSystemResource(file));
     }
 }
