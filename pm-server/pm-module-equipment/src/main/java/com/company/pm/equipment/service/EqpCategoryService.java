@@ -36,9 +36,9 @@ public class EqpCategoryService {
 
     // ---------------------------------------------------------------- 查询
 
-    public List<CategoryNodeVo> tree(Integer activeOnly) {
+    public List<CategoryNodeVo> tree(Boolean activeOnly) {
         LambdaQueryWrapper<EqpCategory> w = new LambdaQueryWrapper<>();
-        if (activeOnly != null && activeOnly == 1) {
+        if (Boolean.TRUE.equals(activeOnly)) {
             w.eq(EqpCategory::getActive, 1);
         }
         w.orderByAsc(EqpCategory::getSort).orderByAsc(EqpCategory::getId);

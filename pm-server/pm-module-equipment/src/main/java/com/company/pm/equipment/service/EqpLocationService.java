@@ -40,9 +40,9 @@ public class EqpLocationService {
     // ---------------------------------------------------------------- 查询
 
     /** 位置树 + 每个节点（含下级）的在账设备数 */
-    public List<LocationNodeVo> tree(Integer activeOnly) {
+    public List<LocationNodeVo> tree(Boolean activeOnly) {
         LambdaQueryWrapper<EqpLocation> w = new LambdaQueryWrapper<>();
-        if (activeOnly != null && activeOnly == 1) {
+        if (Boolean.TRUE.equals(activeOnly)) {
             w.eq(EqpLocation::getActive, 1);
         }
         w.orderByAsc(EqpLocation::getSort).orderByAsc(EqpLocation::getId);

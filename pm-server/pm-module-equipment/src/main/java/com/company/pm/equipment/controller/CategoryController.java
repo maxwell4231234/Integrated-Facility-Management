@@ -34,7 +34,7 @@ public class CategoryController {
 
     @GetMapping("/tree")
     @RequirePermission(module = EqpConstants.SUB_CATEGORIES, action = "view")
-    public R<List<CategoryNodeVo>> tree(@RequestParam(required = false) Integer activeOnly) {
+    public R<List<CategoryNodeVo>> tree(@RequestParam(required = false) Boolean activeOnly) {
         return R.ok(categoryService.tree(activeOnly));
     }
 

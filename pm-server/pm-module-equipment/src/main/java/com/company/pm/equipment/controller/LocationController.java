@@ -35,7 +35,7 @@ public class LocationController {
 
     @GetMapping("/tree")
     @RequirePermission(module = EqpConstants.SUB_LOCATIONS, action = "view")
-    public R<List<LocationNodeVo>> tree(@RequestParam(required = false) Integer activeOnly) {
+    public R<List<LocationNodeVo>> tree(@RequestParam(required = false) Boolean activeOnly) {
         return R.ok(locationService.tree(activeOnly));
     }
 
