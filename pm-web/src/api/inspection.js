@@ -1,4 +1,4 @@
-import request from '@/utils/request'
+import request, { download } from '@/utils/request'
 
 // ---------- 元数据（字典 / 下拉 / 角标） ----------
 export const insDicts = () => request.get('/inspection/meta/dicts')
@@ -88,3 +88,26 @@ export const insQrRegenerate = (assetId) => request.post(`/inspection/qr/asset/$
 // ---------- 后台作业（立刻跑一次） ----------
 export const insJobRunOverdue = () => request.post('/inspection/jobs/overdue/run')
 export const insJobRunDeviceSweep = () => request.post('/inspection/jobs/device-sweep/run')
+/** 异常升级作业立刻跑一次：到期未关闭的异常单打 escalated_at 标（幂等） */
+export const insJobRunIssueEscalate = () => request.post('/inspection/jobs/issues/run')
+
+// ---------- 异常单（S6） ----------
+export const insIssuePage = (params) => request.get('/inspection/issues', { params })
+export const insIssueGet = (id) => request.get(`/inspection/issues/${id}`)
+/** 人工上报：{ targetId, title, description, level }，source 固定 MANUAL */
+export const insIssueCreate = (data) => request.post('/inspection/issues', data)
+
+/** 状态机六个动作：ack / start / resolve / close / reject / cancel；非法迁移后端返回 13011 */
+export const insIssueAck = (id, data) => request.post(`/inspection/issues/${id}/ack`, data || {})
+export const insIssueStart = (id, data) => request.post(`/inspection/issues/${id}/start`, data || {})
+export const insIssueResolve = (id, data) => request.post(`/inspection/issues/${id}/resolve`, data || {})
+export const insIssueClose = (id, data) => request.post(`/inspection/issues/${id}/close`, data || {})
+export const insIssueReject = (id, data) => request.post(`/inspection/issues/${id}/reject`, data || {})
+export const insIssueCancel = (id, data) => request.post(`/inspection/issues/${id}/cancel`, data || {})
+
+// ---------- 点检报表（S7） ----------
+/** 5 张报表：completion / timeliness / abnormal / timeout / staff；返回 { columns, rows, summary } */
+export const insReport = (type, params) => request.get(`/inspection/reports/${type}`, { params })
+/** 导出 Excel：字段与列表同源（后端同一份列定义），文件名取响应头 */
+export const insReportExport = (type, params, fallbackName) =>
+  download(`/inspection/reports/${type}/export`, params, fallbackName || '点检报表.xlsx')

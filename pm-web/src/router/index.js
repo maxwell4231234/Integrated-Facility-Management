@@ -143,7 +143,7 @@ const routes = [
         path: 'inspection/reports',
         name: 'inspection-reports',
         component: () => import('@/views/inspection/reports.vue'),
-        meta: { title: '点检报表', module: 'inspection', action: 'view' }
+        meta: { title: '点检报表', module: 'inspection.reports', action: 'view' }
       },
       {
         path: 'project/list',

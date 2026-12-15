@@ -6,6 +6,9 @@ import com.company.pm.common.api.PageResult;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.security.LoginUser;
 import com.company.pm.common.security.UserContext;
+import com.company.pm.equipment.constant.EqpConstants;
+import com.company.pm.equipment.entity.EqpLog;
+import com.company.pm.equipment.mapper.EqpLogMapper;
 import com.company.pm.inspection.constant.InsConstants;
 import com.company.pm.inspection.dto.query.InsRecordQuery;
 import com.company.pm.inspection.dto.request.InsRecordReviseRequest;
@@ -27,6 +30,8 @@ import com.company.pm.inspection.mapper.InsTplItemMapper;
 import com.company.pm.inspection.support.InsAssetGuard;
 import com.company.pm.inspection.support.InsJudgeEngine;
 import com.company.pm.inspection.support.InsRecordNoGenerator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,10 +67,13 @@ import java.util.stream.Collectors;
  * <p>状态门：DONE → {@code 13005}（别人已做完，别重复交）、VOID → {@code 13006}（单子已废，
  * 交了也不该算完成率）、TIMEOUT → {@code 13005}（超时单要走管理员补录，不占现场执行人的账）。
  *
- * <p>异常单与设备履历<b>本批只留调用口</b>（{@link #afterSubmit}），S6 接实现。
+ * <p>提交后的下游动作（NG 明细建异常单、写设备履历 CHECK）在 {@link #afterSubmit} 里同事务落库，
+ * 失败只记日志不拖垮记录提交。
  */
 @Service
 public class InsRecordService {
+
+    private static final Logger log = LoggerFactory.getLogger(InsRecordService.class);
 
     /** 客户端与服务器时差超过这个秒数就打 {@code time_skew_flag}（离线补传常见，先记着不拦） */
     private static final int TIME_SKEW_SECONDS = 300;
@@ -80,6 +88,8 @@ public class InsRecordService {
     private final InsJudgeEngine judgeEngine;
     private final InsAssetGuard assetGuard;
     private final InsRecordNoGenerator recordNoGenerator;
+    private final InsIssueService issueService;
+    private final EqpLogMapper eqpLogMapper;
     private final JdbcTemplate jdbcTemplate;
 
     public InsRecordService(InsTaskMapper taskMapper,
@@ -92,6 +102,8 @@ public class InsRecordService {
                             InsJudgeEngine judgeEngine,
                             InsAssetGuard assetGuard,
                             InsRecordNoGenerator recordNoGenerator,
+                            InsIssueService issueService,
+                            EqpLogMapper eqpLogMapper,
                             JdbcTemplate jdbcTemplate) {
         this.taskMapper = taskMapper;
         this.recordMapper = recordMapper;
@@ -103,6 +115,8 @@ public class InsRecordService {
         this.judgeEngine = judgeEngine;
         this.assetGuard = assetGuard;
         this.recordNoGenerator = recordNoGenerator;
+        this.issueService = issueService;
+        this.eqpLogMapper = eqpLogMapper;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -219,7 +233,7 @@ public class InsRecordService {
                 "提交记录 " + record.getRecordNo() + "：明细 " + outcome.items().size() + " 项，不合格 "
                         + outcome.abnormalCount() + " 项，照片 " + photoCount + " 张");
 
-        afterSubmit(record, outcome);
+        afterSubmit(task, record, outcome);
 
         return voOf(record);
     }
@@ -567,14 +581,45 @@ public class InsRecordService {
     }
 
     /**
-     * 提交后的下游动作（异常单、设备履历）。
-     *
-     * <p>S6 在这里接：每个 NG 明细建一张 {@code ins_issue}（按 {@code (task_id, source_id)} 去重），
-     * 并往设备履历写一条点检记录。本批留空实现 —— 不能因为它没写就把整个提交回滚，
-     * 也不能在事务里做远程调用式的事，S6 接的时候按「事务内落库 + 失败只记日志」处理。
+     * 提交后的下游动作（异常单、设备履历）——在同一个事务里落库，但<b>各自吞掉异常</b>：
+     * 记录已经写完，不能因为「异常单没建出来 / 履历没写上」把现场填的整单回滚掉
+     * （那样点检员要重填，现场照片也白拍了）。失败只记 error 日志，事后靠日志定位补建。
      */
-    private void afterSubmit(InsRecord record, InsJudgeEngine.Outcome outcome) {
-        // TODO S6-01/S6-04：NG 明细建异常单、写设备履历
+    private void afterSubmit(InsTask task, InsRecord record, InsJudgeEngine.Outcome outcome) {
+        try {
+            int created = issueService.createFromRecord(record, outcome.items(), task);
+            if (created > 0) {
+                log.info("点检记录 {} 判 NG 明细建异常单 {} 张", record.getRecordNo(), created);
+            }
+        } catch (Exception e) {
+            log.error("点检记录 {} 建异常单失败", record.getRecordNo(), e);
+        }
+        try {
+            writeCheckLog(record);
+        } catch (Exception e) {
+            log.error("点检记录 {} 写设备履历失败", record.getRecordNo(), e);
+        }
+    }
+
+    /**
+     * 设备履历（eqp_log）写一条 {@code CHECK}：设备详情的时间轴要能看到「哪天被点检了、结果如何」。
+     *
+     * <p>{@code before_json / after_json} 留空 —— 点检不是改设备台账字段，没有前后值可对比；
+     * {@code reason} 里带记录号，点开履历能直接对上原始记录。
+     * 目标不是单台设备（如按分类的任务）时没有 asset 可挂，跳过。
+     */
+    private void writeCheckLog(InsRecord record) {
+        if (!InsConstants.TARGET_ASSET.equals(record.getTargetType()) || record.getTargetId() == null) {
+            return;
+        }
+        EqpLog row = new EqpLog();
+        row.setAssetId(record.getTargetId());
+        row.setType(EqpConstants.LOG_CHECK);
+        row.setBeforeJson(null);
+        row.setAfterJson(null);
+        row.setReason("点检记录 #" + record.getRecordNo());
+        row.setOperator(StringUtils.hasText(record.getExecutorName()) ? record.getExecutorName() : "系统");
+        eqpLogMapper.insert(row);
     }
 
     private static boolean skewed(LocalDateTime clientTime, LocalDateTime serverTime) {

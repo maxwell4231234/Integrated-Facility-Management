@@ -233,6 +233,7 @@ public final class PermissionCatalog {
                 s("groups", "点检分组", PermissionAction.VIEW, PermissionAction.WRITE,
                         PermissionAction.DELETE),
                 s("qr", "设备二维码", PermissionAction.VIEW, PermissionAction.AUDIT),
+                s("reports", "点检报表", PermissionAction.VIEW, PermissionAction.EXPORT),
                 s("photos", "现场照片", PermissionAction.VIEW, PermissionAction.EXECUTE),
                 s("mobile", "移动端现场", PermissionAction.EXECUTE),
                 s("jobs", "点检定时作业", PermissionAction.AUDIT)

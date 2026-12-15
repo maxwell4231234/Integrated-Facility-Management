@@ -4,6 +4,7 @@ import com.company.pm.common.annotation.AuditLog;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.inspection.constant.InsConstants;
+import com.company.pm.inspection.service.InsIssueService;
 import com.company.pm.inspection.service.InsTaskGenService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,9 +28,11 @@ import java.util.Map;
 public class InsJobController {
 
     private final InsTaskGenService genService;
+    private final InsIssueService issueService;
 
-    public InsJobController(InsTaskGenService genService) {
+    public InsJobController(InsTaskGenService genService, InsIssueService issueService) {
         this.genService = genService;
+        this.issueService = issueService;
     }
 
     /** 立即执行超时标记：PENDING 且 窗口 + 延后期 已过 → TIMEOUT */
@@ -48,5 +51,14 @@ public class InsJobController {
     public R<Map<String, Object>> runDeviceSweep() {
         int voided = genService.sweepInactiveDevices();
         return R.ok(Map.of("job", "device-sweep", "voided", voided));
+    }
+
+    /** 立即执行异常升级：到期未关闭的异常单打 escalated_at 标（幂等） */
+    @PostMapping("/issues/run")
+    @RequirePermission(module = InsConstants.SUB_JOBS, action = "audit")
+    @AuditLog(module = InsConstants.MODULE, action = "run-job", target = "ins_issue")
+    public R<Map<String, Object>> runIssueEscalate() {
+        int n = issueService.escalateOverdue();
+        return R.ok(Map.of("job", "issue-escalate", "escalated", n));
     }
 }

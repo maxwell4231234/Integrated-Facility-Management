@@ -11,6 +11,9 @@
         <el-button @click="openImport" v-if="canImport">导入</el-button>
         <el-button @click="downloadTemplate" v-if="canImport">模板</el-button>
         <el-button @click="onExport" v-if="canExport">导出</el-button>
+        <el-button :disabled="!selectedRows.length" @click="openQr(selectedRows)">
+          批量打印二维码{{ selectedRows.length ? `（${selectedRows.length}）` : '' }}
+        </el-button>
         <el-button type="primary" :icon="Plus" @click="openForm(null)" v-if="canWrite">新增设备</el-button>
       </div>
     </div>
@@ -95,7 +98,9 @@
         </div>
 
         <el-table :data="rows" v-loading="loading" size="small" border class="tbl"
-                  :row-class-name="rowClass" empty-text="暂无设备，点右上角「新增设备」">
+                  :row-class-name="rowClass" empty-text="暂无设备，点右上角「新增设备」"
+                  @selection-change="onSelectionChange">
+          <el-table-column type="selection" width="40" />
           <el-table-column prop="eqpNo" label="设备编号" width="136" show-overflow-tooltip />
           <el-table-column label="设备名称" min-width="156">
             <template #default="{ row }">
@@ -346,17 +351,21 @@
       </div>
     </el-dialog>
 
-    <!-- 二维码标签打印 -->
-    <el-dialog v-model="qrVisible" title="二维码标签" width="720px" destroy-on-close>
-      <div class="qr-grid">
-        <div v-for="r in qrRows" :key="r.id" class="qr-tag">
-          <div class="qr-title">{{ r.name }}</div>
-          <div class="qr-no">{{ r.eqpNo }}</div>
-          <div class="qr-img"><img :src="qrDataUrl(r.eqpNo)" alt="qr" /></div>
-          <div class="qr-loc">{{ r.locationPath || r.locationName }}</div>
+    <!-- 二维码标签打印：单台（行操作「打印二维码」）与批量（勾选后工具栏按钮）共用 -->
+    <el-dialog v-model="qrVisible" title="二维码标签" width="760px" destroy-on-close>
+      <div class="qr-print-root">
+        <div class="qr-grid">
+          <div v-for="r in qrRows" :key="r.id" class="qr-tag">
+            <!-- QrLabel 自己会印设备名 / 编号 / 版本，外层不再重复写一遍 -->
+            <div class="qr-img">
+              <QrLabel :asset-id="r.id" :size="120" />
+            </div>
+            <div class="qr-loc">{{ r.locationPath || r.locationName || '' }}</div>
+          </div>
         </div>
       </div>
       <template #footer>
+        <span class="qr-hint">共 {{ qrRows.length }} 张；打印时每张标签单独一页</span>
         <el-button @click="qrVisible = false">关闭</el-button>
         <el-button type="primary" :loading="qrPrinting" @click="onPrintQr">打印</el-button>
       </template>
@@ -837,12 +846,15 @@ async function onImportUpload({ file }) {
 const qrVisible = ref(false)
 const qrRows = ref([])
 const qrPrinting = ref(false)
+/** 表格勾选（批量打印二维码用）：勾几台打几台，工具栏按钮上直接显示数量 */
+const selectedRows = ref([])
 
-function qrDataUrl(text) {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=80x80&data=${encodeURIComponent(text || '')}`
+function onSelectionChange(rows) {
+  selectedRows.value = rows || []
 }
 
 function openQr(rows) {
+  if (!rows || !rows.length) return
   qrRows.value = rows
   qrVisible.value = true
 }
@@ -1004,10 +1016,9 @@ onMounted(async () => {
 
 .qr-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .qr-tag { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; text-align: center; }
-.qr-title { font-weight: 600; font-size: 13px; }
-.qr-no { color: #909399; font-size: 12px; margin: 4px 0 8px; }
-.qr-img img { width: 80px; height: 80px; }
+.qr-img { display: flex; justify-content: center; }
 .qr-loc { color: #909399; font-size: 12px; margin-top: 6px; }
+.qr-hint { float: left; color: #909399; font-size: 12px; line-height: 32px; }
 
 .detail-sec { margin-top: 16px; }
 .qr-box { display: flex; gap: 16px; align-items: flex-start; }
@@ -1030,4 +1041,31 @@ onMounted(async () => {
 
 .preview-frame { width: 100%; height: 62vh; border: 1px solid #ebeef5; border-radius: 4px; }
 .preview-empty { color: #909399; padding: 40px 0; text-align: center; }
+</style>
+
+<!-- 打印样式不能带 scoped：弹窗内容会被 teleport 到 body，且要整页只留标签、每台一页 -->
+<style>
+@media print {
+  body * { visibility: hidden !important; }
+  .qr-print-root, .qr-print-root * { visibility: visible !important; }
+  .qr-print-root {
+    position: absolute !important;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 10mm;
+    box-sizing: border-box;
+  }
+  .qr-print-root .qr-grid { display: block !important; }
+  .qr-print-root .qr-tag {
+    border: 1px dashed #999;
+    width: 88mm;
+    margin: 0 auto;
+    padding: 8mm 0;
+    page-break-after: always;
+    break-after: page;
+  }
+  .qr-print-root .qr-tag:last-child { page-break-after: auto; break-after: auto; }
+}
 </style>

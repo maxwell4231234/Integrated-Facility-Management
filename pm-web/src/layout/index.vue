@@ -62,21 +62,32 @@
         </el-sub-menu>
 
         <el-sub-menu
-          v-if="anyCan(['inspection.tasks', 'view'], ['inspection.plans', 'view'], ['inspection.records', 'view'], ['inspection.items', 'view'], ['inspection.templates', 'view'])"
+          v-if="anyCan(['inspection.tasks', 'view'], ['inspection.plans', 'view'], ['inspection.records', 'view'], ['inspection.issues', 'view'], ['inspection.items', 'view'], ['inspection.templates', 'view'], ['inspection.reports', 'view'])"
           index="inspection"
         >
           <template #title>
             <el-icon><Aim /></el-icon>
             <span>点检管理</span>
           </template>
-          <el-menu-item v-if="can('inspection.tasks', 'view')" index="/inspection/tasks">点检任务</el-menu-item>
+          <el-menu-item v-if="can('inspection.tasks', 'view')" index="/inspection/tasks">
+            <span>点检任务</span>
+            <span v-if="insBadge.todo" class="nav-badge" :class="{ alert: insBadge.timeout > 0 }"
+                  :title="insBadge.timeout > 0 ? '其中超时 ' + insBadge.timeout + ' 条' : '我的待办'">
+              {{ insBadge.todo > 99 ? '99+' : insBadge.todo }}
+            </span>
+          </el-menu-item>
           <el-menu-item v-if="can('inspection.plans', 'view')" index="/inspection/plans">点检计划</el-menu-item>
           <el-menu-item v-if="can('inspection.records', 'view')" index="/inspection/records">点检记录</el-menu-item>
-          <el-menu-item v-if="can('inspection.issues', 'view')" index="/inspection/issues">异常处理</el-menu-item>
+          <el-menu-item v-if="can('inspection.issues', 'view')" index="/inspection/issues">
+            <span>异常处理</span>
+            <span v-if="insBadge.issue" class="nav-badge" title="未关闭异常单">
+              {{ insBadge.issue > 99 ? '99+' : insBadge.issue }}
+            </span>
+          </el-menu-item>
           <el-menu-item v-if="can('inspection.items', 'view')" index="/inspection/items">点检项目库</el-menu-item>
           <el-menu-item v-if="can('inspection.templates', 'view')" index="/inspection/templates">点检模板</el-menu-item>
           <el-menu-item v-if="can('inspection.groups', 'view')" index="/inspection/groups">点检分组</el-menu-item>
-          <el-menu-item v-if="can('inspection.records', 'export')" index="/inspection/reports">点检报表</el-menu-item>
+          <el-menu-item v-if="can('inspection.reports', 'view')" index="/inspection/reports">点检报表</el-menu-item>
         </el-sub-menu>
 
         <el-sub-menu v-if="can('project.projects', 'view')" index="project">
@@ -158,14 +169,34 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
+import { insTodoCount } from '@/api/inspection'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+/** 点检菜单角标：我的待办 / 未关闭异常单（无点检权限不请求） */
+const insBadge = reactive({ todo: 0, timeout: 0, issue: 0 })
+async function loadInsBadge() {
+  if (!userStore.hasPerm('inspection', 'view')) return
+  try {
+    const r = await insTodoCount()
+    insBadge.todo = Number(r?.todo || 0)
+    insBadge.timeout = Number(r?.timeout || 0)
+    insBadge.issue = Number(r?.issue || 0)
+  } catch (e) {
+    /* 角标失败不打扰页面 */
+  }
+}
+onMounted(loadInsBadge)
+// 进入/离开点检相关页时顺手刷新，不用轮询
+watch(() => route.path, (p, from) => {
+  if (p.startsWith('/inspection') || (from || '').startsWith('/inspection')) loadInsBadge()
+})
 
 const plannedModules = []
 
@@ -292,6 +323,24 @@ async function onLogout() {
 .planned-tag {
   margin-left: auto;
   transform: scale(0.82);
+}
+
+/* 菜单待办角标：默认灰蓝，有超时转红 */
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #c8d1de;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+.nav-badge.alert {
+  background: #f56c6c;
+  color: #fff;
 }
 
 .header {

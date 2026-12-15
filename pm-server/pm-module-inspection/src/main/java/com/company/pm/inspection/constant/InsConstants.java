@@ -24,6 +24,7 @@ public final class InsConstants {
 
     /** 子模块权限码：与 PermissionCatalog 的登记一一对应，注解用这些而不是 MODULE */
     public static final String SUB_GROUPS = MODULE + ".groups";
+    public static final String SUB_ISSUES = MODULE + ".issues";
     public static final String SUB_ITEMS = MODULE + ".items";
     public static final String SUB_JOBS = MODULE + ".jobs";
     public static final String SUB_MOBILE = MODULE + ".mobile";
@@ -31,6 +32,7 @@ public final class InsConstants {
     public static final String SUB_PLANS = MODULE + ".plans";
     public static final String SUB_QR = MODULE + ".qr";
     public static final String SUB_RECORDS = MODULE + ".records";
+    public static final String SUB_REPORTS = MODULE + ".reports";
     public static final String SUB_TASKS = MODULE + ".tasks";
     public static final String SUB_TEMPLATES = MODULE + ".templates";
 
@@ -274,6 +276,34 @@ public final class InsConstants {
      */
     public static final Map<String, Map<String, String>> ISSUE_TRANSITIONS = new LinkedHashMap<>();
 
+    /** 异常动作中文名（日志时间轴与审计用）。CREATE 只写日志、不在流转表里 */
+    public static final String ISSUE_ACT_CREATE = "CREATE";
+    public static final String ISSUE_ACT_ACK = "ACK";
+    public static final String ISSUE_ACT_START = "START";
+    public static final String ISSUE_ACT_RESOLVE = "RESOLVE";
+    public static final String ISSUE_ACT_CLOSE = "CLOSE";
+    public static final String ISSUE_ACT_REJECT = "REJECT";
+    public static final String ISSUE_ACT_CANCEL = "CANCEL";
+
+    public static final Map<String, String> ISSUE_ACTIONS = new LinkedHashMap<>();
+
+    static {
+        ISSUE_ACTIONS.put(ISSUE_ACT_CREATE, "建单");
+        ISSUE_ACTIONS.put(ISSUE_ACT_ACK, "受理");
+        ISSUE_ACTIONS.put(ISSUE_ACT_START, "开始处理");
+        ISSUE_ACTIONS.put(ISSUE_ACT_RESOLVE, "处理完成");
+        ISSUE_ACTIONS.put(ISSUE_ACT_CLOSE, "关闭");
+        ISSUE_ACTIONS.put(ISSUE_ACT_REJECT, "退回重做");
+        ISSUE_ACTIONS.put(ISSUE_ACT_CANCEL, "取消");
+    }
+
+    /** 升级作业打标时写的日志动作（P1 才发通知，这里只留痕） */
+    public static final String ISSUE_ACT_ESCALATE = "ESCALATE";
+
+    static {
+        ISSUE_ACTIONS.put(ISSUE_ACT_ESCALATE, "超期升级");
+    }
+
     static {
         // 受理：OPEN → ACK
         ISSUE_TRANSITIONS.put("ACK", Map.of(ISSUE_OPEN, ISSUE_ACK));
@@ -448,6 +478,10 @@ public final class InsConstants {
 
     public static String issueSourceLabel(String code) {
         return label(ISSUE_SOURCES, code);
+    }
+
+    public static String issueActionLabel(String code) {
+        return label(ISSUE_ACTIONS, code);
     }
 
     public static String levelLabel(String code) {

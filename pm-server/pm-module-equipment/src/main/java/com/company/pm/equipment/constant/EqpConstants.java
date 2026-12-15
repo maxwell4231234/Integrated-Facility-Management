@@ -75,6 +75,9 @@ public final class EqpConstants {
 
     public static final Map<String, String> LOG_TYPES = new LinkedHashMap<>();
 
+    /** 点检记录提交后写的履历类型（inspection 模块写；不加进这里设备详情会显示成孤儿码） */
+    public static final String LOG_CHECK = "CHECK";
+
     static {
         LOG_TYPES.put("CREATE", "建档");
         LOG_TYPES.put("UPDATE", "修改");
@@ -82,6 +85,7 @@ public final class EqpConstants {
         LOG_TYPES.put("MOVE", "位置调拨");
         LOG_TYPES.put("REPAIR", "维修");
         LOG_TYPES.put("SCRAP", "报废");
+        LOG_TYPES.put(LOG_CHECK, "点检");
     }
 
     // ---------------------------------------------------------------- 附件类型
