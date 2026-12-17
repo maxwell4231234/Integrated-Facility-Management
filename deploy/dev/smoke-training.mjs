@@ -44,6 +44,22 @@ ok('登录获取 token', !!TOKEN)
 const mv = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
 ok('管理密码验证', mv.code === 0)
 
+// 清理隔离年度内的计划（含实施记录）：脚本末尾清、脚本开头也清一遍，
+// 否则上一轮中途失败（如上传被拒直接抛错）留下的计划会污染本轮的总数/筛选绝对断言。
+async function cleanYear() {
+  const leftover = (await api('GET', `/training/plans?year=${year}&page=1&size=100`)).data?.list || []
+  let n = 0
+  for (const p0 of leftover) {
+    const recs = (await api('GET', `/training/plans/${p0.id}/records`)).data || []
+    for (const r of recs) await api('DELETE', `/training/records/${r.id}`)
+    const d0 = await api('DELETE', `/training/plans/${p0.id}`)
+    if (d0.code === 0) n++
+  }
+  return n
+}
+const preCleaned = await cleanYear()
+if (preCleaned) console.log(`预清 ${year} 年残留计划 ${preCleaned} 个`)
+
 const meta = await api('GET', '/training/meta')
 ok('字典 meta：3 种形式 / 3 种状态 / 4 类材料',
   meta.data.forms.length === 3 && meta.data.statuses.length === 3 && meta.data.attachKinds.length === 4,
@@ -172,15 +188,19 @@ const pubAfterClose = await api('POST', `/training/plans/${planId}/publish`)
 ok('已关闭 → 拒绝再发布', pubAfterClose.code !== 0, pubAfterClose.message)
 
 // ---------- 附件 ----------
+// 上传策略 training/plan|record 允许 图片/Office/PDF 不含 txt；用扫描件常用的 .tif：
+// 既在策略白名单内，又不在「可直接内联预览」的图片/Office/PDF 之列，才能验证预览 415。
+const TIFF = Buffer.from([0x49, 0x49, 0x2A, 0x00])
+const tif = (text) => Buffer.concat([TIFF, Buffer.from(text)])
 const fd = new FormData()
-fd.append('files', new Blob([Buffer.from('课件正文：灭火器分类')], { type: 'text/plain' }), '培训课件.txt')
+fd.append('files', new Blob([tif('课件正文：灭火器分类')], { type: 'image/tiff' }), '培训课件.tif')
 const up = await api('POST', `/training/attachments?ownerType=PLAN&ownerId=${planId}&kind=material`, fd)
 const attId = up.data?.[0]?.id
 ok('上传计划课件（小文件显示字节数）', up.code === 0 && !!attId && /^\d+ B$/.test(up.data?.[0]?.sizeLabel || ''),
   `sizeLabel=${up.data?.[0]?.sizeLabel}`)
 
 const fd2 = new FormData()
-fd2.append('files', new Blob([Buffer.from('签到表内容')], { type: 'text/plain' }), '签到表.txt')
+fd2.append('files', new Blob([tif('签到表内容')], { type: 'image/tiff' }), '签到表.tif')
 const upRec = await api('POST', `/training/attachments?ownerType=RECORD&ownerId=${recId}&kind=sign`, fd2)
 ok('上传记录签到表（记录级材料）', upRec.code === 0 && upRec.data.length === 1)
 
@@ -250,14 +270,7 @@ ok('模板示例行未落库（计划数仍为 1）', num((await api('GET', `/tr
 // ---------- 审计 ----------
 // ---------- 清理：把隔离年度内的计划（含实施记录）全部删掉，保证脚本可重复执行 ----------
 // 有实施记录的计划不能直接删，先删记录再删计划；清理不成功下一轮会在「总数」类断言上报错。
-const leftover = (await api('GET', `/training/plans?year=${year}&page=1&size=100`)).data?.list || []
-let cleanedPlans = 0
-for (const p0 of leftover) {
-  const recs = (await api('GET', `/training/plans/${p0.id}/records`)).data || []
-  for (const r of recs) await api('DELETE', `/training/records/${r.id}`)
-  const d0 = await api('DELETE', `/training/plans/${p0.id}`)
-  if (d0.code === 0) cleanedPlans++
-}
+const cleanedPlans = await cleanYear()
 console.log(`清理 ${year} 年测试计划 ${cleanedPlans} 个`)
 
 const audit = await api('GET', '/system/audit-logs?page=1&size=100')

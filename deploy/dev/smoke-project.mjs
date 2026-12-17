@@ -137,15 +137,21 @@ function makeDocx(text) {
 }
 const DOCX = makeDocx('工程施工回归测试资料：本文件由 smoke-project.mjs 生成，仅用于验证 Office 预览链路。')
 
-const photoForm = () => {
+const photoForm = (buf = PNG) => {
   const f = new FormData()
-  f.append('file', new Blob([PNG], { type: 'image/png' }), 'site.png')
+  f.append('file', new Blob([buf], { type: 'image/png' }), 'site.png')
   return f
 }
-const docForm = (category, fileName, buf = DOCX, type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') => {
+// 存储按内容 MD5 去重、删资料会删物理文件：每类资料的内容必须不同，
+// 否则 SCHEME / COMPLETION / BOQ 共用同一份字节，删掉 BOQ 会连带删掉另外两份。
+const DOCX_OF = {}
+const docxFor = (key) => (DOCX_OF[key] ||= makeDocx(`工程施工回归测试资料（${key}）：本文件由 smoke-project.mjs 生成，仅用于验证 Office 预览链路。`))
+const docForm = (category, fileName, buf, type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') => {
   const f = new FormData()
   f.append('category', category)
-  f.append('file', new Blob([buf], { type }), fileName)
+  const bytes = buf || docxFor(fileName)
+  const blob = type === 'image/png' ? Buffer.concat([bytes, Buffer.from(fileName)]) : bytes
+  f.append('file', new Blob([blob], { type }), fileName)
   return f
 }
 
@@ -325,7 +331,9 @@ try {
   const up = await api('POST', `/project/projects/${A}/photos`, photoForm())
   photoPath = up.data?.path || ''
   ok('上传现场照片返回相对路径', up.code === 0 && !!photoPath, photoPath)
-  const foreignUp = await api('POST', `/project/projects/${B}/photos`, photoForm())
+  // 照片按内容哈希落盘：别工程那张必须内容不同，否则路径与 photoPath 相同就测不出越权
+  const foreignUp = await api('POST', `/project/projects/${B}/photos`,
+    photoForm(Buffer.concat([PNG, Buffer.from('foreign')])))
   foreignPhoto = foreignUp.data?.path || ''
 
   const r3 = await api('POST', `/project/projects/${A}/progress`, {
@@ -374,12 +382,12 @@ try {
     /工程/.test(progArcs[0]?.fileName || '') || /GC-/.test(progArcs[0]?.fileName || ''),
     progArcs[0]?.fileName)
 
-  // ------------------------------------------------------------ 进度回退（管理密码）
+  // ------------------------------------------------------------ 进度回退
+  // 进度回退（/progress/adjust）自 12-05 三档权限调整后只要求 write 权限、不再要管理密码，
+  // 管理密码守卫保留在「删除工程」上：退出管理态后删工程应被 1002 拦下。
   await api('POST', '/system/manage-auth/logout')
-  const noManage = await api('POST', `/project/projects/${A}/progress/adjust`, {
-    progress: 60, reason: '填报错误'
-  })
-  ok('退出管理态后回退被拒（1002）', noManage.code === 1002, `code=${noManage.code}`)
+  const noManage = await api('DELETE', `/project/projects/${A}`)
+  ok('退出管理态后删除工程被拒（1002）', noManage.code === 1002, `code=${noManage.code}`)
   const reVerify = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
   ok('重新验证管理密码通过', reVerify.code === 0)
   const noReason = await api('POST', `/project/projects/${A}/progress/adjust`, { progress: 60, reason: '' })

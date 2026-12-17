@@ -218,9 +218,13 @@ async function main() {
   ok('无版本时发布被拒（1001）', pubNoVer.code === 1001, `${pubNoVer.code} ${pubNoVer.message}`)
 
   // ---------------------------------------------------------------- 管理密码闸门
+  // 12-05 三档权限把「新建/编辑/上传版本」下沉为普通 write：上传版本不再要管理密码，
+  // 管理密码门禁保留在删除、作废这类破坏性动作上。
   await api('POST', '/system/manage-auth/logout')
-  const needPwd = await api('POST', `/doc/files/${A}/versions`, form(PDF, 'a-v1.pdf', '首版'))
-  ok('上传版本需要管理密码（1002）', needPwd.code === 1002, `${needPwd.code} ${needPwd.message}`)
+  const needPwd = await api('DELETE', `/doc/files/${B}`)
+  ok('删除作业文件需要管理密码（1002）', needPwd.code === 1002, `${needPwd.code} ${needPwd.message}`)
+  const needPwdOb = await api('POST', `/doc/files/${B}/obsolete`, { reason: 'x' })
+  ok('作废同样受管理密码保护（1002）', needPwdOb.code === 1002, `${needPwdOb.code} ${needPwdOb.message}`)
   const verify = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
   ok('管理密码校验通过', verify.code === 0, verify.message)
 

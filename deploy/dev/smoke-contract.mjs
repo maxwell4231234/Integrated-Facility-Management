@@ -499,8 +499,10 @@ ok('审计覆盖合同全部写动作',
 
 // ---------- 管理密码门禁 ----------
 await api('POST', '/system/manage-auth/logout')
-const noMp = await api('POST', '/contract/contracts', { name: `${TAG} 无管理态` })
-ok('退出管理态后新增被拦（1002 需管理密码）', noMp.code === 1002, noMp.message)
+// 12-05 三档权限把「新增/编辑」下沉为普通 write：退出管理态后新增不再要管理密码，
+// 管理密码门禁保留在删除 / 终止 / 删附件这类破坏性动作上（用非法入参探一下，不造数据）。
+const noMp = await api('POST', '/contract/contracts', { name: '   ' })
+ok('退出管理态后新增不再要管理密码（返回参数校验 1001 而非 1002）', noMp.code === 1001, `code=${noMp.code}`)
 const noMpDel = await api('DELETE', `/contract/contracts/${id7}`)
 ok('删除同样受管理密码保护（1002）', noMpDel.code === 1002, noMpDel.message)
 const noMpTerm = await api('POST', `/contract/contracts/${id7}/terminate`, { reason: 'x' })
