@@ -39,6 +39,8 @@ public class ImportPreviewVo {
         private String codeLabel;
         private String cycle;
         private String cycleLabel;
+        /** 冲突类型：CYCLE_MONTH 周期与落月不一致 / DUPLICATE_IN_FILE 文件内重名 */
+        private String reason;
         private String msg;
     }
 
@@ -59,5 +61,7 @@ public class ImportPreviewVo {
         private Integer workCount;
         private Boolean exists;
         private Boolean hasConflict;
+        /** 文件内重名行（同名第 2 行起）；严格模式提交时整行跳过 */
+        private Boolean duplicate;
     }
 }

@@ -106,7 +106,7 @@ public class WorkController {
     }
 
     @PostMapping("/{id}/undo")
-    @RequirePermission(module = MntConstants.SUB_WORKS, action = "delete")
+    @RequirePermission(module = MntConstants.SUB_WORKS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "undo", target = "mnt_work")
     public R<Void> undo(@PathVariable Long id) {
         workService.undo(id);

@@ -94,7 +94,7 @@ public class ItemController {
     @RequirePermission(module = MntConstants.SUB_ITEMS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "toggle", target = "mnt_item")
     public R<Map<String, Object>> toggle(@PathVariable Long id) {
-        return R.ok(Map.of("active", itemService.toggle(id)));
+        return R.ok(itemService.toggle(id));
     }
 
     /** 排程预览：改周期/起始月/基准日时先算给用户看，不落库 */

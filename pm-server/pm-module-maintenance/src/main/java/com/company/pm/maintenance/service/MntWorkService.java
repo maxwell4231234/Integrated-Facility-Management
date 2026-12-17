@@ -651,10 +651,21 @@ public class MntWorkService {
         return map;
     }
 
-    /** 单格改周期 */
+    /**
+     * 单格改周期。
+     *
+     * <p>空 code / 空 codes 表示清空该月排程：清空属破坏性动作，必须走 {@code /schedule/cell/clear}（带管理密码），
+     * 这里直接拒绝，避免绕过管理密码。
+     */
     @Transactional
-    public int updateCell(Integer year, Long itemId, Integer month, String code,
-                          List<String> codes, Boolean syncItemCycle) {
+    public MntScheduleService.SlotWriteResult updateCell(Integer year, Long itemId, Integer month, String code,
+                                                         List<String> codes, Boolean syncItemCycle) {
+        if (year == null || itemId == null || month == null) {
+            throw BizException.param("年度、项目、月份不能为空");
+        }
+        if (month < 1 || month > 12) {
+            throw BizException.param("月份不合法：" + month);
+        }
         MntItem item = itemMapper.selectById(itemId);
         if (item == null) {
             throw BizException.notFound("维保项目不存在或已删除");
@@ -673,19 +684,42 @@ public class MntWorkService {
                 }
             }
         }
+        if (combo.size() < 2 && !StringUtils.hasText(code)) {
+            throw BizException.param("清空该月排程请使用清空格接口（需要管理密码）");
+        }
         AuditContext.setTargetId(itemId);
         AuditContext.setBefore("{\"year\":" + year + ",\"month\":" + month + "}");
-        int n;
+        MntScheduleService.SlotWriteResult res;
         if (combo.size() >= 2) {
-            n = scheduleService.syncCellCodes(itemId, year, month, combo, item.getAnchorDay());
+            res = scheduleService.syncCellCodes(itemId, year, month, combo, item.getAnchorDay());
         } else {
-            n = scheduleService.syncCell(itemId, year, month, code == null ? "" : code, item.getAnchorDay());
+            res = scheduleService.syncCell(itemId, year, month, code, item.getAnchorDay());
         }
         // 组合排程不改项目周期（一格两种频次，改项目周期会打架）
         if (Boolean.TRUE.equals(syncItemCycle) && StringUtils.hasText(code) && combo.size() < 2) {
             item.setCycle(code);
             itemMapper.updateById(item);
         }
-        return n;
+        return res;
+    }
+
+    /**
+     * 清空某月排程（管理密码保护入口）：只清空白未开始的 PENDING，DONE 与已登记作业保留并计入 kept。
+     */
+    @Transactional
+    public MntScheduleService.SlotWriteResult clearCell(Integer year, Long itemId, Integer month) {
+        if (year == null || itemId == null || month == null) {
+            throw BizException.param("年度、项目、月份不能为空");
+        }
+        if (month < 1 || month > 12) {
+            throw BizException.param("月份不合法：" + month);
+        }
+        MntItem item = itemMapper.selectById(itemId);
+        if (item == null) {
+            throw BizException.notFound("维保项目不存在或已删除");
+        }
+        AuditContext.setTargetId(itemId);
+        AuditContext.setBefore("{\"year\":" + year + ",\"month\":" + month + "}");
+        return scheduleService.syncCell(itemId, year, month, "", item.getAnchorDay());
     }
 }

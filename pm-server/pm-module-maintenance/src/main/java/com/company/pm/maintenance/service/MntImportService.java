@@ -7,11 +7,8 @@ import com.company.pm.maintenance.constant.MntConstants;
 import com.company.pm.maintenance.dto.request.ImportCommitRequest;
 import com.company.pm.maintenance.dto.vo.ImportPreviewVo;
 import com.company.pm.maintenance.entity.MntItem;
-import com.company.pm.maintenance.entity.MntWork;
 import com.company.pm.maintenance.excel.SheetReader;
 import com.company.pm.maintenance.mapper.MntItemMapper;
-import com.company.pm.maintenance.mapper.MntWorkAttachMapper;
-import com.company.pm.maintenance.mapper.MntWorkMapper;
 import lombok.Data;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,18 +52,13 @@ public class MntImportService {
     private static final long TOKEN_TTL_MS = 30 * 60 * 1000L;
 
     private final MntItemMapper itemMapper;
-    private final MntWorkMapper workMapper;
-    private final MntWorkAttachMapper attachMapper;
     private final MntScheduleService scheduleService;
 
     /** 预览结果暂存：token → 解析结果，30 分钟过期，仅发起人可用 */
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
-    public MntImportService(MntItemMapper itemMapper, MntWorkMapper workMapper,
-                            MntWorkAttachMapper attachMapper, MntScheduleService scheduleService) {
+    public MntImportService(MntItemMapper itemMapper, MntScheduleService scheduleService) {
         this.itemMapper = itemMapper;
-        this.workMapper = workMapper;
-        this.attachMapper = attachMapper;
         this.scheduleService = scheduleService;
     }
 
@@ -95,6 +87,8 @@ public class MntImportService {
         private List<ParsedRow> items = new ArrayList<>();
         private List<String> warnings = new ArrayList<>();
         private List<ImportPreviewVo.Conflict> conflicts = new ArrayList<>();
+        /** 文件内重名：同名第 2 行起的行号（严格模式下整行跳过） */
+        private Set<Integer> duplicateRows = new LinkedHashSet<>();
     }
 
     private static class Cached {
@@ -127,6 +121,7 @@ public class MntImportService {
         int conflictCells = 0;
         List<ImportPreviewVo.Row> rows = new ArrayList<>();
         for (ParsedRow p : parsed.getItems()) {
+            boolean dup = parsed.getDuplicateRows().contains(p.getRowNo());
             ImportPreviewVo.Row r = new ImportPreviewVo.Row();
             r.setRow(p.getRowNo());
             r.setName(p.getName());
@@ -140,7 +135,8 @@ public class MntImportService {
             r.setOwner(p.getOwner());
             r.setMonths(p.getMonths());
             r.setExists(existing.contains(p.getName()));
-            r.setHasConflict(false);
+            r.setDuplicate(dup);
+            r.setHasConflict(dup);
 
             int n = 0;
             for (Map.Entry<Integer, String> e : p.getMonths().entrySet()) {
@@ -153,7 +149,7 @@ public class MntImportService {
             }
             r.setWorkCount(n);
             workCount += n;
-            if (p.getMonths().isEmpty()) {
+            if (p.getMonths().isEmpty() && !dup) {
                 vo.getNoSchedule().add(p.getName());
             }
             rows.add(r);
@@ -192,25 +188,24 @@ public class MntImportService {
         Parsed parsed = c.parsed;
         int year = req.getYear();
         boolean strict = req.getStrict() == null || req.getStrict();
-        boolean clearYear = req.getClearYear() == null || req.getClearYear();
+        // 默认 false：清年属破坏性动作，必须显式传 true（且只清空白未完成作业，见 D-A / D-D 口径）
+        boolean clearYear = Boolean.TRUE.equals(req.getClearYear());
 
         Set<String> skip = strict
                 ? parsed.getConflicts().stream().map(x -> x.getRow() + "#" + x.getMonth())
                 .collect(Collectors.toCollection(HashSet::new))
                 : Set.of();
+        Set<Integer> duplicateRows = parsed.getDuplicateRows();
 
         AuditContext.setBefore("{\"year\":" + year + ",\"clearYear\":" + clearYear + "}");
         AuditContext.setTargetId((long) year);
 
+        int clearedN = 0;
+        int keptN = 0;
         if (clearYear) {
-            List<MntWork> all = workMapper.selectList(new LambdaQueryWrapper<MntWork>().eq(MntWork::getYear, year));
-            if (!all.isEmpty()) {
-                List<Long> ids = all.stream().map(MntWork::getId).collect(Collectors.toList());
-                for (int i = 0; i < ids.size(); i += 500) {
-                    attachMapper.hardDeleteByWorkIds(ids.subList(i, Math.min(i + 500, ids.size())));
-                    workMapper.hardDeleteByIds(ids.subList(i, Math.min(i + 500, ids.size())));
-                }
-            }
+            MntScheduleService.SlotWriteResult cleared = scheduleService.clearYearDisposable(year);
+            clearedN = cleared.getDropped();
+            keptN = cleared.getKept();
         }
 
         Map<String, Long> existing = new HashMap<>();
@@ -223,6 +218,11 @@ public class MntImportService {
         int nWork = 0;
         int skipped = 0;
         for (ParsedRow p : parsed.getItems()) {
+            if (strict && duplicateRows.contains(p.getRowNo())) {
+                // 文件内重名：整行跳过，不覆盖第一行（非严格模式才按原逻辑覆盖）
+                skipped += Math.max(1, p.getMonths().size());
+                continue;
+            }
             Long itemId = existing.get(p.getName());
             int startMonth = p.getMonths().isEmpty() ? 1
                     : p.getMonths().keySet().stream().min(Comparator.naturalOrder()).orElse(1);
@@ -262,8 +262,10 @@ public class MntImportService {
                     skipped++;
                     continue;
                 }
-                nWork += scheduleService.syncCell(itemId, year, e.getKey(), e.getValue(),
-                        MntConstants.DEFAULT_ANCHOR);
+                MntScheduleService.SlotWriteResult res = scheduleService.syncCell(itemId, year, e.getKey(),
+                        e.getValue(), MntConstants.DEFAULT_ANCHOR);
+                nWork += res.getWorks();
+                keptN += res.getKept();
             }
         }
 
@@ -273,11 +275,13 @@ public class MntImportService {
         stats.put("newItems", nNew);
         stats.put("updateItems", nUpd);
         stats.put("works", nWork);
+        stats.put("cleared", clearedN);
+        stats.put("kept", keptN);
         stats.put("skipped", skipped);
         stats.put("conflicts", parsed.getConflicts().size());
         stats.put("year", year);
-        log.info("维保计划导入 year={} 新增 {} / 更新 {} / 作业 {} / 跳过 {}",
-                year, nNew, nUpd, nWork, skipped);
+        log.info("维保计划导入 year={} 新增 {} / 更新 {} / 作业 {} / 清理空白 {} / 保留 {} / 跳过 {}",
+                year, nNew, nUpd, nWork, clearedN, keptN, skipped);
         return stats;
     }
 
@@ -382,14 +386,65 @@ public class MntImportService {
         if (parsed.getItems().isEmpty()) {
             throw BizException.param("表头下方没有读到任何维保项目");
         }
+        Set<String> seenNames = new HashSet<>();
+        Set<Integer> dupRows = new LinkedHashSet<>();
+        for (ParsedRow p : parsed.getItems()) {
+            if (!seenNames.add(p.getName())) {
+                dupRows.add(p.getRowNo());
+            }
+        }
+        parsed.setDuplicateRows(dupRows);
         parsed.setConflicts(auditConflicts(parsed.getItems()));
         return parsed;
     }
 
-    /** 找「周期说季度却排了 2 月」这类源表脏数据 */
+    /** 找「周期说季度却排了 2 月」这类源表脏数据 + 文件内重名行 */
     public List<ImportPreviewVo.Conflict> auditConflicts(List<ParsedRow> items) {
         List<ImportPreviewVo.Conflict> out = new ArrayList<>();
+
+        // ① 文件内重名：同名第 2 行起标冲突（预览提示；严格模式提交时整行跳过）
+        Map<String, Integer> firstRowByName = new HashMap<>();
+        Set<Integer> dupRowNos = new HashSet<>();
         for (ParsedRow p : items) {
+            Integer first = firstRowByName.putIfAbsent(p.getName(), p.getRowNo());
+            if (first == null) {
+                continue;
+            }
+            dupRowNos.add(p.getRowNo());
+            if (p.getMonths().isEmpty()) {
+                ImportPreviewVo.Conflict c = new ImportPreviewVo.Conflict();
+                c.setRow(p.getRowNo());
+                c.setName(p.getName());
+                c.setCycle(p.getCycle());
+                c.setCycleLabel(MntConstants.cycleLabel(p.getCycle()));
+                c.setReason("DUPLICATE_IN_FILE");
+                c.setMsg("第 " + p.getRowNo() + " 行「" + p.getName() + "」与第 " + first
+                        + " 行重名，严格模式下跳过整行");
+                out.add(c);
+            } else {
+                for (Map.Entry<Integer, String> e : p.getMonths().entrySet()) {
+                    String code = e.getValue();
+                    ImportPreviewVo.Conflict c = new ImportPreviewVo.Conflict();
+                    c.setRow(p.getRowNo());
+                    c.setName(p.getName());
+                    c.setMonth(e.getKey());
+                    c.setCode(code);
+                    c.setCodeLabel(MntConstants.cycleLabel(code));
+                    c.setCycle(p.getCycle());
+                    c.setCycleLabel(MntConstants.cycleLabel(p.getCycle()));
+                    c.setReason("DUPLICATE_IN_FILE");
+                    c.setMsg("第 " + p.getRowNo() + " 行「" + p.getName() + "」与第 " + first
+                            + " 行重名，严格模式下跳过该行（含 " + e.getKey() + " 月）");
+                    out.add(c);
+                }
+            }
+        }
+
+        // ② 周期与落月不一致
+        for (ParsedRow p : items) {
+            if (dupRowNos.contains(p.getRowNo())) {
+                continue;
+            }
             String cycle = p.getCycle();
             if (!(MntConstants.CYCLE_QUARTER.equals(cycle)
                     || MntConstants.CYCLE_HALF_YEAR.equals(cycle)
@@ -415,6 +470,7 @@ public class MntImportService {
                     c.setCodeLabel(MntConstants.cycleLabel(code));
                     c.setCycle(cycle);
                     c.setCycleLabel(MntConstants.cycleLabel(cycle));
+                    c.setReason("CYCLE_MONTH");
                     c.setMsg("第 " + p.getRowNo() + " 行「" + p.getName() + "」" + e.getKey()
                             + " 月标为「" + MntConstants.cycleLabel(code) + "」，但该项目周期是「"
                             + MntConstants.cycleLabel(cycle) + "」，实际作业月为 "

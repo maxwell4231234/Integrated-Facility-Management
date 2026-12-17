@@ -35,6 +35,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -195,26 +196,38 @@ public class MntItemService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(item), LocalDate.now().getYear()).get(0), 4000));
         AuditContext.setTargetId(id);
 
-        // 无完成记录，排程一并清掉，避免留下孤儿作业
+        // 无完成记录，排程一并清掉，避免留下孤儿作业；附件行由统一封装先删（不留孤儿附件）
         List<MntWork> works = workMapper.selectList(new LambdaQueryWrapper<MntWork>().eq(MntWork::getItemId, id));
         if (!works.isEmpty()) {
             List<Long> ids = works.stream().map(MntWork::getId).collect(Collectors.toList());
-            for (int i = 0; i < ids.size(); i += 500) {
-                List<Long> batch = ids.subList(i, Math.min(i + 500, ids.size()));
-                workMapper.hardDeleteByIds(batch);
-            }
+            scheduleService.deleteWorksPhysically(ids);
         }
         itemMapper.deleteById(id);
     }
 
+    /**
+     * 启用 / 停用项目。停用时顺手清掉该年「尚未开始登记」的空白未完成作业
+     * （DONE 与已登记痕迹的 PENDING 保留）；启用不自动排程，由页面引导点一键排程。
+     *
+     * @return active + clearedWorks（本次清掉的空白作业数）+ keptWorks（保留的已登记/已完成作业数）
+     */
     @Transactional
-    public int toggle(Long id) {
+    public Map<String, Object> toggle(Long id) {
         MntItem item = getEntity(id);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(item), LocalDate.now().getYear()).get(0), 4000));
         AuditContext.setTargetId(id);
         item.setActive(item.getActive() != null && item.getActive() == 1 ? 0 : 1);
         itemMapper.updateById(item);
-        return item.getActive();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("active", item.getActive());
+        if (item.getActive() == 0) {
+            MntScheduleService.SlotWriteResult cleared =
+                    scheduleService.clearPending(id, LocalDate.now().getYear());
+            out.put("clearedWorks", cleared.getDropped());
+            out.put("keptWorks", cleared.getKept());
+        }
+        return out;
     }
 
     public SchedulePreviewVo preview(Integer year, String cycle, Integer startMonth, Integer anchorDay) {
@@ -275,7 +288,7 @@ public class MntItemService {
         return scheduleService.writeDates(id, y,
                 MntConstants.isCycle(cycle) ? cycle : item.getCycle(),
                 startMonth == null ? item.getStartMonth() : startMonth,
-                anchorDay == null ? item.getAnchorDay() : anchorDay);
+                anchorDay == null ? item.getAnchorDay() : anchorDay).getWorks();
     }
 
     // ---------------------------------------------------------------- 导出 / 模板

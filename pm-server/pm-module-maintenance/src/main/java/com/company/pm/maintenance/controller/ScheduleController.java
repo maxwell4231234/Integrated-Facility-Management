@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -54,20 +55,40 @@ public class ScheduleController {
         return R.ok(workService.matrix(year, system, mode, active, keyword));
     }
 
-    /** 点格改周期：code 传空即该月不排 */
+    /** 点格改周期（不能用来清空格：清空走 /cell/clear，需管理密码） */
     @PostMapping("/cell")
     @RequirePermission(module = MntConstants.SUB_SCHEDULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update_cell", target = "mnt_work")
     public R<Map<String, Object>> updateCell(@Valid @RequestBody CellUpdateRequest req) {
-        int n = workService.updateCell(req.getYear(), req.getItemId(), req.getMonth(),
+        MntScheduleService.SlotWriteResult res = workService.updateCell(req.getYear(), req.getItemId(), req.getMonth(),
                 req.getCode(), req.getCodes(), req.getSyncItemCycle());
-        return R.ok(Map.of("works", n, "month", req.getMonth()));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("works", res.getWorks());
+        out.put("kept", res.getKept());
+        out.put("dropped", res.getDropped());
+        out.put("month", req.getMonth());
+        return R.ok(out);
+    }
+
+    /** 清空某月排程：只清空白未开始的 PENDING，DONE 与已登记作业保留；需管理密码 */
+    @PostMapping("/cell/clear")
+    @RequireManagePassword
+    @RequirePermission(module = MntConstants.SUB_SCHEDULE, action = "write")
+    @AuditLog(module = MntConstants.MODULE, action = "clear_cell", target = "mnt_work")
+    public R<Map<String, Object>> clearCell(@Valid @RequestBody CellUpdateRequest req) {
+        MntScheduleService.SlotWriteResult res = workService.clearCell(req.getYear(), req.getItemId(), req.getMonth());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("works", 0);
+        out.put("kept", res.getKept());
+        out.put("dropped", res.getDropped());
+        out.put("month", req.getMonth());
+        return R.ok(out);
     }
 
     /** 一键重算排程：不传 itemIds 表示全部启用项目 */
     @PostMapping("/auto")
     @RequireManagePassword
-    @RequirePermission(module = MntConstants.SUB_SCHEDULE, action = "delete")
+    @RequirePermission(module = MntConstants.SUB_SCHEDULE, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "auto_schedule", target = "mnt_work")
     public R<Map<String, Object>> auto(@Valid @RequestBody AutoScheduleRequest req) {
         List<MntItem> items;
@@ -96,7 +117,7 @@ public class ScheduleController {
         int total = 0;
         for (MntItem it : items) {
             total += scheduleService.writeDates(it.getId(), req.getYear(), it.getCycle(),
-                    it.getStartMonth(), it.getAnchorDay());
+                    it.getStartMonth(), it.getAnchorDay()).getWorks();
         }
         return R.ok(Map.of("items", items.size(), "works", total, "year", req.getYear()));
     }

@@ -31,6 +31,8 @@ export const importCommit = (data) => request.post('/maintenance/items/import/co
 // ---------- 年度矩阵 ----------
 export const matrix = (params) => request.get('/maintenance/schedule/matrix', { params })
 export const updateCell = (data) => request.post('/maintenance/schedule/cell', data)
+/** 清空某月排程：只清空白未开始作业，已完成/已登记保留；需管理密码（前端会自动弹管理密码框） */
+export const clearCell = (data) => request.post('/maintenance/schedule/cell/clear', data)
 export const autoSchedule = (data) => request.post('/maintenance/schedule/auto', data)
 
 // ---------- 月度维保计划 / 作业 ----------

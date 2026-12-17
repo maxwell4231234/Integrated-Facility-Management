@@ -11,7 +11,7 @@
         <el-button :icon="Document" @click="openReport">维保报告</el-button>
         <el-button v-if="canWrite && work.status !== 'DONE'" type="success" @click="onComplete">标记完成</el-button>
         <el-button v-if="canWrite && work.status !== 'DONE'" type="warning" @click="onDelay">标记延期</el-button>
-        <el-button v-if="canDelete && work.status === 'DONE'" type="info" @click="onUndo">撤销完成</el-button>
+        <el-button v-if="canWrite && work.status === 'DONE'" type="info" @click="onUndo">撤销完成</el-button>
         <el-button v-if="canWrite" type="primary" :loading="saving" @click="save">保存登记</el-button>
       </div>
     </div>

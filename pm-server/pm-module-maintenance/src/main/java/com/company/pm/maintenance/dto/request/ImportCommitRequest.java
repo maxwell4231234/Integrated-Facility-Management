@@ -15,6 +15,6 @@ public class ImportCommitRequest {
     /** 严格模式：周期与落月不一致的格子直接跳过（默认开启） */
     private Boolean strict = Boolean.TRUE;
 
-    /** 提交前清空该年度全部排程，源表里已删除的项目不会残留（默认开启） */
-    private Boolean clearYear = Boolean.TRUE;
+    /** 提交前是否清理该年度空白未完成作业（默认关闭；只清空白 PENDING，已完成/已登记作业保留） */
+    private Boolean clearYear = Boolean.FALSE;
 }

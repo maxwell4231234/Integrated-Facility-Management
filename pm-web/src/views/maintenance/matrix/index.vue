@@ -18,7 +18,7 @@
         <el-input v-model="query.keyword" placeholder="项目名称 / 内容" clearable style="width: 180px"
                   @keyup.enter="load" @clear="load" />
         <el-button :icon="Search" @click="load">查询</el-button>
-        <el-button v-if="canDelete" :icon="Refresh" @click="onAuto">重算排程</el-button>
+        <el-button v-if="canWrite" :icon="Refresh" @click="onAuto">重算排程</el-button>
         <el-button v-if="canImport" @click="importVisible = true">Excel 导入</el-button>
         <el-button v-if="canExport" @click="onExport">导出</el-button>
       </div>
@@ -172,7 +172,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
-import { autoSchedule, itemExport, matrix, updateCell } from '@/api/maintenance'
+import { autoSchedule, clearCell, itemExport, matrix, updateCell } from '@/api/maintenance'
 import { useMaintMetaStore } from '@/store/meta'
 import { useUserStore } from '@/store/user'
 import ImportWizard from '@/components/ImportWizard.vue'
@@ -198,7 +198,6 @@ const years = computed(() => {
   return [y - 1, y, y + 1, y + 2]
 })
 const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
-const canDelete = computed(() => userStore.hasPerm('maintenance', 'delete'))
 const canImport = computed(() => userStore.hasPerm('maintenance', 'import'))
 const canExport = computed(() => userStore.hasPerm('maintenance', 'export'))
 
@@ -284,16 +283,21 @@ function openCell(row, m) {
 async function saveCell() {
   saving.value = true
   try {
-    const combo = cellCode.value.includes(',')
-    const res = await updateCell({
-      year: query.year,
-      itemId: cellRow.value.itemId,
-      month: cellMonth.value,
-      code: combo ? '' : cellCode.value,
-      codes: combo ? cellCode.value.split(',') : [],
-      syncItemCycle: !combo && syncItemCycle.value
-    })
-    ElMessage.success(cellCode.value ? `已排 ${res.works} 次作业` : '已清空该月排程')
+    const base = { year: query.year, itemId: cellRow.value.itemId, month: cellMonth.value }
+    let res
+    if (!cellCode.value) {
+      res = await clearCell(base)
+      ElMessage.success(`已清空该月排程${res.kept ? `，保留 ${res.kept} 条已登记/已完成作业` : ''}`)
+    } else {
+      const combo = cellCode.value.includes(',')
+      res = await updateCell({
+        ...base,
+        code: combo ? '' : cellCode.value,
+        codes: combo ? cellCode.value.split(',') : [],
+        syncItemCycle: !combo && syncItemCycle.value
+      })
+      ElMessage.success(`已排 ${res.works} 次作业${res.kept ? `，保留 ${res.kept} 条已登记/已完成作业` : ''}`)
+    }
     cellVisible.value = false
     await load()
   } finally {

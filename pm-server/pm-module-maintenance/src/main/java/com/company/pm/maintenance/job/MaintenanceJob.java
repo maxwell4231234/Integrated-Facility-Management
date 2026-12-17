@@ -56,7 +56,7 @@ public class MaintenanceJob {
             int created = 0;
             for (MntItem it : items) {
                 created += scheduleService.writeDates(it.getId(), year, it.getCycle(),
-                        it.getStartMonth(), it.getAnchorDay());
+                        it.getStartMonth(), it.getAnchorDay()).getWorks();
             }
             jobLogService.finish(logId, "SUCCESS",
                     year + " 年度：项目 " + items.size() + " 个，作业 " + created + " 条");

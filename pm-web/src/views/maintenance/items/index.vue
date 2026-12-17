@@ -195,11 +195,16 @@ async function onToggle(row) {
   const next = row.active === 1 ? '停用' : '启用'
   await ElMessageBox.confirm(
     row.active === 1
-      ? '停用后不再参与排程，已在进行的作业保留。确定停用吗？'
+      ? '停用后将不再参与排程，并清除该年尚未开始登记的空白作业（已登记/已完成作业保留）。确定停用吗？'
       : `确定启用「${row.name}」吗？启用后可点「重算排程」铺开全年作业。`,
     `${next}项目`, { type: 'warning' })
-  await itemToggle(row.id)
-  ElMessage.success(`已${next}`)
+  const res = await itemToggle(row.id)
+  if (res.active === 0 && (res.clearedWorks || res.keptWorks)) {
+    ElMessage.success(`已停用：清除 ${res.clearedWorks || 0} 条空白作业` +
+      (res.keptWorks ? `，保留 ${res.keptWorks} 条已登记/已完成作业` : ''))
+  } else {
+    ElMessage.success(`已${next}`)
+  }
   await load()
 }
 

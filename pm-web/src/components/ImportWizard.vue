@@ -53,7 +53,7 @@
 
       <el-alert v-if="(preview.conflicts || []).length" type="warning" :closable="false" class="alert">
         <template #title>
-          发现 {{ preview.conflicts.length }} 处「周期与落月不一致」的格子，多半是源表下拉填充带出来的幽灵月份
+          发现 {{ preview.conflicts.length }} 处冲突（文件内重名行，或周期与落月不一致的格子）
         </template>
         <div class="conflict-list">
           <div v-for="(c, i) in preview.conflicts.slice(0, 6)" :key="i" class="conflict-item">{{ c.msg }}</div>
@@ -87,7 +87,8 @@
         <el-table-column prop="workCount" label="次数" width="60" align="center" />
         <el-table-column label="状态" width="82" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.hasConflict" size="small" type="warning">有冲突</el-tag>
+            <el-tag v-if="row.duplicate" size="small" type="danger">重名</el-tag>
+            <el-tag v-else-if="row.hasConflict" size="small" type="warning">有冲突</el-tag>
             <el-tag v-else-if="row.exists" size="small" type="info">更新</el-tag>
             <el-tag v-else size="small" type="success">新增</el-tag>
           </template>
@@ -95,11 +96,11 @@
       </el-table>
 
       <div class="opt-row">
-        <el-checkbox v-model="strict">严格模式：跳过周期与落月不一致的格子</el-checkbox>
-        <el-checkbox v-model="clearYear">先清空该年度排程（源表已删除的项目不残留）</el-checkbox>
+        <el-checkbox v-model="strict">严格模式：跳过周期与落月不一致的格子；文件内重名行整行跳过</el-checkbox>
+        <el-checkbox v-model="clearYear">先清理该年度空白未完成作业（默认不勾）</el-checkbox>
       </div>
       <div class="danger-tip" v-if="clearYear">
-        注意：清空会连同该年度的完成记录与照片一起删除，仅在首次导入或整表替换时勾选。
+        注意：只清理「尚未开始登记」的空白未完成作业；已完成、延期、已填维保人/备注或带附件的作业都会保留。
       </div>
     </div>
 
@@ -112,6 +113,8 @@
         <div><span>新增</span><b>{{ result.newItems }}</b></div>
         <div><span>更新</span><b>{{ result.updateItems }}</b></div>
         <div><span>作业</span><b>{{ result.works }}</b></div>
+        <div><span>清理空白</span><b>{{ result.cleared || 0 }}</b></div>
+        <div><span>保留</span><b>{{ result.kept || 0 }}</b></div>
         <div><span>跳过</span><b>{{ result.skipped }}</b></div>
       </div>
       <div class="done-tip">可以到「年度维保计划」查看落点，或到「月度维保计划」开始登记。</div>
@@ -148,7 +151,7 @@ const year = ref(props.year)
 const preview = ref({ items: [], conflicts: [], warnings: [], noSchedule: [] })
 const result = ref({})
 const strict = ref(true)
-const clearYear = ref(true)
+const clearYear = ref(false)
 
 const years = computed(() => {
   const y = new Date().getFullYear()
@@ -199,7 +202,7 @@ function reset() {
   preview.value = { items: [], conflicts: [], warnings: [], noSchedule: [] }
   result.value = {}
   strict.value = true
-  clearYear.value = true
+  clearYear.value = false
 }
 </script>
 
