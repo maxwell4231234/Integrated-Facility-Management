@@ -44,6 +44,7 @@ export const workDelay = (id, data) => request.post(`/maintenance/works/${id}/de
 export const workUndo = (id) => request.post(`/maintenance/works/${id}/undo`)
 export const workMoveWeek = (id, week) =>
   request.post(`/maintenance/works/${id}/week`, null, { params: { week } })
+export const workLogs = (id) => request.get(`/maintenance/works/${id}/logs`)
 export const workExport = (params) => download('/maintenance/works/export', params, '月度维保计划.xlsx')
 export const dueWorks = (year, days = 7) => request.get('/maintenance/works/due', { params: { year, days } })
 

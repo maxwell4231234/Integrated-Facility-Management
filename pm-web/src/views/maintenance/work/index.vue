@@ -104,6 +104,21 @@
       </div>
     </el-card>
 
+    <el-card shadow="never" class="card log-card">
+      <template #header><span class="card-title">操作记录</span></template>
+      <div v-if="!logs.length" class="empty">还没有操作记录。完成、延期、撤销或保存作业后会自动记一条。</div>
+      <el-timeline v-else>
+        <el-timeline-item v-for="l in logs" :key="l.id" :timestamp="fmtTime(l.createdAt)" placement="top">
+          <div class="log-line">
+            <el-tag size="small" effect="plain">{{ l.actionLabel }}</el-tag>
+            <span class="log-status">{{ l.fromStatusLabel }} → {{ l.toStatusLabel }}</span>
+            <span class="log-op">{{ l.operatorName || 'system' }}</span>
+          </div>
+          <div v-if="l.note" class="log-note">{{ l.note }}</div>
+        </el-timeline-item>
+      </el-timeline>
+    </el-card>
+
     <el-dialog v-model="previewVisible" width="860px" top="5vh" destroy-on-close>
       <template #header>
         <span>{{ previewing?.fileName }}</span>
@@ -122,7 +137,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Document, Upload } from '@element-plus/icons-vue'
 import {
   attachBlobUrl, attachDelete, attachList, attachUpload, attachDownload,
-  workComplete, workDelay, workGet, workSave, workUndo
+  workComplete, workDelay, workGet, workLogs, workSave, workUndo
 } from '@/api/maintenance'
 import { useMaintMetaStore } from '@/store/meta'
 import { useUserStore } from '@/store/user'
@@ -136,6 +151,7 @@ const loading = ref(false)
 const saving = ref(false)
 const work = ref({})
 const attachments = ref([])
+const logs = ref([])
 const thumbs = ref({})
 const kind = ref('photo')
 const previewVisible = ref(false)
@@ -153,6 +169,11 @@ const statusType = computed(() => {
   return work.value.overdue ? 'danger' : 'info'
 })
 
+function fmtTime(t) {
+  if (!t) return ''
+  return String(t).replace('T', ' ').slice(0, 16)
+}
+
 function isImage(a) {
   return ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes((a.fileType || '').toLowerCase())
 }
@@ -161,6 +182,7 @@ async function load() {
   loading.value = true
   try {
     work.value = await workGet(route.params.id)
+    logs.value = (await workLogs(route.params.id)) || []
     Object.assign(form, {
       status: work.value.status || 'PENDING',
       doneDate: work.value.doneDate || null,
@@ -410,6 +432,28 @@ onMounted(async () => {
   font-size: 13px;
   text-align: center;
   padding: 26px 0;
+}
+.log-card {
+  margin-top: 12px;
+}
+.log-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.log-status {
+  color: #606266;
+}
+.log-op {
+  color: #909399;
+  font-size: 12px;
+}
+.log-note {
+  margin-top: 4px;
+  color: #606266;
+  font-size: 12.5px;
+  white-space: pre-wrap;
 }
 .preview-img {
   max-width: 100%;

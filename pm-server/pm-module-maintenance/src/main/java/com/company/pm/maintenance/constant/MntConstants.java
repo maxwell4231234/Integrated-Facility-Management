@@ -121,6 +121,50 @@ public final class MntConstants {
         STATUS_LABELS.put(STATUS_CANCEL, "取消");
     }
 
+    // ---------------------------------------------------------------- 作业状态机
+
+    /**
+     * 作业状态流转表：源状态 → 允许到达的目标状态。
+     * PENDING → DONE / DELAY / CANCEL；DELAY → DONE / CANCEL / PENDING；
+     * DONE → PENDING（仅撤销）；CANCEL → PENDING（仅撤销）。
+     * 目标与源相同不算流转（保存不改状态时直接放行）。
+     */
+    public static final Map<String, List<String>> WORK_TRANSITIONS = new LinkedHashMap<>();
+
+    /** 作业日志动作：完成 / 延期 / 撤销 / 保存 / 取消 */
+    public static final String WORK_ACT_COMPLETE = "COMPLETE";
+    public static final String WORK_ACT_DELAY = "DELAY";
+    public static final String WORK_ACT_UNDO = "UNDO";
+    public static final String WORK_ACT_SAVE = "SAVE";
+    public static final String WORK_ACT_CANCEL = "CANCEL";
+
+    public static final Map<String, String> WORK_ACTION_LABELS = new LinkedHashMap<>();
+
+    static {
+        WORK_TRANSITIONS.put(STATUS_PENDING, List.of(STATUS_DONE, STATUS_DELAY, STATUS_CANCEL));
+        WORK_TRANSITIONS.put(STATUS_DELAY, List.of(STATUS_DONE, STATUS_CANCEL, STATUS_PENDING));
+        WORK_TRANSITIONS.put(STATUS_DONE, List.of(STATUS_PENDING));
+        WORK_TRANSITIONS.put(STATUS_CANCEL, List.of(STATUS_PENDING));
+
+        WORK_ACTION_LABELS.put(WORK_ACT_COMPLETE, "完成");
+        WORK_ACTION_LABELS.put(WORK_ACT_DELAY, "延期");
+        WORK_ACTION_LABELS.put(WORK_ACT_UNDO, "撤销");
+        WORK_ACTION_LABELS.put(WORK_ACT_SAVE, "保存");
+        WORK_ACTION_LABELS.put(WORK_ACT_CANCEL, "取消");
+    }
+
+    /** 状态是否允许从 from 流转到 to（null / 未知状态 / 相同状态一律 false） */
+    public static boolean canTransit(String from, String to) {
+        if (from == null || to == null) {
+            return false;
+        }
+        return WORK_TRANSITIONS.getOrDefault(from, List.of()).contains(to);
+    }
+
+    public static String workActionLabel(String code) {
+        return WORK_ACTION_LABELS.getOrDefault(code, code == null ? "" : code);
+    }
+
     // ---------------------------------------------------------------- 维保报告
 
     public static final String REPORT_DRAFT = "DRAFT";

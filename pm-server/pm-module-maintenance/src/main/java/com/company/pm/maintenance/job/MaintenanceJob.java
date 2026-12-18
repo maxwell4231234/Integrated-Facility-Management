@@ -1,7 +1,6 @@
 package com.company.pm.maintenance.job;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.company.pm.maintenance.constant.MntConstants;
 import com.company.pm.maintenance.entity.MntItem;
 import com.company.pm.maintenance.mapper.MntItemMapper;
 import com.company.pm.maintenance.service.MntScheduleService;
@@ -82,10 +81,5 @@ public class MaintenanceJob {
             log.error("逾期统计失败", e);
             jobLogService.finish(logId, "FAILED", e.getMessage());
         }
-    }
-
-    @SuppressWarnings("unused")
-    private static String statusOf(boolean done) {
-        return done ? MntConstants.STATUS_DONE : MntConstants.STATUS_PENDING;
     }
 }

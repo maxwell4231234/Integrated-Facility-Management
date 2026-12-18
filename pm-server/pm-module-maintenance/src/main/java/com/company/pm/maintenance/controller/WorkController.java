@@ -7,6 +7,7 @@ import com.company.pm.maintenance.constant.MntConstants;
 import com.company.pm.maintenance.dto.request.WorkSaveRequest;
 import com.company.pm.maintenance.dto.vo.AttachVo;
 import com.company.pm.maintenance.dto.vo.DispatchVo;
+import com.company.pm.maintenance.dto.vo.MntWorkLogVo;
 import com.company.pm.maintenance.dto.vo.WorkVo;
 import com.company.pm.maintenance.service.MntWorkService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -111,6 +112,13 @@ public class WorkController {
     public R<Void> undo(@PathVariable Long id) {
         workService.undo(id);
         return R.ok();
+    }
+
+    /** 作业操作记录（完成/延期/撤销/保存/取消），按时间倒序 */
+    @GetMapping("/{id}/logs")
+    @RequirePermission(module = MntConstants.SUB_WORKS, action = "view")
+    public R<List<MntWorkLogVo>> logs(@PathVariable Long id) {
+        return R.ok(workService.logs(id));
     }
 
     @GetMapping("/{id}/attachments")

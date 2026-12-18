@@ -211,6 +211,7 @@ CREATE TABLE IF NOT EXISTS mnt_work (
     status     VARCHAR(16) DEFAULT 'PENDING',
     done_date  DATE,
     inspector  VARCHAR(64),
+    inspector_id BIGINT,
     work_order VARCHAR(64),
     note       VARCHAR(1000),
     created_by BIGINT,
@@ -226,6 +227,9 @@ CREATE INDEX IF NOT EXISTS idx_work_ym ON mnt_work (year, month);
 CREATE INDEX IF NOT EXISTS idx_work_yi ON mnt_work (year, item_id);
 CREATE INDEX IF NOT EXISTS idx_work_status ON mnt_work (status);
 CREATE INDEX IF NOT EXISTS idx_work_date ON mnt_work (plan_date);
+
+-- 老库补列：维保人用户 id（手填外部人员为空，姓名仍在 inspector）
+ALTER TABLE mnt_work ADD COLUMN IF NOT EXISTS inspector_id BIGINT;
 
 CREATE TABLE IF NOT EXISTS mnt_work_attach (
     id         BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -245,6 +249,20 @@ CREATE TABLE IF NOT EXISTS mnt_work_attach (
     version    INT     DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_attach_work ON mnt_work_attach (work_id);
+
+-- 作业操作日志（只增不改，不继承 BaseEntity）
+CREATE TABLE IF NOT EXISTS mnt_work_log (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    work_id       BIGINT       NOT NULL,
+    action        VARCHAR(16)  NOT NULL,
+    from_status   VARCHAR(16),
+    to_status     VARCHAR(16),
+    note          VARCHAR(500),
+    operator_id   BIGINT,
+    operator_name VARCHAR(64),
+    created_at    DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_work_log_work ON mnt_work_log (work_id);
 
 -- ================================================================
 -- 培训管理 trn_

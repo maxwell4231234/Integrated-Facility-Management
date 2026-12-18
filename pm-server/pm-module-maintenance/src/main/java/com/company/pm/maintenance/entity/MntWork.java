@@ -1,5 +1,7 @@
 package com.company.pm.maintenance.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.company.pm.common.base.BaseEntity;
 import lombok.Data;
@@ -31,6 +33,8 @@ public class MntWork extends BaseEntity {
     private LocalDate planDate;
     /** PENDING / DONE / DELAY / CANCEL */
     private String status;
+    /** 完成日期：离开完成态时要能写回 null（默认 NOT_NULL 会跳过 null 字段） */
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
     private LocalDate doneDate;
     /** 维保人 */
     private String inspector;

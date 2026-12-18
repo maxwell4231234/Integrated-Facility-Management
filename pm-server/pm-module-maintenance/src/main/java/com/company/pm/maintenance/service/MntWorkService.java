@@ -18,6 +18,7 @@ import com.company.pm.maintenance.dto.vo.DashboardVo;
 import com.company.pm.maintenance.dto.vo.DispatchVo;
 import com.company.pm.maintenance.dto.vo.MatrixRowVo;
 import com.company.pm.maintenance.dto.vo.MatrixVo;
+import com.company.pm.maintenance.dto.vo.MntWorkLogVo;
 import com.company.pm.maintenance.dto.vo.WorkVo;
 import com.company.pm.maintenance.entity.MntItem;
 import com.company.pm.maintenance.entity.MntWork;
@@ -34,7 +35,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -49,21 +49,22 @@ import java.util.stream.Collectors;
 @Service
 public class MntWorkService {
 
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-
     private final MntWorkMapper workMapper;
     private final MntWorkAttachMapper attachMapper;
     private final MntItemMapper itemMapper;
     private final MntScheduleService scheduleService;
     private final FileStorageService storageService;
+    private final MntWorkLogService workLogService;
 
     public MntWorkService(MntWorkMapper workMapper, MntWorkAttachMapper attachMapper, MntItemMapper itemMapper,
-                          MntScheduleService scheduleService, FileStorageService storageService) {
+                          MntScheduleService scheduleService, FileStorageService storageService,
+                          MntWorkLogService workLogService) {
         this.workMapper = workMapper;
         this.attachMapper = attachMapper;
         this.itemMapper = itemMapper;
         this.scheduleService = scheduleService;
         this.storageService = storageService;
+        this.workLogService = workLogService;
     }
 
     // ---------------------------------------------------------------- 年度矩阵
@@ -268,49 +269,121 @@ public class MntWorkService {
         return vo;
     }
 
+    /** 现场登记保存：状态有变化时必须命中状态机（见 transition） */
     @Transactional
     public void save(Long id, WorkSaveRequest req) {
+        transition(id, MntConstants.WORK_ACT_SAVE, null, req);
+    }
+
+    /**
+     * 作业状态统一入口：保存 / 完成 / 延期 / 撤销全部走这里。
+     *
+     * <p>规则：
+     * - 目标状态与当前状态不同时必须命中 {@link MntConstants#WORK_TRANSITIONS}，否则 1001「作业状态不允许：X → Y」；
+     * - 目标与当前相同：保存（SAVE）放行；完成/延期/撤销的专用入口要求状态确实变化，否则同样 1001；
+     * - 每次成功动作写一条 mnt_work_log（操作人取登录态，前后状态与备注一起记）。
+     *
+     * @param action COMPLETE / DELAY / UNDO / SAVE；专用入口的 action 优先于 req.status
+     * @param note   日志备注；为空时取 req.note
+     */
+    @Transactional
+    public void transition(Long id, String action, String note, WorkSaveRequest req) {
         MntWork work = workMapper.selectById(id);
         if (work == null) {
             throw BizException.notFound("作业不存在或已删除");
         }
-        AuditContext.setBefore(JsonUtils.toJsonQuietly(get(id), 4000));
-        AuditContext.setTargetId(id);
-
-        boolean statusGiven = StringUtils.hasText(req.getStatus());
+        WorkSaveRequest r = req == null ? new WorkSaveRequest() : req;
+        String from = StringUtils.hasText(work.getStatus()) ? work.getStatus() : MntConstants.STATUS_PENDING;
         LocalDate oldDone = work.getDoneDate();
-        if (statusGiven) {
-            if (!MntConstants.isStatus(req.getStatus())) {
-                throw BizException.param("作业状态不合法");
+
+        String target;
+        String logAction;
+        switch (action == null ? "" : action) {
+            case MntConstants.WORK_ACT_COMPLETE -> {
+                target = MntConstants.STATUS_DONE;
+                logAction = MntConstants.WORK_ACT_COMPLETE;
             }
-            work.setStatus(req.getStatus());
+            case MntConstants.WORK_ACT_DELAY -> {
+                target = MntConstants.STATUS_DELAY;
+                logAction = MntConstants.WORK_ACT_DELAY;
+            }
+            case MntConstants.WORK_ACT_UNDO -> {
+                target = MntConstants.STATUS_PENDING;
+                logAction = MntConstants.WORK_ACT_UNDO;
+            }
+            case MntConstants.WORK_ACT_SAVE -> {
+                if (StringUtils.hasText(r.getStatus())) {
+                    if (!MntConstants.isStatus(r.getStatus())) {
+                        throw BizException.param("作业状态不合法");
+                    }
+                    target = r.getStatus();
+                } else {
+                    target = from;
+                }
+                logAction = target.equals(from) ? MntConstants.WORK_ACT_SAVE : actionOfTarget(target);
+            }
+            default -> throw BizException.param("未知的作业动作：" + action);
         }
-        if (MntConstants.STATUS_DONE.equals(work.getStatus())) {
-            if (req.getDoneDate() != null) {
-                work.setDoneDate(req.getDoneDate());
-            } else if (oldDone != null) {
-                // 库里已有完成日期 → 未显式传 doneDate 就保留原值，
-                // 不能因为前端把 status=DONE 一起回传就把原完成日期改成今天
+
+        boolean changed = !target.equals(from);
+        if (changed) {
+            if (!MntConstants.canTransit(from, target)) {
+                throw BizException.param("作业状态不允许：" + from + " → " + target);
+            }
+        } else if (!MntConstants.WORK_ACT_SAVE.equals(action)) {
+            // 完成/延期/撤销专用入口必须真正发生流转（如对 DONE 再 complete、对 PENDING 调 undo）
+            throw BizException.param("作业状态不允许：" + from + " → " + target);
+        }
+
+        AuditContext.setTargetId(id);
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(get(id), 4000));
+
+        work.setStatus(target);
+        if (MntConstants.STATUS_DONE.equals(target)) {
+            if (r.getDoneDate() != null) {
+                work.setDoneDate(r.getDoneDate());
+            } else if (MntConstants.STATUS_DONE.equals(from) && oldDone != null) {
+                // 已完成的作业再保存：未显式传 doneDate 就保留原完成日期（S3-08）
                 work.setDoneDate(oldDone);
-            } else if (statusGiven) {
-                // 首次转完成且没给日期 → 记今天
+            } else {
+                // 首次转完成且没传日期 → 记今天
                 work.setDoneDate(LocalDate.now());
             }
-        } else if (req.getDoneDate() != null) {
-            work.setDoneDate(req.getDoneDate());
-        } else if (statusGiven) {
+        } else if (r.getDoneDate() != null) {
+            work.setDoneDate(r.getDoneDate());
+        } else if (changed) {
+            // 离开完成态（撤销/延期/取消）清掉完成日期
             work.setDoneDate(null);
         }
-        if (req.getInspector() != null) {
-            work.setInspector(req.getInspector());
+        if (r.getInspector() != null) {
+            work.setInspector(r.getInspector());
         }
-        if (req.getWorkOrder() != null) {
-            work.setWorkOrder(req.getWorkOrder());
+        if (r.getWorkOrder() != null) {
+            work.setWorkOrder(r.getWorkOrder());
         }
-        if (req.getNote() != null) {
-            work.setNote(req.getNote());
+        if (r.getNote() != null) {
+            work.setNote(r.getNote());
         }
         workMapper.updateById(work);
+
+        String logNote = StringUtils.hasText(note) ? note : r.getNote();
+        workLogService.write(id, logAction, from, target, logNote);
+    }
+
+    /** 按目标状态反推保存时应该记的日志动作 */
+    private static String actionOfTarget(String target) {
+        return switch (target) {
+            case MntConstants.STATUS_DONE -> MntConstants.WORK_ACT_COMPLETE;
+            case MntConstants.STATUS_DELAY -> MntConstants.WORK_ACT_DELAY;
+            case MntConstants.STATUS_CANCEL -> MntConstants.WORK_ACT_CANCEL;
+            case MntConstants.STATUS_PENDING -> MntConstants.WORK_ACT_UNDO;
+            default -> MntConstants.WORK_ACT_SAVE;
+        };
+    }
+
+    /** 作业操作记录（按时间倒序） */
+    public List<MntWorkLogVo> logs(Long workId) {
+        return workLogService.logsOf(workId);
     }
 
     /**
@@ -359,38 +432,24 @@ public class MntWorkService {
         return res;
     }
 
-    /** 一键完成（手机端常用） */
+    /** 一键完成（手机端常用）：目标固定 DONE，忽略请求体里的 status */
     @Transactional
     public void complete(Long id, WorkSaveRequest req) {
         WorkSaveRequest r = req == null ? new WorkSaveRequest() : req;
-        r.setStatus(MntConstants.STATUS_DONE);
-        if (r.getDoneDate() == null) {
-            r.setDoneDate(LocalDate.now());
-        }
-        save(id, r);
+        transition(id, MntConstants.WORK_ACT_COMPLETE, r.getNote(), r);
     }
 
-    /** 一键延期：保持未完成，标记为延期 */
+    /** 一键延期：保持未完成、标记为延期；目标固定 DELAY */
     @Transactional
     public void delay(Long id, WorkSaveRequest req) {
         WorkSaveRequest r = req == null ? new WorkSaveRequest() : req;
-        r.setStatus(MntConstants.STATUS_DELAY);
-        r.setDoneDate(null);
-        save(id, r);
+        transition(id, MntConstants.WORK_ACT_DELAY, r.getNote(), r);
     }
 
-    /** 撤销：回到未完成 */
+    /** 撤销：回到未完成；仅 DONE / DELAY / CANCEL 可撤销 */
     @Transactional
     public void undo(Long id) {
-        MntWork work = workMapper.selectById(id);
-        if (work == null) {
-            throw BizException.notFound("作业不存在或已删除");
-        }
-        AuditContext.setBefore(JsonUtils.toJsonQuietly(get(id), 4000));
-        AuditContext.setTargetId(id);
-        work.setStatus(MntConstants.STATUS_PENDING);
-        work.setDoneDate(null);
-        workMapper.updateById(work);
+        transition(id, MntConstants.WORK_ACT_UNDO, null, null);
     }
 
     // ---------------------------------------------------------------- 附件

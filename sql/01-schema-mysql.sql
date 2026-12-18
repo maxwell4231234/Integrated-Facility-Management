@@ -232,6 +232,7 @@ CREATE TABLE IF NOT EXISTS mnt_work (
   status     VARCHAR(16)  DEFAULT 'PENDING' COMMENT 'PENDING/DONE/DELAY/CANCEL',
   done_date  DATE         DEFAULT NULL,
   inspector  VARCHAR(64)  DEFAULT NULL COMMENT '维保人',
+  inspector_id BIGINT     DEFAULT NULL COMMENT '维保人 sys_user.id；手填外部人员为空',
   work_order VARCHAR(64)  DEFAULT NULL COMMENT '工单号',
   note       VARCHAR(1000) DEFAULT NULL,
   created_by BIGINT       DEFAULT NULL,
@@ -268,6 +269,20 @@ CREATE TABLE IF NOT EXISTS mnt_work_attach (
   PRIMARY KEY (id),
   KEY idx_attach_work (work_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '作业附件';
+
+CREATE TABLE IF NOT EXISTS mnt_work_log (
+  id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+  work_id       BIGINT       NOT NULL COMMENT 'mnt_work.id',
+  action        VARCHAR(16)  NOT NULL COMMENT 'COMPLETE/DELAY/UNDO/SAVE/CANCEL',
+  from_status   VARCHAR(16)  DEFAULT NULL,
+  to_status     VARCHAR(16)  DEFAULT NULL,
+  note          VARCHAR(500) DEFAULT NULL,
+  operator_id   BIGINT       DEFAULT NULL,
+  operator_name VARCHAR(64)  DEFAULT NULL,
+  created_at    DATETIME     DEFAULT NULL,
+  PRIMARY KEY (id),
+  KEY idx_work_log_work (work_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '维保作业操作日志（只增不改）';
 
 -- ---------------------------------------------------------------- 培训 trn_
 

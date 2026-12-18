@@ -279,18 +279,6 @@ public class MntItemService {
                 .set(MntItem::getContractEnd, null));
     }
 
-    /** 单项目重算某年度排程 */
-    @Transactional
-    public int reschedule(Long id, Integer year, String cycle, Integer startMonth, Integer anchorDay) {
-        MntItem item = getEntity(id);
-        int y = year == null ? LocalDate.now().getYear() : year;
-        AuditContext.setTargetId(id);
-        return scheduleService.writeDates(id, y,
-                MntConstants.isCycle(cycle) ? cycle : item.getCycle(),
-                startMonth == null ? item.getStartMonth() : startMonth,
-                anchorDay == null ? item.getAnchorDay() : anchorDay).getWorks();
-    }
-
     // ---------------------------------------------------------------- 导出 / 模板
 
     public void export(ItemQuery q, HttpServletResponse response) {
