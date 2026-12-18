@@ -32,6 +32,8 @@ public class WorkVo {
     private String statusLabel;
     private LocalDate doneDate;
     private String inspector;
+    /** 维保人系统用户 id；手填外部人员为空 */
+    private Long inspectorId;
     private String workOrder;
     private String note;
 

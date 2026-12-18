@@ -98,32 +98,7 @@ public class MntWorkService {
                     .add(r.getCycleCode());
         }
 
-        MatrixVo vo = new MatrixVo();
-        vo.setYear(y);
-        CellStat total = workMapper.selectYearTotal(y, today);
-        int t = total == null || total.getTotal() == null ? 0 : total.getTotal();
-        int d = total == null || total.getDoneN() == null ? 0 : total.getDoneN();
-        vo.setTotal(t);
-        vo.setDone(d);
-        vo.setDelayed(total == null || total.getDelayN() == null ? 0 : total.getDelayN());
-        vo.setOverdue(total == null || total.getOverdueN() == null ? 0 : total.getOverdueN());
-        vo.setRateLabel(rate(d, t));
-
-        Map<Integer, int[]> byMonth = new HashMap<>();
-        for (MonthRow r : workMapper.selectMonthTotals(y)) {
-            byMonth.put(r.getMonth(), new int[]{nz(r.getTotalN()), nz(r.getDoneN())});
-        }
-        List<MatrixVo.MonthVo> months = new ArrayList<>();
-        for (int m = 1; m <= 12; m++) {
-            int[] v = byMonth.getOrDefault(m, new int[]{0, 0});
-            MatrixVo.MonthVo mv = new MatrixVo.MonthVo();
-            mv.setMonth(m);
-            mv.setTotal(v[0]);
-            mv.setDone(v[1]);
-            mv.setRateLabel(rate(v[1], v[0]));
-            months.add(mv);
-        }
-        vo.setMonths(months);
+        MatrixVo vo = matrixSummary(y, today);
 
         List<MatrixRowVo> rows = new ArrayList<>();
         for (MntItem it : items) {
@@ -157,7 +132,40 @@ public class MntWorkService {
             rows.add(r);
         }
         vo.setRows(rows);
+        return vo;
+    }
 
+    /**
+     * 年度汇总部分（总数 / 完成 / 延期 / 逾期 / 逐月 / 按系统 / 按执行方式），不查项目、不组装矩阵行。
+     * 矩阵与概览共用；概览只用它，避免为了几个汇总数把全量项目与 12 个月格子都算一遍。
+     */
+    private MatrixVo matrixSummary(int y, LocalDate today) {
+        MatrixVo vo = new MatrixVo();
+        vo.setYear(y);
+        CellStat total = workMapper.selectYearTotal(y, today);
+        int t = total == null || total.getTotal() == null ? 0 : total.getTotal();
+        int d = total == null || total.getDoneN() == null ? 0 : total.getDoneN();
+        vo.setTotal(t);
+        vo.setDone(d);
+        vo.setDelayed(total == null || total.getDelayN() == null ? 0 : total.getDelayN());
+        vo.setOverdue(total == null || total.getOverdueN() == null ? 0 : total.getOverdueN());
+        vo.setRateLabel(rate(d, t));
+
+        Map<Integer, int[]> byMonth = new HashMap<>();
+        for (MonthRow r : workMapper.selectMonthTotals(y)) {
+            byMonth.put(r.getMonth(), new int[]{nz(r.getTotalN()), nz(r.getDoneN())});
+        }
+        List<MatrixVo.MonthVo> months = new ArrayList<>();
+        for (int m = 1; m <= 12; m++) {
+            int[] v = byMonth.getOrDefault(m, new int[]{0, 0});
+            MatrixVo.MonthVo mv = new MatrixVo.MonthVo();
+            mv.setMonth(m);
+            mv.setTotal(v[0]);
+            mv.setDone(v[1]);
+            mv.setRateLabel(rate(v[1], v[0]));
+            months.add(mv);
+        }
+        vo.setMonths(months);
         vo.setSystemStats(groupStats(workMapper.selectSystemStats(y), true));
         vo.setModeStats(groupStats(workMapper.selectModeStats(y), false));
         return vo;
@@ -239,10 +247,13 @@ public class MntWorkService {
         vo.setMonth(m);
         vo.setTitle(y + " 年 " + m + " 月维保计划");
         vo.setRows(vos);
-        int total = vos.size();
         int done = (int) vos.stream().filter(x -> MntConstants.STATUS_DONE.equals(x.getStatus())).count();
+        int cancel = (int) vos.stream().filter(x -> MntConstants.STATUS_CANCEL.equals(x.getStatus())).count();
+        // 已取消作业不计入分母：总次数与未完成都不含 CANCEL
+        int total = vos.size() - cancel;
         vo.setTotal(total);
         vo.setDone(done);
+        vo.setCancel(cancel);
         vo.setPending(total - done);
         vo.setRateLabel(rate(done, total));
         return vo;
@@ -354,6 +365,10 @@ public class MntWorkService {
         } else if (changed) {
             // 离开完成态（撤销/延期/取消）清掉完成日期
             work.setDoneDate(null);
+        }
+        if (r.getInspectorId() != null || r.getInspector() != null) {
+            // 选了系统用户带 id，手填外部人员传 null → 把旧 inspector_id 清掉
+            work.setInspectorId(r.getInspectorId());
         }
         if (r.getInspector() != null) {
             work.setInspector(r.getInspector());
@@ -526,7 +541,7 @@ public class MntWorkService {
     public DashboardVo dashboard(Integer year) {
         int y = year == null ? LocalDate.now().getYear() : year;
         LocalDate today = LocalDate.now();
-        MatrixVo matrix = matrix(y, null, null, null, null);
+        MatrixVo matrix = matrixSummary(y, today);
 
         DashboardVo vo = new DashboardVo();
         vo.setYear(y);
@@ -622,24 +637,8 @@ public class MntWorkService {
     private WorkVo toVo(MonthRow r) {
         WorkVo vo = new WorkVo();
         vo.setId(r.getId());
-        vo.setYear(r.getYear());
-        vo.setMonth(r.getMonth());
-        vo.setSeq(r.getSeq());
-        vo.setHalf(r.getHalf());
-        vo.setSeqLabel(seqLabel(r.getSeq(), r.getHalf()));
-        vo.setCycleCode(r.getCycleCode());
-        vo.setCycleLabel(MntConstants.cycleLabel(r.getCycleCode()));
-        vo.setPlanDate(r.getPlanDate());
-        vo.setWeekLabel(MntConstants.weekLabel(r.getPlanDate()));
-        vo.setPlanWeek(MntConstants.weekOfMonth(r.getPlanDate()));
-        vo.setPlanWeekLabel(MntConstants.weekNoLabel(r.getPlanDate()));
-        vo.setWeekRange(MntConstants.weekRangeLabel(r.getPlanDate()));
-        vo.setStatus(r.getStatus());
-        vo.setStatusLabel(MntConstants.statusLabel(r.getStatus()));
-        vo.setDoneDate(r.getDoneDate());
-        vo.setInspector(r.getInspector());
-        vo.setWorkOrder(r.getWorkOrder());
-        vo.setNote(r.getNote());
+        fillWorkVo(vo, r.getYear(), r.getMonth(), r.getSeq(), r.getHalf(), r.getCycleCode(), r.getPlanDate(),
+                r.getStatus(), r.getDoneDate(), r.getInspector(), r.getInspectorId(), r.getWorkOrder(), r.getNote());
         vo.setItemId(r.getItemId());
         vo.setItemName(r.getItemName());
         vo.setSystem(r.getSystem());
@@ -651,33 +650,14 @@ public class MntWorkService {
         vo.setVendor(r.getVendor());
         vo.setContractNo(r.getContractNo());
         vo.setAttachCount(r.getAttachN() == null ? 0 : r.getAttachN());
-        vo.setOverdue(r.getPlanDate() != null && r.getPlanDate().isBefore(LocalDate.now())
-                && !MntConstants.STATUS_DONE.equals(r.getStatus())
-                && !MntConstants.STATUS_CANCEL.equals(r.getStatus()));
         return vo;
     }
 
     private WorkVo toVo(MntWork w, MntItem item) {
         WorkVo vo = new WorkVo();
         vo.setId(w.getId());
-        vo.setYear(w.getYear());
-        vo.setMonth(w.getMonth());
-        vo.setSeq(w.getSeq());
-        vo.setHalf(w.getHalf());
-        vo.setSeqLabel(seqLabel(w.getSeq(), w.getHalf()));
-        vo.setCycleCode(w.getCycleCode());
-        vo.setCycleLabel(MntConstants.cycleLabel(w.getCycleCode()));
-        vo.setPlanDate(w.getPlanDate());
-        vo.setWeekLabel(MntConstants.weekLabel(w.getPlanDate()));
-        vo.setPlanWeek(MntConstants.weekOfMonth(w.getPlanDate()));
-        vo.setPlanWeekLabel(MntConstants.weekNoLabel(w.getPlanDate()));
-        vo.setWeekRange(MntConstants.weekRangeLabel(w.getPlanDate()));
-        vo.setStatus(w.getStatus());
-        vo.setStatusLabel(MntConstants.statusLabel(w.getStatus()));
-        vo.setDoneDate(w.getDoneDate());
-        vo.setInspector(w.getInspector());
-        vo.setWorkOrder(w.getWorkOrder());
-        vo.setNote(w.getNote());
+        fillWorkVo(vo, w.getYear(), w.getMonth(), w.getSeq(), w.getHalf(), w.getCycleCode(), w.getPlanDate(),
+                w.getStatus(), w.getDoneDate(), w.getInspector(), w.getInspectorId(), w.getWorkOrder(), w.getNote());
         if (item != null) {
             vo.setItemId(item.getId());
             vo.setItemName(item.getName());
@@ -691,10 +671,35 @@ public class MntWorkService {
             vo.setContractNo(item.getContractNo());
             vo.setContractEnd(item.getContractEnd());
         }
-        vo.setOverdue(w.getPlanDate() != null && w.getPlanDate().isBefore(LocalDate.now())
-                && !MntConstants.STATUS_DONE.equals(w.getStatus())
-                && !MntConstants.STATUS_CANCEL.equals(w.getStatus()));
         return vo;
+    }
+
+    /** 作业本体公共字段（日期/状态/维保人/工单/备注/是否逾期），两种来源共用 */
+    private static void fillWorkVo(WorkVo vo, Integer year, Integer month, Integer seq, String half,
+                                   String cycleCode, LocalDate planDate, String status, LocalDate doneDate,
+                                   String inspector, Long inspectorId, String workOrder, String note) {
+        vo.setYear(year);
+        vo.setMonth(month);
+        vo.setSeq(seq);
+        vo.setHalf(half);
+        vo.setSeqLabel(seqLabel(seq, half));
+        vo.setCycleCode(cycleCode);
+        vo.setCycleLabel(MntConstants.cycleLabel(cycleCode));
+        vo.setPlanDate(planDate);
+        vo.setWeekLabel(MntConstants.weekLabel(planDate));
+        vo.setPlanWeek(MntConstants.weekOfMonth(planDate));
+        vo.setPlanWeekLabel(MntConstants.weekNoLabel(planDate));
+        vo.setWeekRange(MntConstants.weekRangeLabel(planDate));
+        vo.setStatus(status);
+        vo.setStatusLabel(MntConstants.statusLabel(status));
+        vo.setDoneDate(doneDate);
+        vo.setInspector(inspector);
+        vo.setInspectorId(inspectorId);
+        vo.setWorkOrder(workOrder);
+        vo.setNote(note);
+        vo.setOverdue(planDate != null && planDate.isBefore(LocalDate.now())
+                && !MntConstants.STATUS_DONE.equals(status)
+                && !MntConstants.STATUS_CANCEL.equals(status));
     }
 
     private static String seqLabel(Integer seq, String half) {
@@ -712,7 +717,7 @@ public class MntWorkService {
         if (total <= 0) {
             return "-";
         }
-        return Math.round(done * 100.0 / total) + "%";
+        return String.format(java.util.Locale.ROOT, "%.1f%%", done * 100.0 / total);
     }
 
     /** 月度按系统分组，前端打印用 */

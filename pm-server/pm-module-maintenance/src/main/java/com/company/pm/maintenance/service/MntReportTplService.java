@@ -76,7 +76,16 @@ public class MntReportTplService {
     public ReportTplVo getByCode(String sysCode) {
         MntReportTpl t = tplMapper.selectOne(new LambdaQueryWrapper<MntReportTpl>()
                 .eq(MntReportTpl::getSysCode, sysCode).last("limit 1"));
-        return t == null ? null : get(t.getId());
+        if (t == null) {
+            return null;
+        }
+        // 直接读子表组装，不再走 get(id) 二次查模板（共 2 条 SQL）
+        ReportTplVo vo = toVo(t);
+        catMapper.selectList(new LambdaQueryWrapper<MntReportTplCat>()
+                        .eq(MntReportTplCat::getTplId, t.getId())
+                        .orderByAsc(MntReportTplCat::getSortNo).orderByAsc(MntReportTplCat::getId))
+                .forEach(c -> vo.getCats().add(toCatVo(c)));
+        return vo;
     }
 
     /** 某模板下某个类别的检查项（一项一行 → List） */

@@ -14,6 +14,8 @@ public class DispatchVo {
     private Integer total;
     private Integer done;
     private Integer pending;
+    /** 已取消条数（不计入 total/pending） */
+    private Integer cancel;
     private String rateLabel;
     private List<WorkVo> rows;
 }

@@ -36,8 +36,11 @@ public class MntWork extends BaseEntity {
     /** 完成日期：离开完成态时要能写回 null（默认 NOT_NULL 会跳过 null 字段） */
     @TableField(updateStrategy = FieldStrategy.IGNORED)
     private LocalDate doneDate;
-    /** 维保人 */
+    /** 维保人（姓名快照；可为系统用户姓名或手填外部人员） */
     private String inspector;
+    /** 维保人系统用户 id；手填外部人员时为空（要能写回 null 清空） */
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private Long inspectorId;
     /** 工单号 */
     private String workOrder;
     private String note;

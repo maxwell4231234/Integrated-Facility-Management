@@ -144,7 +144,11 @@
           <el-date-picker v-model="form.doneDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
         <el-form-item label="维保人">
-          <el-input v-model="form.inspector" placeholder="实际作业人" maxlength="32" />
+          <el-select v-model="form.inspector" filterable allow-create default-first-option clearable
+                     style="width: 100%" placeholder="选择系统用户，或直接输入外部人员姓名"
+                     @change="onInspectorChange">
+            <el-option v-for="u in users" :key="u.id" :label="u.realName || ('用户' + u.id)" :value="u.realName" />
+          </el-select>
         </el-form-item>
         <el-form-item label="工单号">
           <el-input v-model="form.workOrder" placeholder="选填，如 WO-0001" maxlength="32" />
@@ -167,6 +171,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Paperclip, Printer, Search } from '@element-plus/icons-vue'
 import { monthWorks, workComplete, workDelay, workExport, workMoveWeek, workSave, workUndo } from '@/api/maintenance'
+import { userOptions as userOptionsApi } from '@/api/system'
 import { useMaintMetaStore } from '@/store/meta'
 
 const metaStore = useMaintMetaStore()
@@ -182,8 +187,20 @@ const loading = ref(false)
 const saving = ref(false)
 const doneVisible = ref(false)
 const current = ref(null)
-const form = reactive({ doneDate: '', inspector: '', workOrder: '', note: '' })
+const users = ref([])
+const form = reactive({ doneDate: '', inspector: '', inspectorId: null, workOrder: '', note: '' })
 const query = reactive({ system: '', status: '', keyword: '' })
+
+/** 选了系统用户 → 记住用户 id；手填外部姓名（或清空）→ inspectorId 置空 */
+function syncInspectorId() {
+  const name = form.inspector || ''
+  const u = users.value.find((x) => (x.realName || '') === name && name !== '')
+  form.inspectorId = u ? u.id : null
+}
+
+function onInspectorChange() {
+  syncInspectorId()
+}
 
 const today = now.toLocaleDateString('zh-CN')
 
@@ -235,6 +252,38 @@ function rowClass({ row, rowIndex }) {
   const first = rowIndex === 0 || list[rowIndex - 1]?.planWeek !== row.planWeek
   const base = row.status === 'DONE' ? 'row-done' : (row.overdue ? 'row-overdue' : '')
   return [base, first ? 'row-week-start' : ''].filter(Boolean).join(' ')
+}
+
+function openDone(row) {
+  current.value = row
+  Object.assign(form, {
+    doneDate: row.doneDate || '',
+    inspector: row.inspector || '',
+    inspectorId: row.inspectorId ?? null,
+    workOrder: row.workOrder || '',
+    note: row.note || ''
+  })
+  doneVisible.value = true
+}
+
+async function submitDone() {
+  if (!current.value) return
+  syncInspectorId()
+  saving.value = true
+  try {
+    await workComplete(current.value.id, {
+      doneDate: form.doneDate || null,
+      inspector: form.inspector,
+      inspectorId: form.inspectorId,
+      workOrder: form.workOrder,
+      note: form.note
+    })
+    doneVisible.value = false
+    ElMessage.success('已标记完成')
+    await load()
+  } finally {
+    saving.value = false
+  }
 }
 
 /** 改计划周：后端按「保持星期偏移」重算日期，再整表重排 */
@@ -291,6 +340,7 @@ async function onExport() {
 
 onMounted(async () => {
   await metaStore.load()
+  users.value = (await userOptionsApi()) || []
   await load()
 })
 </script>

@@ -50,6 +50,8 @@ public class MntImportService {
     private static final Pattern MONTH_HEADER = Pattern.compile("^\\s*(\\d{1,2})\\s*月");
     private static final int MAX_SCAN_ROW = 25;
     private static final long TOKEN_TTL_MS = 30 * 60 * 1000L;
+    /** 预览缓存容量上限：超限先逐出最旧，避免反复预览把内存吃满 */
+    private static final int MAX_CACHE = 200;
 
     private final MntItemMapper itemMapper;
     private final MntScheduleService scheduleService;
@@ -168,9 +170,10 @@ public class MntImportService {
         c.parsed = parsed;
         c.at = System.currentTimeMillis();
         c.userId = userId;
+        // 先清过期与超限（给新 token 留出位置），再写入；写入后缓存不超过 MAX_CACHE 条
+        evict();
         cache.put(token, c);
         vo.setToken(token);
-        evict();
         return vo;
     }
 
@@ -553,5 +556,20 @@ public class MntImportService {
     private void evict() {
         long now = System.currentTimeMillis();
         cache.entrySet().removeIf(e -> now - e.getValue().at > TOKEN_TTL_MS);
+        // 容量上限：按时间逐出最旧，给即将写入的新预览留出位置（保持 put 后 <= MAX_CACHE）
+        while (cache.size() >= MAX_CACHE) {
+            String oldestKey = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, Cached> e : cache.entrySet()) {
+                if (e.getValue().at < oldestAt) {
+                    oldestAt = e.getValue().at;
+                    oldestKey = e.getKey();
+                }
+            }
+            if (oldestKey == null) {
+                break;
+            }
+            cache.remove(oldestKey);
+        }
     }
 }

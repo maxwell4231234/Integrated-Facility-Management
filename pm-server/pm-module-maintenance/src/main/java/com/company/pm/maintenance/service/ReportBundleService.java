@@ -48,6 +48,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 维保报告包：一份报告一个目录，照片、项目 json、导出 pdf 全部放在里面。
@@ -82,6 +84,10 @@ public class ReportBundleService {
     public static final String PDF_NAME = "report.pdf";
 
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /** PDF 渲染并发闸门：进程内最多 2 个同时渲染，第 3 个最多等 30 秒 */
+    private static final Semaphore PDF_SLOTS = new Semaphore(2);
+    private static final long PDF_WAIT_SECONDS = 30;
 
     private final MntReportMapper reportMapper;
     private final MntReportPhotoMapper photoMapper;
@@ -474,11 +480,25 @@ public class ReportBundleService {
         Map<String, ReportHtmlBuilder.Photo> photos = loadPhotosForPrint(reportId);
 
         String html = ReportHtmlBuilder.build(r, items, photos);
-        byte[] pdf = ReportPdfRenderer.render(html);
-
-        log.info("报告 {} PDF 生成完成：{} 字节，检查项 {} 条，照片 {} 张",
-                reportId, pdf.length, items.size(), photos.size());
-        return writeFixed(reportId, PDF_NAME, pdf);
+        // PDF 渲染吃 CPU/内存：进程内最多 2 个并发，其余最多等 30 秒，等不到明确报忙（不无限堆线程）
+        boolean acquired;
+        try {
+            acquired = PDF_SLOTS.tryAcquire(PDF_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException("PDF 生成繁忙，请稍后重试");
+        }
+        if (!acquired) {
+            throw new BizException("PDF 生成繁忙，请稍后重试");
+        }
+        try {
+            byte[] pdf = ReportPdfRenderer.render(html);
+            log.info("报告 {} PDF 生成完成：{} 字节，检查项 {} 条，照片 {} 张",
+                    reportId, pdf.length, items.size(), photos.size());
+            return writeFixed(reportId, PDF_NAME, pdf);
+        } finally {
+            PDF_SLOTS.release();
+        }
     }
 
     /**

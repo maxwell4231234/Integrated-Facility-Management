@@ -73,11 +73,36 @@ public class MntItemService {
         return PageResult.of(vos, p.getTotal(), p.getCurrent(), p.getSize());
     }
 
+    /** 导出用游标批次大小：按 id 分批查，不再受单条 LIMIT 5000 截断 */
+    private static final int EXPORT_BATCH = 500;
+
     public List<MntItem> listAll(ItemQuery q) {
-        return itemMapper.selectList(wrapper(q).last("LIMIT 5000"));
+        return itemMapper.selectList(wrapper(q));
     }
 
-    private LambdaQueryWrapper<MntItem> wrapper(ItemQuery q) {
+    /** 导出专用：按 id 游标每批 500 循环取到空批，条数无上界 */
+    public List<MntItem> listAllByCursor(ItemQuery q) {
+        List<MntItem> all = new ArrayList<>();
+        long lastId = 0L;
+        while (true) {
+            List<MntItem> batch = itemMapper.selectList(filter(q)
+                    .gt(MntItem::getId, lastId)
+                    .orderByAsc(MntItem::getId)
+                    .last("LIMIT " + EXPORT_BATCH));
+            if (batch == null || batch.isEmpty()) {
+                break;
+            }
+            all.addAll(batch);
+            lastId = batch.get(batch.size() - 1).getId();
+            if (batch.size() < EXPORT_BATCH) {
+                break;
+            }
+        }
+        return all;
+    }
+
+    /** 查询条件（不含排序，分页/游标各自决定顺序） */
+    private LambdaQueryWrapper<MntItem> filter(ItemQuery q) {
         LambdaQueryWrapper<MntItem> w = new LambdaQueryWrapper<>();
         w.eq(StringUtils.hasText(q.getSystem()), MntItem::getSystem, q.getSystem())
                 .eq(StringUtils.hasText(q.getMode()), MntItem::getMode, q.getMode())
@@ -90,8 +115,11 @@ public class MntItemService {
                     .or().like(MntItem::getOwner, kw)
                     .or().like(MntItem::getVendor, kw));
         }
-        w.orderByAsc(MntItem::getSystem).orderByAsc(MntItem::getId);
         return w;
+    }
+
+    private LambdaQueryWrapper<MntItem> wrapper(ItemQuery q) {
+        return filter(q).orderByAsc(MntItem::getSystem).orderByAsc(MntItem::getId);
     }
 
     public List<Map<String, Object>> options() {
@@ -283,7 +311,7 @@ public class MntItemService {
 
     public void export(ItemQuery q, HttpServletResponse response) {
         int year = q.getYear() == null ? LocalDate.now().getYear() : q.getYear();
-        List<MntItem> items = listAll(q);
+        List<MntItem> items = listAllByCursor(q);
         List<ItemExportRow> rows = buildExportRows(items, year);
         ExcelHelper.write(response, year + "年度维保计划", "年度维保计划", ItemExportRow.class, rows);
         archive(year, rows);

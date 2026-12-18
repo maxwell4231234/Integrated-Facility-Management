@@ -50,7 +50,12 @@
                             style="width: 100%" :disabled="!canWrite" />
           </el-form-item>
           <el-form-item label="维保人">
-            <el-input v-model="form.inspector" maxlength="32" :disabled="!canWrite" placeholder="实际作业人" />
+            <el-select v-model="form.inspector" filterable allow-create default-first-option clearable
+                       style="width: 100%" :disabled="!canWrite"
+                       placeholder="选择系统用户，或直接输入外部人员姓名"
+                       @change="onInspectorChange">
+              <el-option v-for="u in users" :key="u.id" :label="u.realName || ('用户' + u.id)" :value="u.realName" />
+            </el-select>
           </el-form-item>
           <el-form-item label="工单号">
             <el-input v-model="form.workOrder" maxlength="32" :disabled="!canWrite" placeholder="选填" />
@@ -139,6 +144,7 @@ import {
   attachBlobUrl, attachDelete, attachList, attachUpload, attachDownload,
   workComplete, workDelay, workGet, workLogs, workSave, workUndo
 } from '@/api/maintenance'
+import { userOptions as userOptionsApi } from '@/api/system'
 import { useMaintMetaStore } from '@/store/meta'
 import { useUserStore } from '@/store/user'
 
@@ -158,7 +164,19 @@ const previewVisible = ref(false)
 const previewing = ref(null)
 const previewSrc = ref('')
 
-const form = reactive({ status: 'PENDING', doneDate: null, inspector: '', workOrder: '', note: '' })
+const users = ref([])
+const form = reactive({ status: 'PENDING', doneDate: null, inspector: '', inspectorId: null, workOrder: '', note: '' })
+
+/** 从下拉选了系统用户 → 记住用户 id；手填外部姓名（或清空）→ inspectorId 置空 */
+function syncInspectorId() {
+  const name = form.inspector || ''
+  const u = users.value.find((x) => (x.realName || '') === name && name !== '')
+  form.inspectorId = u ? u.id : null
+}
+
+function onInspectorChange() {
+  syncInspectorId()
+}
 
 const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
 const canDelete = computed(() => userStore.hasPerm('maintenance', 'delete'))
@@ -187,6 +205,7 @@ async function load() {
       status: work.value.status || 'PENDING',
       doneDate: work.value.doneDate || null,
       inspector: work.value.inspector || '',
+      inspectorId: work.value.inspectorId ?? null,
       workOrder: work.value.workOrder || '',
       note: work.value.note || ''
     })
@@ -210,6 +229,7 @@ async function loadAttachments() {
 }
 
 async function save() {
+  syncInspectorId()
   saving.value = true
   try {
     await workSave(route.params.id, { ...form })
@@ -226,7 +246,10 @@ function openReport() {
 }
 
 async function onComplete() {
-  await workComplete(route.params.id, { doneDate: form.doneDate, inspector: form.inspector, note: form.note })
+  syncInspectorId()
+  await workComplete(route.params.id, {
+    doneDate: form.doneDate, inspector: form.inspector, inspectorId: form.inspectorId, note: form.note
+  })
   ElMessage.success('已标记完成')
   await load()
 }
@@ -287,6 +310,7 @@ watch(() => route.params.id, (v) => {
 
 onMounted(async () => {
   await metaStore.load()
+  users.value = (await userOptionsApi()) || []
   await load()
 })
 </script>

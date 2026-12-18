@@ -37,7 +37,7 @@ public interface MntWorkMapper extends BaseMapper<MntWork> {
     @Select("""
             SELECT item_id AS item_id, month AS month,
                    MAX(cycle_code) AS cycle_code,
-                   COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN status <> 'CANCEL' THEN 1 ELSE 0 END), 0) AS total,
                    SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) AS done_n,
                    SUM(CASE WHEN status = 'DELAY' THEN 1 ELSE 0 END) AS delay_n,
                    SUM(CASE WHEN status NOT IN ('DONE','CANCEL') AND plan_date < #{today} THEN 1 ELSE 0 END) AS overdue_n
@@ -58,7 +58,7 @@ public interface MntWorkMapper extends BaseMapper<MntWork> {
 
     /** 概览：全年汇总 */
     @Select("""
-            SELECT COUNT(*) AS total,
+            SELECT COALESCE(SUM(CASE WHEN status <> 'CANCEL' THEN 1 ELSE 0 END), 0) AS total,
                    SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) AS done_n,
                    SUM(CASE WHEN status = 'DELAY' THEN 1 ELSE 0 END) AS delay_n,
                    SUM(CASE WHEN status NOT IN ('DONE','CANCEL') AND plan_date < #{today} THEN 1 ELSE 0 END) AS overdue_n
@@ -68,7 +68,7 @@ public interface MntWorkMapper extends BaseMapper<MntWork> {
 
     /** 概览：逐月汇总 */
     @Select("""
-            SELECT month AS month, COUNT(*) AS total_n,
+            SELECT month AS month, COALESCE(SUM(CASE WHEN status <> 'CANCEL' THEN 1 ELSE 0 END), 0) AS total_n,
                    SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) AS done_n
             FROM mnt_work WHERE year = #{year} AND deleted = 0
             GROUP BY month ORDER BY month
@@ -77,7 +77,7 @@ public interface MntWorkMapper extends BaseMapper<MntWork> {
 
     /** 概览：按系统统计 */
     @Select("""
-            SELECT i.system AS grp, COUNT(*) AS total_n,
+            SELECT i.system AS grp, COALESCE(SUM(CASE WHEN w.status <> 'CANCEL' THEN 1 ELSE 0 END), 0) AS total_n,
                    SUM(CASE WHEN w.status = 'DONE' THEN 1 ELSE 0 END) AS done_n,
                    SUM(CASE WHEN w.status = 'DELAY' THEN 1 ELSE 0 END) AS delay_n
             FROM mnt_work w JOIN mnt_item i ON i.id = w.item_id
@@ -88,7 +88,7 @@ public interface MntWorkMapper extends BaseMapper<MntWork> {
 
     /** 概览：按执行方式统计 */
     @Select("""
-            SELECT i.mode AS grp, COUNT(*) AS total_n,
+            SELECT i.mode AS grp, COALESCE(SUM(CASE WHEN w.status <> 'CANCEL' THEN 1 ELSE 0 END), 0) AS total_n,
                    SUM(CASE WHEN w.status = 'DONE' THEN 1 ELSE 0 END) AS done_n,
                    SUM(CASE WHEN w.status = 'DELAY' THEN 1 ELSE 0 END) AS delay_n
             FROM mnt_work w JOIN mnt_item i ON i.id = w.item_id
@@ -102,7 +102,8 @@ public interface MntWorkMapper extends BaseMapper<MntWork> {
             <script>
             SELECT w.id AS id, w.year AS year, w.month AS month, w.seq AS seq, w.half AS half,
                    w.cycle_code AS cycle_code, w.plan_date AS plan_date, w.status AS status,
-                   w.done_date AS done_date, w.inspector AS inspector, w.work_order AS work_order,
+                   w.done_date AS done_date, w.inspector AS inspector, w.inspector_id AS inspector_id,
+                   w.work_order AS work_order,
                    w.note AS note,
                    i.id AS item_id, i.name AS item_name, i.system AS system, i.mode AS mode,
                    i.content AS content, i.owner AS owner, i.vendor AS vendor,
@@ -141,7 +142,7 @@ public interface MntWorkMapper extends BaseMapper<MntWork> {
 
     /** 单个项目的年度计数，用于项目库列表展示完成率 */
     @Select("""
-            SELECT item_id AS item_id, COUNT(*) AS total,
+            SELECT item_id AS item_id, COALESCE(SUM(CASE WHEN status <> 'CANCEL' THEN 1 ELSE 0 END), 0) AS total,
                    SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) AS done_n
             FROM mnt_work WHERE year = #{year} AND deleted = 0 GROUP BY item_id
             """)

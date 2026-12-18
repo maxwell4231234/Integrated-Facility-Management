@@ -14,6 +14,8 @@ public class WorkSaveRequest {
     private LocalDate doneDate;
     @Size(max = 64)
     private String inspector;
+    /** 维保人系统用户 id；手填外部人员时传 null */
+    private Long inspectorId;
     @Size(max = 64)
     private String workOrder;
     @Size(max = 1000)

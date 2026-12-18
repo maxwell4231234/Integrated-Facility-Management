@@ -21,6 +21,7 @@ public class MonthRow {
     private String status;
     private LocalDate doneDate;
     private String inspector;
+    private Long inspectorId;
     private String workOrder;
     private String note;
 
