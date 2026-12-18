@@ -18,8 +18,12 @@ import com.company.pm.maintenance.mapper.MntReportMapper;
 import com.company.pm.maintenance.mapper.MntWorkMapper;
 import com.company.pm.maintenance.support.CareTimeParser;
 import com.company.pm.maintenance.support.ReportItemConverter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -37,6 +41,8 @@ import java.util.Objects;
  */
 @Service
 public class MntReportService {
+
+    private static final Logger log = LoggerFactory.getLogger(MntReportService.class);
 
     private final MntReportMapper reportMapper;
     private final MntReportTplService tplService;
@@ -139,6 +145,11 @@ public class MntReportService {
         return r.getId();
     }
 
+    /**
+     * 保存报告：DB 事务里只写报告字段与 report_year/report_month，<b>不搬文件、不改 bundle_path /
+     * 照片路径</b>。事务提交后再单独小事务按「bundle_path 中的 {yyyy}/{MM} 是否等于报告年月」
+     * 决定是否搬迁报告包 —— 旧 version 触发 1009 回滚时文件与库都停在旧目录；搬迁失败下次保存自愈。
+     */
     @Transactional
     public void update(Long id, ReportSaveRequest req) {
         MntReport r = reportMapper.selectById(id);
@@ -146,17 +157,9 @@ public class MntReportService {
             throw BizException.notFound("报告不存在或已删除");
         }
         boolean sysChanged = !r.getSysCode().equals(req.getSysCode()) || !r.getTplCode().equals(req.getTplCode());
-        // 年月变更要跟着搬报告包目录，否则按年月归档会错位（文件还在旧的 {yyyy}/{MM}/ 下）
-        boolean ymChanged = (req.getReportYear() != null && !Objects.equals(r.getReportYear(), req.getReportYear()))
-                || (req.getReportMonth() != null && !Objects.equals(r.getReportMonth(), req.getReportMonth()));
 
         applyTemplateSnapshot(r, req, sysChanged);
         fill(r, req);
-
-        // 先搬文件、再写库：搬迁失败直接抛异常回滚，不会留下「库里是新年月、文件在旧目录」
-        if (ymChanged) {
-            bundleService.relocateForYearMonth(r, r.getReportYear(), r.getReportMonth());
-        }
 
         // 用「前端打开时持有的版本」做条件更新。若不回传则沿用刚读到的版本（退化为无保护）。
         // 关键点：不能用 selectById 刚拿到的 version 去比 —— 那样永远是同一份，冲突永远不触发。
@@ -169,6 +172,25 @@ public class MntReportService {
             // 乐观锁命中：别人先保存了，version 已变。绝不能静默覆盖，否则用户以为存上了、
             // 实际内容被丢掉。抛 conflict（1009），前端据此提示「已被他人修改」。
             throw BizException.conflict("这份报告已被他人修改，请刷新页面后重新编辑");
+        }
+
+        // 事务提交后再搬报告包（独立小事务写新路径）；搬迁异常只记日志，不把已提交的保存变成报错
+        Runnable relocate = () -> {
+            try {
+                bundleService.relocateIfNeeded(id);
+            } catch (RuntimeException e) {
+                log.warn("报告 {} 保存后按年月迁移报告包失败（下次保存自愈）：{}", id, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    relocate.run();
+                }
+            });
+        } else {
+            relocate.run();
         }
     }
 

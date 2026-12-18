@@ -1,10 +1,12 @@
 package com.company.pm.maintenance.controller;
 
 import com.company.pm.common.annotation.AuditLog;
+import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.common.exception.BizException;
+import com.company.pm.common.util.JsonUtils;
 import com.company.pm.maintenance.constant.MntConstants;
 import com.company.pm.maintenance.dto.request.AutoScheduleRequest;
 import com.company.pm.maintenance.dto.request.CellUpdateRequest;
@@ -93,32 +95,41 @@ public class ScheduleController {
     public R<Map<String, Object>> auto(@Valid @RequestBody AutoScheduleRequest req) {
         List<MntItem> items;
         if (req.getItemIds() != null && !req.getItemIds().isEmpty()) {
+            if (req.getItemIds().size() > 2000) {
+                throw BizException.param("单次重排项目数上限为 2000");
+            }
             items = itemMapper.selectBatchIds(req.getItemIds());
             if (items.isEmpty()) {
                 throw BizException.param("未找到指定项目");
             }
-            if (items.size() == 1 && (req.getCycle() != null || req.getStartMonth() != null
-                    || req.getAnchorDay() != null)) {
-                MntItem it = items.get(0);
-                if (MntConstants.isCycle(req.getCycle())) {
-                    it.setCycle(req.getCycle());
-                }
-                if (req.getStartMonth() != null) {
-                    it.setStartMonth(MntScheduleService.clampStartMonth(req.getStartMonth()));
-                }
-                if (req.getAnchorDay() != null) {
-                    it.setAnchorDay(MntScheduleService.clampAnchor(req.getAnchorDay()));
-                }
-                itemMapper.updateById(it);
-            }
         } else {
             items = itemMapper.selectList(new LambdaQueryWrapper<MntItem>().eq(MntItem::getActive, 1));
         }
-        int total = 0;
-        for (MntItem it : items) {
-            total += scheduleService.writeDates(it.getId(), req.getYear(), it.getCycle(),
-                    it.getStartMonth(), it.getAnchorDay()).getWorks();
+        if (items.size() > 2000) {
+            throw BizException.param("单次重排项目数上限为 2000");
         }
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(
+                Map.of("year", req.getYear(), "items", items.size()), 4000));
+
+        // 指定单个项目时可在重算前顺手改周期/起始月/基准日（项目设置单独落库；作业重算在 autoScheduleAll 事务内整批提交/回滚）
+        if (req.getItemIds() != null && items.size() == 1
+                && (req.getCycle() != null || req.getStartMonth() != null || req.getAnchorDay() != null)) {
+            MntItem it = items.get(0);
+            if (MntConstants.isCycle(req.getCycle())) {
+                it.setCycle(req.getCycle());
+            }
+            if (req.getStartMonth() != null) {
+                it.setStartMonth(MntScheduleService.clampStartMonth(req.getStartMonth()));
+            }
+            if (req.getAnchorDay() != null) {
+                it.setAnchorDay(MntScheduleService.clampAnchor(req.getAnchorDay()));
+            }
+            itemMapper.updateById(it);
+        }
+
+        int total = scheduleService.autoScheduleAll(items, req.getYear());
+        AuditContext.setAfter(JsonUtils.toJsonQuietly(
+                Map.of("year", req.getYear(), "items", items.size(), "works", total), 4000));
         return R.ok(Map.of("items", items.size(), "works", total, "year", req.getYear()));
     }
 }

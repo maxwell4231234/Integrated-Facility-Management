@@ -7,6 +7,7 @@ package com.company.pm.common.audit;
 public final class AuditContext {
 
     private static final ThreadLocal<String> BEFORE = new ThreadLocal<>();
+    private static final ThreadLocal<String> AFTER = new ThreadLocal<>();
     private static final ThreadLocal<Long> TARGET_ID = new ThreadLocal<>();
 
     private AuditContext() {
@@ -22,6 +23,17 @@ public final class AuditContext {
         return v;
     }
 
+    /** 业务层显式指定审计 after_json（不传则由切面按方法入参生成） */
+    public static void setAfter(String afterJson) {
+        AFTER.set(afterJson);
+    }
+
+    public static String takeAfter() {
+        String v = AFTER.get();
+        AFTER.remove();
+        return v;
+    }
+
     public static void setTargetId(Long id) {
         TARGET_ID.set(id);
     }
@@ -34,6 +46,7 @@ public final class AuditContext {
 
     public static void clear() {
         BEFORE.remove();
+        AFTER.remove();
         TARGET_ID.remove();
     }
 }

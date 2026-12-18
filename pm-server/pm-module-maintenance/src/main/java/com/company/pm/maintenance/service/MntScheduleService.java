@@ -10,6 +10,7 @@ import lombok.Data;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
@@ -202,6 +203,7 @@ public class MntScheduleService {
      * 物理删作业：固定先删附件行、再删作业行，500 一批。
      * 重排 / 清格 / 清年 / 清排 / 删项目全部共用，避免留下孤儿附件行。
      */
+    @Transactional(rollbackFor = Exception.class)
     public int deleteWorksPhysically(List<Long> workIds) {
         if (workIds == null || workIds.isEmpty()) {
             return 0;
@@ -228,6 +230,7 @@ public class MntScheduleService {
      *
      * @return 落库结果（按槽位处理条数 / 保留条数 / 删除条数）
      */
+    @Transactional(rollbackFor = Exception.class)
     public SlotWriteResult applySlots(Long itemId, int year, List<Slot> slots, Set<Integer> scopeMonths) {
         Set<Integer> scope = scopeMonths == null ? Set.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) : scopeMonths;
         List<MntWork> exists = workMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MntWork>()
@@ -279,6 +282,7 @@ public class MntScheduleService {
     }
 
     /** 整年重排：清理范围覆盖 1—12 月 */
+    @Transactional(rollbackFor = Exception.class)
     public SlotWriteResult writeDates(Long itemId, int year, String cycle, Integer startMonth, Integer anchorDay) {
         List<LocalDate> dates = generateDates(year, cycle, startMonth, anchorDay);
         return applySlots(itemId, year, slotsFromDates(cycle, dates),
@@ -289,6 +293,7 @@ public class MntScheduleService {
      * 单格排「两次不同频次」：如 半月/季度 → 第 1 次按半月、第 2 次按季度。
      * 日期沿用单格已知口径：第 1 次落在基准日，第 2 次落在基准日 +15 天（钳到月末）。
      */
+    @Transactional(rollbackFor = Exception.class)
     public SlotWriteResult syncCellCodes(Long itemId, int year, int month, List<String> codes, Integer anchorDay) {
         List<String> list = new ArrayList<>();
         for (String c : codes) {
@@ -314,6 +319,7 @@ public class MntScheduleService {
      * 手动改单格：半月固定拆 2 次（上/下），其余 1 次。
      * code 为空表示清空该月排程：只删「可丢弃」的空白 PENDING，其余保留并返回 kept。
      */
+    @Transactional(rollbackFor = Exception.class)
     public SlotWriteResult syncCell(Long itemId, int year, int month, String code, Integer anchorDay) {
         if (code == null || code.isBlank()) {
             List<MntWork> rows = workMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MntWork>()
@@ -367,6 +373,7 @@ public class MntScheduleService {
     }
 
     /** 批量：给一批项目整年重排（项目库「一键排程」） */
+    @Transactional(rollbackFor = Exception.class)
     public int autoScheduleAll(List<com.company.pm.maintenance.entity.MntItem> items, int year) {
         int total = 0;
         for (com.company.pm.maintenance.entity.MntItem it : items) {
@@ -380,6 +387,7 @@ public class MntScheduleService {
      * 清理某年「可丢弃」的空白未完成作业（导入勾选 clearYear 时用）。
      * DONE / DELAY / CANCEL 与已登记痕迹的 PENDING 一律保留，计入 kept。
      */
+    @Transactional(rollbackFor = Exception.class)
     public SlotWriteResult clearYearDisposable(int year) {
         List<MntWork> all = workMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MntWork>()
                 .eq(MntWork::getYear, year));
@@ -397,6 +405,7 @@ public class MntScheduleService {
      * 项目被停用 / 删除后，清掉该年度「尚未开始登记」的空白作业；DONE 与已登记痕迹的 PENDING 保留。
      * （统一走「可丢弃」判据，与重排 / 清格 / 清年同口径）
      */
+    @Transactional(rollbackFor = Exception.class)
     public SlotWriteResult clearPending(Long itemId, int year) {
         List<MntWork> rows = workMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MntWork>()
                 .eq(MntWork::getYear, year).eq(MntWork::getItemId, itemId));

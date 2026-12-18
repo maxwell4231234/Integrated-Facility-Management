@@ -1,6 +1,7 @@
 package com.company.pm.common.util;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -79,6 +80,22 @@ public final class JsonUtils {
             });
         } catch (Exception e) {
             return List.of();
+        }
+    }
+
+    /**
+     * 严格校验字节内容是一个 JSON 对象（非数组 / 非标量 / 非空字节）。
+     * 用于「存项目」这类把用户上传内容直接落盘的入口，避免任意文件塞进报告包。
+     */
+    public static boolean isJsonObject(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return false;
+        }
+        try {
+            JsonNode node = MAPPER.readTree(bytes);
+            return node != null && node.isObject();
+        } catch (Exception e) {
+            return false;
         }
     }
 

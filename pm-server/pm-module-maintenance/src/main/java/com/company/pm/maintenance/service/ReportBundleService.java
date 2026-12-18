@@ -3,6 +3,7 @@ package com.company.pm.maintenance.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.company.pm.common.exception.BizException;
+import com.company.pm.common.util.JsonUtils;
 import com.company.pm.common.storage.FileStorageService;
 import com.company.pm.common.storage.UploadPolicy;
 import com.company.pm.maintenance.dto.ReportItem;
@@ -17,7 +18,12 @@ import com.company.pm.maintenance.support.ReportItemConverter;
 import com.company.pm.maintenance.support.ReportPdfRenderer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.DigestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -123,23 +129,44 @@ public class ReportBundleService {
     }
 
     /**
-     * 报告的业务年月变了，把整个报告包从旧 {@code {yyyy}/{MM}/} 搬到新目录。
-     *
-     * <p>只替换年月前缀，目录名（{@code R{id}_{设备编号}}）原样保留 —— 设备编号改动
-     * 不触发搬迁，避免「改个编号就搬一次文件」。
-     *
-     * <p>顺序是「先搬文件、再改 DB」。若随后的 {@code updateById} 因乐观锁冲突回滚，
-     * 文件已在新位置、DB 仍指旧位置；下次保存时本方法会走「旧目录不存在 → 只改 DB」
-     * 分支自愈，不会丢文件。
-     *
-     * @return 是否真的搬迁了（没有报告包目录、或年月未变时返回 false）
+     * 保存事务提交之后调用：重新读库拿最新 report_year/month，比对 bundle_path 里
+     * 现存的 {yyyy}/{MM} 是否一致，不一致才搬迁（上次搬迁失败后本次保存自愈）。
+     * REQUIRES_NEW 保证是独立小事务，只写新路径，不掺进业务保存事务。
      */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public boolean relocateIfNeeded(Long reportId) {
+        MntReport r = reportMapper.selectById(reportId);
+        if (r == null) {
+            return false;
+        }
+        return relocateForYearMonth(r, r.getReportYear(), r.getReportMonth());
+    }
+
+    /**
+     * 报告的业务年月与报告包目录不一致时，把整个包从旧 {@code {yyyy}/{MM}/} 搬到新目录。
+     *
+     * <p>触发判据是「{@code bundle_path} 中的年月 != 报告的业务年月」，不依赖本次请求
+     * 是否显式改了年月 —— 上次搬迁失败时库里已按新年月、文件仍在旧目录，
+     * 下次保存自动自愈。
+     *
+     * <p>顺序：先把文件逐个 move 到新目录（目标有同名文件直接按冲突拒绝，不用
+     * REPLACE_EXISTING 静默覆盖），**全部成功后**才删旧目录与清空父目录；中途任一
+     * IO 失败把已搬文件搬回旧目录再抛业务错误。DB 写新路径在后续独立小事务里，
+     * 若 DB 失败同样把文件搬回，避免库与盘错位。
+     *
+     * @return 是否真的搬迁了（没有报告包、或年月已一致时返回 false）
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public boolean relocateForYearMonth(MntReport r, Integer year, Integer month) {
-        String cur = r.getBundlePath();
+        String cur = r == null ? null : r.getBundlePath();
         if (cur == null || cur.isBlank() || year == null || month == null) {
             return false;
         }
-        String dirName = cur.substring(cur.lastIndexOf('/') + 1);
+        int slash = cur.lastIndexOf('/');
+        if (slash < 0) {
+            return false;
+        }
+        String dirName = cur.substring(slash + 1);
         String target = MODULE + "/" + BIZ + "/" + year + "/" + String.format("%02d", month) + "/" + dirName;
         if (target.equals(cur)) {
             return false;
@@ -147,41 +174,92 @@ public class ReportBundleService {
 
         Path oldDir = storage.resolve(cur);
         Path newDir = storage.resolve(target);
+        List<Path> moved = new ArrayList<>();
         if (Files.isDirectory(oldDir)) {
+            List<Path> files = new ArrayList<>();
+            try (var it = Files.list(oldDir)) {
+                it.filter(Files::isRegularFile).forEach(files::add);
+            } catch (IOException e) {
+                throw new BizException("报告包迁移失败（" + cur + " → " + target + "）：读取旧目录失败：" + e.getMessage());
+            }
+            files.sort(Comparator.comparing(p -> p.getFileName().toString()));
+            // 先检查目标同名文件：静默覆盖会吃掉新目录里已有的文件，按冲突拒绝
+            for (Path p : files) {
+                Path dest = newDir.resolve(p.getFileName().toString());
+                if (Files.exists(dest)) {
+                    throw BizException.conflict("报告包迁移失败：目标目录已存在同名文件 " + p.getFileName()
+                            + "（" + cur + " → " + target + "）");
+                }
+            }
             try {
                 Files.createDirectories(newDir);
-                try (var it = Files.list(oldDir)) {
-                    for (Path p : it.toList()) {
-                        Files.move(p, newDir.resolve(p.getFileName().toString()),
-                                StandardCopyOption.REPLACE_EXISTING);
+                for (Path p : files) {
+                    Path dest = newDir.resolve(p.getFileName().toString());
+                    if (Files.exists(dest)) {
+                        throw BizException.conflict("报告包迁移失败：目标目录已存在同名文件 " + p.getFileName()
+                                + "（" + cur + " → " + target + "）");
                     }
+                    Files.move(p, dest);
+                    moved.add(dest);
                 }
+                // 全部搬完才删旧目录、清理变空的年月父目录
                 Files.deleteIfExists(oldDir);
                 pruneEmptyParents(oldDir);
+            } catch (RuntimeException e) {
+                rollbackMoved(moved, oldDir);
+                throw e;
             } catch (IOException e) {
+                rollbackMoved(moved, oldDir);
                 throw new BizException("报告包迁移失败（" + cur + " → " + target + "）：" + e.getMessage());
             }
         }
 
-        // 绕开乐观锁直接改路径：这是「文件已经在哪」的事实同步，不该被业务版本号拦住
-        reportMapper.update(null, new LambdaUpdateWrapper<MntReport>()
-                .eq(MntReport::getId, r.getId())
-                .set(MntReport::getBundlePath, target));
-        r.setBundlePath(target);
+        try {
+            // 绕开乐观锁直接改路径：这是「文件已经在哪」的事实同步，不该被业务版本号拦住
+            reportMapper.update(null, new LambdaUpdateWrapper<MntReport>()
+                    .eq(MntReport::getId, r.getId())
+                    .set(MntReport::getBundlePath, target));
+            r.setBundlePath(target);
 
-        String oldPrefix = cur + "/";
-        String newPrefix = target + "/";
-        List<MntReportPhoto> photos = photoMapper.selectList(new LambdaQueryWrapper<MntReportPhoto>()
-                .eq(MntReportPhoto::getReportId, r.getId()));
-        for (MntReportPhoto p : photos) {
-            String fp = p.getFilePath();
-            if (fp != null && fp.startsWith(oldPrefix)) {
-                p.setFilePath(newPrefix + fp.substring(oldPrefix.length()));
-                photoMapper.updateById(p);
+            String oldPrefix = cur + "/";
+            String newPrefix = target + "/";
+            List<MntReportPhoto> photos = photoMapper.selectList(new LambdaQueryWrapper<MntReportPhoto>()
+                    .eq(MntReportPhoto::getReportId, r.getId()));
+            for (MntReportPhoto p : photos) {
+                String fp = p.getFilePath();
+                if (fp != null && fp.startsWith(oldPrefix)) {
+                    p.setFilePath(newPrefix + fp.substring(oldPrefix.length()));
+                    photoMapper.updateById(p);
+                }
             }
+        } catch (RuntimeException e) {
+            rollbackMoved(moved, oldDir);
+            throw e;
         }
         log.info("报告包已按年月迁移 report={} {} → {}", r.getId(), cur, target);
         return true;
+    }
+
+    /** 把已搬到新目录的文件按逆序搬回旧目录（失败只记日志；迁移错误本身会继续抛出） */
+    private void rollbackMoved(List<Path> moved, Path oldDir) {
+        if (moved.isEmpty()) {
+            return;
+        }
+        try {
+            Files.createDirectories(oldDir);
+        } catch (IOException e) {
+            log.error("报告包迁移回滚失败：无法重建旧目录 {}", oldDir, e);
+            return;
+        }
+        for (int i = moved.size() - 1; i >= 0; i--) {
+            Path src = moved.get(i);
+            Path back = oldDir.resolve(src.getFileName().toString());
+            try {
+                Files.move(src, back);
+            } catch (IOException e) {
+                log.error("报告包迁移回滚失败：文件留在新目录 {}", src, e);
+            }
+        }
     }
 
     private String buildRelPath(MntReport r) {
@@ -232,7 +310,14 @@ public class ReportBundleService {
         return out;
     }
 
-    /** 上传/替换一格照片：同一格重传就覆盖，扩展名变了顺手清掉旧文件 */
+    /**
+     * 上传/替换一格照片：同一格重传就覆盖，扩展名变了清掉旧文件。
+     *
+     * <p>顺序固定：①先写新文件 ②DB upsert（并发唯一键冲突 / 乐观锁 rows=0 统一 1009），
+     * 失败清掉刚写的新文件 ③DB 成功并提交后再删旧扩展名文件。旧文件不在 DB 成功前删，
+     * 避免请求失败时把仍在引用的照片删没。
+     */
+    @Transactional(rollbackFor = Exception.class)
     public ReportPhotoVo savePhoto(Long reportId, int pageNo, int slotNo, MultipartFile file) {
         if (pageNo < 0 || slotNo < 0) {
             throw BizException.param("照片页序号不合法");
@@ -257,27 +342,20 @@ public class ReportBundleService {
         Path dir = ensureDir(r);
         String fileName = String.format("photo-%02d-%02d.%s", pageNo + 1, slotNo + 1, ext);
         Path target = dir.resolve(fileName);
+        String relPath = r.getBundlePath() + "/" + fileName;
+        // ① 先写新文件（失败不碰旧文件与 DB）
         try {
             Files.write(target, bytes);
         } catch (IOException e) {
             throw new BizException("照片写入失败：" + e.getMessage());
         }
-        String relPath = r.getBundlePath() + "/" + fileName;
 
         MntReportPhoto old = photoMapper.selectOne(new LambdaQueryWrapper<MntReportPhoto>()
                 .eq(MntReportPhoto::getReportId, reportId)
                 .eq(MntReportPhoto::getPageNo, pageNo)
                 .eq(MntReportPhoto::getSlotNo, slotNo));
-
+        String oldFilePath = old == null ? null : old.getFilePath();
         MntReportPhoto row = old == null ? new MntReportPhoto() : old;
-        if (old != null && old.getFilePath() != null && !old.getFilePath().equals(relPath)) {
-            // 换了扩展名：旧文件在同一目录里，直接删，不用担心共用（槽位文件名唯一）
-            try {
-                Files.deleteIfExists(storage.resolve(old.getFilePath()));
-            } catch (IOException ignored) {
-                log.debug("清理旧照片失败 {}", old.getFilePath());
-            }
-        }
         row.setReportId(reportId);
         row.setPageNo(pageNo);
         row.setSlotNo(slotNo);
@@ -285,15 +363,51 @@ public class ReportBundleService {
         row.setFilePath(relPath);
         row.setFileSize((long) bytes.length);
         row.setMd5(DigestUtils.md5DigestAsHex(bytes));
-        if (old == null) {
-            photoMapper.insert(row);
-        } else {
-            photoMapper.updateById(row);
+        // ② DB upsert：并发同槽位统一转 1009，失败清掉刚写的新文件
+        try {
+            if (old == null) {
+                photoMapper.insert(row);
+            } else {
+                int rows = photoMapper.updateById(row);
+                if (rows == 0) {
+                    throw BizException.conflict("照片槽位正在被修改，请重试");
+                }
+            }
+        } catch (DuplicateKeyException e) {
+            cleanupFailedPhoto(reportId, pageNo, slotNo, relPath, target);
+            throw BizException.conflict("照片槽位正在被修改，请重试");
+        } catch (RuntimeException e) {
+            cleanupFailedPhoto(reportId, pageNo, slotNo, relPath, target);
+            throw e;
+        }
+        // ③ DB 成功之后（事务提交后）才删旧扩展名文件
+        if (oldFilePath != null && !oldFilePath.equals(relPath)) {
+            deleteFileAfterCommit(storage.resolve(oldFilePath));
         }
         return toVo(reportId, row);
     }
 
-    /** 删一格照片：删索引行 + 删物理文件（槽位文件独占，删了不会误伤） */
+    /**
+     * 上传失败时清理刚写的新文件：若当前库里已有别的请求（胜出方）把槽位指向同一个
+     * 文件路径，则不能删——删了会把成功那张照片删成断链。
+     */
+    private void cleanupFailedPhoto(Long reportId, int pageNo, int slotNo, String relPath, Path target) {
+        try {
+            MntReportPhoto cur = photoMapper.selectOne(new LambdaQueryWrapper<MntReportPhoto>()
+                    .eq(MntReportPhoto::getReportId, reportId)
+                    .eq(MntReportPhoto::getPageNo, pageNo)
+                    .eq(MntReportPhoto::getSlotNo, slotNo));
+            if (cur != null && relPath.equals(cur.getFilePath())) {
+                return;
+            }
+            Files.deleteIfExists(target);
+        } catch (Exception e) {
+            log.warn("清理失败照片文件出错 {}：{}", relPath, e.getMessage());
+        }
+    }
+
+    /** 删一格照片：先删索引行，文件在事务提交后删（删文件失败只 warn，不影响删除结果） */
+    @Transactional(rollbackFor = Exception.class)
     public void deletePhoto(Long reportId, int pageNo, int slotNo) {
         requireReport(reportId);
         MntReportPhoto row = photoMapper.selectOne(new LambdaQueryWrapper<MntReportPhoto>()
@@ -305,11 +419,28 @@ public class ReportBundleService {
         }
         photoMapper.deleteBySlot(reportId, pageNo, slotNo);
         if (row.getFilePath() != null) {
+            deleteFileAfterCommit(storage.resolve(row.getFilePath()));
+        }
+    }
+
+    /** 事务提交后删文件；不在事务里（或同步未激活）则立即删。删不掉只 warn 不抛 500 */
+    private void deleteFileAfterCommit(Path file) {
+        Runnable task = () -> {
             try {
-                Files.deleteIfExists(storage.resolve(row.getFilePath()));
-            } catch (IOException ignored) {
-                log.debug("删除照片文件失败 {}", row.getFilePath());
+                Files.deleteIfExists(file);
+            } catch (IOException e) {
+                log.warn("删除照片文件失败 {}：{}", file, e.getMessage());
             }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
         }
     }
 
@@ -320,10 +451,9 @@ public class ReportBundleService {
         if (bytes == null || bytes.length == 0) {
             throw BizException.param("项目文件内容为空");
         }
-        // 轻量校验：必须是 UTF-8 JSON 对象，避免把任意文件塞进包目录
-        String head = new String(bytes, 0, Math.min(bytes.length, 64), java.nio.charset.StandardCharsets.UTF_8).trim();
-        if (!head.startsWith("{")) {
-            throw BizException.param("项目文件不是合法的 JSON");
+        // 用 Jackson 校验整段内容是 JSON 对象（非数组 / 非标量 / 语法必须完整合法）
+        if (!JsonUtils.isJsonObject(bytes)) {
+            throw BizException.param("项目文件不是合法的 JSON 对象");
         }
         return writeFixed(reportId, JSON_NAME, bytes);
     }
@@ -459,7 +589,8 @@ public class ReportBundleService {
         return i < 0 ? "" : path.substring(i + 1).toLowerCase(Locale.ROOT);
     }
 
-    private String writeFixed(Long reportId, String fileName, byte[] bytes) {
+    @Transactional(rollbackFor = Exception.class)
+    public String writeFixed(Long reportId, String fileName, byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
             throw BizException.param("内容为空");
         }

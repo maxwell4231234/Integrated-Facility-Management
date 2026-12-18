@@ -69,6 +69,7 @@ public class AuditAspect {
             Object[] args = pjp.getArgs();
             String[] names = sig.getParameterNames();
             String before = AuditContext.takeBefore();
+            String after = AuditContext.takeAfter();
             Long auditTarget = AuditContext.takeTargetId();
 
             List<Object> body = new ArrayList<>();
@@ -87,7 +88,7 @@ public class AuditAspect {
                 body.add(a);
             }
             e.setBeforeJson(before);
-            e.setAfterJson(JsonUtils.toJsonQuietly(redact(body), MAX_JSON));
+            e.setAfterJson(after != null ? after : JsonUtils.toJsonQuietly(redact(body), MAX_JSON));
             e.setTargetId(auditTarget);
             e.setIp(clientIp());
             auditStore.save(e);
