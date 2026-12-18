@@ -383,8 +383,15 @@ async function prefillFromWork(workId) {
     model.eqpId = p.eqpId
     model.reportYear = p.reportYear || model.reportYear
     model.reportMonth = p.reportMonth || model.reportMonth
-    model.sysCode = p.sysCode || templates.value[0]?.sysCode || ''
-    model.tplCode = p.tplCode || templates.value[0]?.cats?.[0]?.catCode || ''
+    if (p.tplMatched === false) {
+      // 项目所属系统匹配不到模板：留空让用户手动选，不套第一个模板的检查项
+      model.sysCode = ''
+      model.tplCode = ''
+      ElMessage.warning('未匹配到模板，请手动选择设备系统')
+    } else {
+      model.sysCode = p.sysCode || ''
+      model.tplCode = p.tplCode || ''
+    }
     model.titlePrefix = p.titlePrefix || ''
     model.docNo = p.docNo || ''
     model.docVersion = p.docVersion || ''

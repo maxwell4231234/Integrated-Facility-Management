@@ -7,8 +7,11 @@ export const reportOptions = () => request.get('/maintenance/reports/options')
 export const reportCreate = (data) => request.post('/maintenance/reports', data)
 export const reportUpdate = (id, data) => request.put(`/maintenance/reports/${id}`, data)
 export const reportDelete = (id) => request.delete(`/maintenance/reports/${id}`)
+// 旧状态接口（保留兼容，新前端改用 finalize / reopen）
 export const reportStatus = (id, status) =>
   request.post(`/maintenance/reports/${id}/status`, null, { params: { status } })
+export const reportFinalize = (id) => request.post(`/maintenance/reports/${id}/finalize`)
+export const reportReopen = (id) => request.post(`/maintenance/reports/${id}/reopen`)
 // 复制报告：列表页入口已下线（改为「查看」打开归档 PDF），后端 /duplicate 接口仍保留可用
 export const reportPrefillByWork = (workId) => request.get(`/maintenance/reports/prefill/work/${workId}`)
 

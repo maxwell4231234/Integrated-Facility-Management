@@ -38,6 +38,7 @@
       <el-table-column label="计划时间" width="104" align="center">
         <template #default="{ row }">
           <el-select :model-value="row.planWeek" size="small" class="week-select"
+                     :disabled="row.status === 'DONE' || row.status === 'CANCEL'"
                      :title="row.weekRange" @change="(v) => onMoveWeek(row, v)">
             <el-option v-for="w in 4" :key="w" :label="`第${w}周`" :value="w" />
           </el-select>

@@ -1,6 +1,7 @@
 package com.company.pm.maintenance.controller;
 
 import com.company.pm.common.annotation.AuditLog;
+import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.maintenance.constant.MntConstants;
@@ -72,10 +73,11 @@ public class ReportTplController {
         return R.ok();
     }
 
-    /** 恢复出厂模板：清空现有模板后重新灌入内置的 10 类 */
+    /** 恢复出厂模板：清空现有模板后重新灌入内置的 10 类（破坏性动作，需管理密码，审计独立记 reset_templates） */
     @PostMapping("/reset")
+    @RequireManagePassword
     @RequirePermission(module = MntConstants.SUB_REPORT_TEMPLATES, action = "template")
-    @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report_tpl")
+    @AuditLog(module = MntConstants.MODULE, action = "reset_templates", target = "mnt_report_tpl")
     public R<Integer> reset() throws Exception {
         return R.ok(tplService.reset(seeder.loadSeeds()));
     }

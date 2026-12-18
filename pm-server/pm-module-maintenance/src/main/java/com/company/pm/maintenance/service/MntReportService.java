@@ -3,7 +3,9 @@ package com.company.pm.maintenance.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.company.pm.common.api.PageResult;
+import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.exception.BizException;
+import com.company.pm.common.util.JsonUtils;
 import com.company.pm.maintenance.constant.MntConstants;
 import com.company.pm.maintenance.dto.ReportItem;
 import com.company.pm.maintenance.dto.query.ReportQuery;
@@ -132,9 +134,8 @@ public class MntReportService {
         MntReport r = new MntReport();
         applyTemplateSnapshot(r, req);
         fill(r, req);
-        if (r.getStatus() == null || r.getStatus().isBlank()) {
-            r.setStatus(MntConstants.REPORT_DRAFT);
-        }
+        // 新建固定草稿；状态只能经定稿/撤回接口改变（fill 不再接受请求里的 status）
+        r.setStatus(MntConstants.REPORT_DRAFT);
         if (r.getReportYear() == null) {
             r.setReportYear(LocalDate.now().getYear());
         }
@@ -155,6 +156,10 @@ public class MntReportService {
         MntReport r = reportMapper.selectById(id);
         if (r == null) {
             throw BizException.notFound("报告不存在或已删除");
+        }
+        // 定稿锁定：DONE 状态只能先撤回（reopen）再改，行级保存一律拒绝
+        if (MntConstants.REPORT_DONE.equals(r.getStatus())) {
+            throw BizException.param("报告已定稿，请先撤回再修改");
         }
         boolean sysChanged = !r.getSysCode().equals(req.getSysCode()) || !r.getTplCode().equals(req.getTplCode());
 
@@ -214,8 +219,23 @@ public class MntReportService {
         if (r == null) {
             throw BizException.notFound("报告不存在或已删除");
         }
+        AuditContext.setTargetId(id);
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(Map.of("status", r.getStatus() == null ? "" : r.getStatus()), 4000));
         r.setStatus(status);
         reportMapper.updateById(r);
+        AuditContext.setAfter(JsonUtils.toJsonQuietly(Map.of("status", status), 4000));
+    }
+
+    /** 定稿：草稿 → 已定稿（审计 action=finalize） */
+    @Transactional
+    public void finalizeReport(Long id) {
+        changeStatus(id, MntConstants.REPORT_DONE);
+    }
+
+    /** 撤回：已定稿 → 草稿（审计 action=reopen） */
+    @Transactional
+    public void reopenReport(Long id) {
+        changeStatus(id, MntConstants.REPORT_DRAFT);
     }
 
     /** 复制一份（照片不复制：新报告第一次上传照片时会建自己的报告包目录） */
@@ -232,6 +252,15 @@ public class MntReportService {
         r.setVersion(null);
         // 报告包目录跟着 id 走，复制出来的必须重新生成，否则两份报告会共用同一个目录
         r.setBundlePath(null);
+        // 照片页结构与审核/归档痕迹属于原报告，不清会跟着复制进新草稿；设备信息与检查项保留
+        r.setPhotoPages(null);
+        r.setArchiveDept(null);
+        r.setArchiveDate(null);
+        r.setArchiver(null);
+        r.setReviewer(null);
+        r.setOppo(0);
+        r.setOppoReviewer(null);
+        r.setReviewDate(null);
         r.setCreatedAt(null);
         r.setCreatedBy(null);
         r.setUpdatedAt(null);
@@ -270,6 +299,7 @@ public class MntReportService {
         out.put("owner", item == null ? "" : item.getOwner());
         out.put("vendor", item == null ? "" : item.getVendor());
 
+        out.put("tplMatched", tpl != null);
         if (tpl != null) {
             out.put("sysCode", tpl.getSysCode());
             out.put("sysName", tpl.getSysName());
@@ -283,6 +313,20 @@ public class MntReportService {
             out.put("materials", cat == null ? "" : cat.getMaterials());
             out.put("itemsText", cat == null ? "" : cat.getItems());
             out.put("items", cat == null ? List.of() : ReportItemConverter.fromText(cat.getItems(), null));
+        } else {
+            // 没匹配到模板：系统/类别留空，前端提示手动选择，不再套第一个模板
+            out.put("sysCode", "");
+            out.put("sysName", "");
+            out.put("titlePrefix", "");
+            out.put("docNo", "");
+            out.put("docVersion", "");
+            out.put("effDate", "");
+            out.put("tplCode", "");
+            out.put("tplName", "");
+            out.put("careType", "");
+            out.put("materials", "");
+            out.put("itemsText", "");
+            out.put("items", List.of());
         }
 
         // 保养时间：按计划日期生成「3.02」这种写法，落库前用户可改
@@ -345,9 +389,7 @@ public class MntReportService {
         if (req.getReportMonth() != null) {
             r.setReportMonth(req.getReportMonth());
         }
-        if (req.getStatus() != null && !req.getStatus().isBlank()) {
-            r.setStatus(req.getStatus());
-        }
+        // 不复写 status：新建固定 DRAFT，定稿/撤回只能走 finalize / reopen
         r.setSeq(req.getSeq());
         r.setDevNo(req.getDevNo());
         r.setDevName(req.getDevName());

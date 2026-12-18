@@ -9,6 +9,7 @@ import com.company.pm.maintenance.entity.MntReportTplCat;
 import com.company.pm.maintenance.mapper.MntReportTplCatMapper;
 import com.company.pm.maintenance.mapper.MntReportTplMapper;
 import com.company.pm.maintenance.support.ReportItemConverter;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -92,20 +93,20 @@ public class MntReportTplService {
         return List.of();
     }
 
-    /** 按维保模块系统分类（HVAC/FIRE/...）找默认模板，找不到取第一个 */
+    /**
+     * 按维保模块系统分类（HVAC/FIRE/...）找默认模板；找不到返回 null（不再拿第一个模板兜底，
+     * 否则别的系统的检查项会被误套进报告）。
+     */
     public ReportTplVo matchByMntSystem(String mntSystem) {
-        List<ReportTplVo> all = list();
-        if (all.isEmpty()) {
+        if (mntSystem == null || mntSystem.isBlank()) {
             return null;
         }
-        if (mntSystem != null && !mntSystem.isBlank()) {
-            for (ReportTplVo v : all) {
-                if (mntSystem.equalsIgnoreCase(v.getMntSystem())) {
-                    return v;
-                }
+        for (ReportTplVo v : list()) {
+            if (mntSystem.equalsIgnoreCase(v.getMntSystem())) {
+                return v;
             }
         }
-        return all.get(0);
+        return null;
     }
 
     @Transactional
@@ -141,13 +142,17 @@ public class MntReportTplService {
         t.setDocNo(nvl(req.getDocNo()));
         t.setDocVersion(nvl(req.getDocVersion()));
         t.setEffDate(nvl(req.getEffDate()));
-        if (t.getId() == null) {
-            tplMapper.insert(t);
-        } else {
-            tplMapper.updateById(t);
+        try {
+            if (t.getId() == null) {
+                tplMapper.insert(t);
+            } else {
+                tplMapper.updateById(t);
+            }
+            syncCats(t.getId(), req.getCats());
+        } catch (DuplicateKeyException e) {
+            // 并发新建同 sys_code（或同模板内重复 cat_code）撞唯一键 → 统一报冲突，不露 500
+            throw BizException.conflict("模板编码已存在");
         }
-
-        syncCats(t.getId(), req.getCats());
         return t.getId();
     }
 
@@ -183,9 +188,9 @@ public class MntReportTplService {
             }
             i++;
         }
-        // 请求里已移除的类别
+        // 请求里已移除的类别：物理删，否则 (tpl_id, cat_code) 唯一键仍被逻辑删的旧行占着
         for (MntReportTplCat orphan : byCode.values()) {
-            catMapper.deleteById(orphan.getId());
+            catMapper.physicalDeleteById(orphan.getId());
         }
     }
 
@@ -195,13 +200,21 @@ public class MntReportTplService {
         if (t == null) {
             throw BizException.notFound("模板不存在");
         }
-        catMapper.delete(new LambdaQueryWrapper<MntReportTplCat>().eq(MntReportTplCat::getTplId, id));
-        tplMapper.deleteById(id);
+        // 物理删：逻辑删会留下占着 uk_report_tpl_code / uk_report_tpl_cat 的行，同码重建会唯一键冲突
+        catMapper.physicalDeleteByTplId(id);
+        tplMapper.physicalDeleteById(id);
     }
 
+    /** 排序号取「现存最大 sort_no + 1」，删中间模板后新建不会和遗留 sort_no 重复 */
     private int nextSortNo() {
-        Long n = tplMapper.selectCount(null);
-        return n == null ? 0 : n.intValue();
+        List<MntReportTpl> last = tplMapper.selectList(new LambdaQueryWrapper<MntReportTpl>()
+                .select(MntReportTpl::getSortNo)
+                .orderByDesc(MntReportTpl::getSortNo)
+                .last("limit 1"));
+        if (last.isEmpty() || last.get(0).getSortNo() == null) {
+            return 0;
+        }
+        return last.get(0).getSortNo() + 1;
     }
 
     // ---------------------------------------------------------------- 内置模板灌入
@@ -251,8 +264,9 @@ public class MntReportTplService {
     /** 恢复内置模板：清空后重新灌入 */
     @Transactional
     public int reset(List<SeedTpl> seeds) {
-        catMapper.delete(new LambdaQueryWrapper<MntReportTplCat>());
-        tplMapper.delete(new LambdaQueryWrapper<MntReportTpl>());
+        // 物理清空再灌入，连续 reset 不会撞唯一键
+        catMapper.physicalDeleteAll();
+        tplMapper.physicalDeleteAll();
         return seedIfEmpty(seeds);
     }
 

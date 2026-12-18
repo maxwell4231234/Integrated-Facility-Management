@@ -278,6 +278,7 @@ public class MntWorkService {
         AuditContext.setTargetId(id);
 
         boolean statusGiven = StringUtils.hasText(req.getStatus());
+        LocalDate oldDone = work.getDoneDate();
         if (statusGiven) {
             if (!MntConstants.isStatus(req.getStatus())) {
                 throw BizException.param("作业状态不合法");
@@ -287,8 +288,12 @@ public class MntWorkService {
         if (MntConstants.STATUS_DONE.equals(work.getStatus())) {
             if (req.getDoneDate() != null) {
                 work.setDoneDate(req.getDoneDate());
+            } else if (oldDone != null) {
+                // 库里已有完成日期 → 未显式传 doneDate 就保留原值，
+                // 不能因为前端把 status=DONE 一起回传就把原完成日期改成今天
+                work.setDoneDate(oldDone);
             } else if (statusGiven) {
-                // 本次刚转为完成且没给日期 → 记今天；只改备注等场景保留原完成日期
+                // 首次转完成且没给日期 → 记今天
                 work.setDoneDate(LocalDate.now());
             }
         } else if (req.getDoneDate() != null) {
@@ -321,9 +326,19 @@ public class MntWorkService {
         if (work == null) {
             throw BizException.notFound("作业不存在或已删除");
         }
+        if (MntConstants.STATUS_DONE.equals(work.getStatus())) {
+            throw BizException.param("已完成的作业不能改计划周");
+        }
+        if (MntConstants.STATUS_CANCEL.equals(work.getStatus())) {
+            throw BizException.param("已取消的作业不能改计划周");
+        }
         LocalDate old = work.getPlanDate();
         if (old == null) {
             throw BizException.param("该作业没有计划日期");
+        }
+        if (work.getYear() == null || work.getMonth() == null
+                || old.getYear() != work.getYear() || old.getMonthValue() != work.getMonth()) {
+            throw BizException.param("作业计划日期不在所属年月内，不能改计划周");
         }
         AuditContext.setBefore(JsonUtils.toJsonQuietly(get(id), 4000));
         AuditContext.setTargetId(id);

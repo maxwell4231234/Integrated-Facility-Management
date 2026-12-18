@@ -118,9 +118,10 @@ import {
   bundleFileBlob,
   bundleFiles,
   reportDelete,
+  reportFinalize,
   reportOptions,
   reportPage,
-  reportStatus
+  reportReopen
 } from '@/api/report'
 
 const router = useRouter()
@@ -180,13 +181,13 @@ async function onFinalize(row) {
   await ElMessageBox.confirm(`确定把「${row.devName || row.sysName}」的报告定稿？定稿后仍可撤回修改。`, '定稿', {
     type: 'warning'
   })
-  await reportStatus(row.id, 'DONE')
+  await reportFinalize(row.id)
   ElMessage.success('已定稿')
   load()
 }
 
 async function onReopen(row) {
-  await reportStatus(row.id, 'DRAFT')
+  await reportReopen(row.id)
   ElMessage.success('已撤回为草稿')
   load()
 }

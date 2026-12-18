@@ -78,6 +78,30 @@ public class ReportController {
         return R.ok();
     }
 
+    /**
+     * 定稿：草稿 → 已定稿（审计 action=finalize）。定稿后行级保存返回 1001，须先 reopen。
+     */
+    @PostMapping("/{id}/finalize")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
+    @AuditLog(module = MntConstants.MODULE, action = "finalize", target = "mnt_report")
+    public R<Void> finalizeReport(@PathVariable Long id) {
+        reportService.finalizeReport(id);
+        return R.ok();
+    }
+
+    /** 撤回：已定稿 → 草稿（审计 action=reopen） */
+    @PostMapping("/{id}/reopen")
+    @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
+    @AuditLog(module = MntConstants.MODULE, action = "reopen", target = "mnt_report")
+    public R<Void> reopenReport(@PathVariable Long id) {
+        reportService.reopenReport(id);
+        return R.ok();
+    }
+
+    /**
+     * 旧状态接口：保留兼容老页面，新前端改用 /finalize 与 /reopen。
+     */
+    @Deprecated
     @PostMapping("/{id}/status")
     @RequirePermission(module = MntConstants.SUB_REPORTS, action = "write")
     @AuditLog(module = MntConstants.MODULE, action = "update", target = "mnt_report")
