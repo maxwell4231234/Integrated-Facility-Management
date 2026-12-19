@@ -25,6 +25,7 @@ import com.company.pm.task.dto.request.TaskSaveRequest;
 import com.company.pm.task.dto.vo.DashboardVo;
 import com.company.pm.task.dto.vo.DeliverableVo;
 import com.company.pm.task.dto.vo.ProgressVo;
+import com.company.pm.task.dto.vo.TaskDashStat;
 import com.company.pm.task.dto.vo.TaskImportResultVo;
 import com.company.pm.task.dto.vo.TaskVo;
 import com.company.pm.task.entity.TskDeliverable;
@@ -52,7 +53,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -111,14 +112,17 @@ public class TskTaskService {
         return toVo(t, dels, progress, deliverableService.toVos(dels));
     }
 
+    /**
+     * 预警清单（S6-04）：排除终态（DONE/CANCELLED），含历史逾期；
+     * 排序：已逾期在前（计划结束日升序 = 逾期最久在前），再近 N 天到期（计划结束日升序）。
+     */
     public List<TaskVo> expiring(Integer days) {
         int d = days == null ? 7 : days;
+        if (d < 0 || d > 3650) {
+            throw BizException.param("提醒天数应在 0-3650 之间");
+        }
         LocalDate today = LocalDate.now();
-        return toVos(taskMapper.selectList(null), false).stream()
-                .filter(v -> Boolean.TRUE.equals(v.getOverdue())
-                        || (v.getPlanEnd() != null && !v.getPlanEnd().isAfter(today.plusDays(d))))
-                .sorted(Comparator.comparing(TaskVo::getPlanEnd, Comparator.nullsLast(Comparator.naturalOrder())))
-                .collect(Collectors.toList());
+        return toVos(taskMapper.selectExpiring(today, today.plusDays(d)), false);
     }
 
     private LambdaQueryWrapper<TskTask> wrapper(TaskQuery q) {
@@ -129,11 +133,18 @@ public class TskTaskService {
                 .ge(q.getPlanStartFrom() != null, TskTask::getPlanStart, q.getPlanStartFrom())
                 .le(q.getPlanStartTo() != null, TskTask::getPlanStart, q.getPlanStartTo());
         LocalDate today = LocalDate.now();
-        if (TskConstants.STATUS_OVERDUE.equals(q.getStatus()) || Boolean.TRUE.equals(q.getOverdueOnly())) {
+        // 语义（S6-04）：status=OVERDUE 等价于「只看逾期」；具体 status 与 overdueOnly 为「叠加」关系
+        // （同时满足），如 status=DOING + overdueOnly=true 表示「进行中且已逾期」；
+        // 想要不限状态只看逾期请传 status=OVERDUE 或清空 status。
+        if (TskConstants.STATUS_OVERDUE.equals(q.getStatus())) {
             w.lt(TskTask::getPlanEnd, today)
                     .notIn(TskTask::getStatus, List.of(TskConstants.STATUS_DONE, TskConstants.STATUS_CANCELLED));
         } else if (StringUtils.hasText(q.getStatus())) {
             w.eq(TskTask::getStatus, q.getStatus());
+        }
+        if (Boolean.TRUE.equals(q.getOverdueOnly())) {
+            w.lt(TskTask::getPlanEnd, today)
+                    .notIn(TskTask::getStatus, List.of(TskConstants.STATUS_DONE, TskConstants.STATUS_CANCELLED));
         }
         if (Boolean.TRUE.equals(q.getMissingDeliverableOnly())) {
             w.inSql(TskTask::getId, "SELECT task_id FROM tsk_deliverable WHERE deleted = 0 AND required_flag = 1 AND status <> 'ACCEPTED'");
@@ -411,54 +422,48 @@ public class TskTaskService {
 
     // ---------------------------------------------------------------- 概览
 
+    /**
+     * 概览（S6-04）：SQL 聚合（概要 1 + 月度 1 + 预警 Top20 1 + 批量交付物 1），不加载全表、无 N+1。
+     * 口径：total 含全部状态；doneRate 分母 = total - cancelled；monthly 按 plan_start 月份统计
+     * （含全部状态，done 为已完成数，与 total/done 同一批任务）；expiringList 为未终止且 plan_end <= today+7，
+     * 已逾期在前（最久逾期在前）再近 7 天到期，最多 20 条。
+     */
     public DashboardVo dashboard() {
-        List<TskTask> all = taskMapper.selectList(null);
-        DashboardVo vo = new DashboardVo();
-        vo.setTotal(all.size());
         LocalDate today = LocalDate.now();
-        int doing = 0, done = 0, overdue = 0, expiring7 = 0;
-        int[] monthTotal = new int[13];
-        int[] monthDone = new int[13];
-        List<TaskVo> expiring = new ArrayList<>();
-        for (TskTask t : all) {
-            String st = t.getStatus() == null ? "" : t.getStatus();
-            if (TskConstants.STATUS_DONE.equals(st)) {
-                done++;
-            } else if (TskConstants.STATUS_DOING.equals(st)) {
-                doing++;
-            }
-            boolean ov = isOverdue(t);
-            if (ov) {
-                overdue++;
-            }
-            if (!TskConstants.isTerminal(st) && t.getPlanEnd() != null) {
-                long days = ChronoUnit.DAYS.between(today, t.getPlanEnd());
-                if (days >= 0 && days <= 7) {
-                    expiring7++;
-                }
-                if (days <= 7) {
-                    expiring.add(toVo(t, listDeliverables(t.getId()), null, null));
-                }
-            }
-            if (t.getPlanStart() != null) {
-                int m = t.getPlanStart().getMonthValue();
-                monthTotal[m]++;
-                if (TskConstants.STATUS_DONE.equals(st)) {
-                    monthDone[m]++;
-                }
+        LocalDate end = today.plusDays(7);
+        TaskDashStat s = taskMapper.selectDashStat(today, end);
+        if (s == null) {
+            s = new TaskDashStat();
+        }
+        long total = nvl(s.getTotal());
+        long done = nvl(s.getDone());
+        long cancelled = nvl(s.getCancelled());
+        DashboardVo vo = new DashboardVo();
+        vo.setTotal((int) total);
+        vo.setDoing((int) nvl(s.getDoing()));
+        vo.setDone((int) done);
+        vo.setOverdue((int) nvl(s.getOverdue()));
+        vo.setExpiring7((int) nvl(s.getExpiring7()));
+        long rateBase = total - cancelled;
+        vo.setDoneRateLabel(rateBase <= 0 ? "-" : Math.round(done * 100.0 / rateBase) + "%");
+
+        Map<Integer, DashboardVo.MonthCount> byMonth = new HashMap<>();
+        for (DashboardVo.MonthCount mc : taskMapper.selectMonthly()) {
+            if (mc.getMonth() >= 1 && mc.getMonth() <= 12) {
+                byMonth.put(mc.getMonth(), mc);
             }
         }
-        vo.setDoing(doing);
-        vo.setDone(done);
-        vo.setOverdue(overdue);
-        vo.setExpiring7(expiring7);
-        vo.setDoneRateLabel(all.isEmpty() ? "-" : Math.round(done * 100.0 / all.size()) + "%");
-        expiring.sort(Comparator.comparing(TaskVo::getPlanEnd, Comparator.nullsLast(Comparator.naturalOrder())));
-        vo.setExpiringList(expiring.stream().limit(20).collect(Collectors.toList()));
         for (int m = 1; m <= 12; m++) {
-            vo.getMonthly().add(new DashboardVo.MonthCount(m, monthTotal[m], monthDone[m]));
+            DashboardVo.MonthCount mc = byMonth.get(m);
+            vo.getMonthly().add(new DashboardVo.MonthCount(m,
+                    mc == null ? 0 : mc.getTotal(), mc == null ? 0 : mc.getDone()));
         }
+        vo.setExpiringList(toVos(taskMapper.selectExpiringTop(today, end), false));
         return vo;
+    }
+
+    private static long nvl(Long v) {
+        return v == null ? 0L : v;
     }
 
     // ---------------------------------------------------------------- 导出 / 模板 / 导入

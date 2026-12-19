@@ -88,15 +88,15 @@
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button v-if="canWrite && row.status === 'TODO'" link type="primary" @click="onStart(row)">开始</el-button>
-          <el-button v-if="canWrite && row.status !== 'DONE' && row.status !== 'CANCELLED'" link type="primary" @click="openProgress(row)">上报</el-button>
+          <el-button v-if="canWrite && !isTerminal(row.status)" link type="primary" @click="openProgress(row)">上报</el-button>
           <el-dropdown v-if="canWrite || canDelete" trigger="click" style="margin-left: 4px" @command="(c) => onAction(c, row)">
             <el-button link type="primary">更多</el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item v-if="canWrite && row.status !== 'DONE' && row.status !== 'CANCELLED'" command="complete">完成</el-dropdown-item>
-                <el-dropdown-item v-if="canWrite && row.status !== 'DONE' && row.status !== 'CANCELLED'" command="rollback">进度调整</el-dropdown-item>
-                <el-dropdown-item v-if="canWrite" command="edit">编辑</el-dropdown-item>
-                <el-dropdown-item v-if="canDelete && row.status !== 'DONE' && row.status !== 'CANCELLED'" command="cancel" divided>取消任务</el-dropdown-item>
+                <el-dropdown-item v-if="canWrite && !isTerminal(row.status)" command="complete">完成</el-dropdown-item>
+                <el-dropdown-item v-if="canWrite && row.status !== 'CANCELLED'" command="rollback">进度调整</el-dropdown-item>
+                <el-dropdown-item v-if="canWrite && !isTerminal(row.status)" command="edit">编辑</el-dropdown-item>
+                <el-dropdown-item v-if="canDelete && !isTerminal(row.status)" command="cancel" divided>取消任务</el-dropdown-item>
                 <el-dropdown-item v-if="canDelete" command="delete" divided>删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -132,7 +132,7 @@
 
         <div class="d-head">
           <span>进度历史</span>
-          <el-button v-if="canWrite && detail.status !== 'DONE' && detail.status !== 'CANCELLED'" size="small" type="primary" plain @click="openProgress(detail)">上报进度</el-button>
+          <el-button v-if="canWrite && !isTerminal(detail.status)" size="small" type="primary" plain @click="openProgress(detail)">上报进度</el-button>
         </div>
         <el-timeline v-if="detail.progressList && detail.progressList.length" class="timeline">
           <el-timeline-item v-for="p in detail.progressList" :key="p.id" :type="p.rollbackFlag ? 'warning' : (p.progress >= 100 ? 'success' : 'primary')"
@@ -148,7 +148,7 @@
 
         <div class="d-head">
           <span>交付物</span>
-          <el-button v-if="canWrite && detail.status !== 'DONE' && detail.status !== 'CANCELLED'" size="small" type="primary" plain @click="openDeliverable(null)">新增交付物</el-button>
+          <el-button v-if="canDeliverableWrite && !isTerminal(detail.status)" size="small" type="primary" plain @click="openDeliverable(null)">新增交付物</el-button>
         </div>
         <el-table :data="detail.deliverables || []" size="small" border empty-text="暂无交付物">
           <el-table-column prop="name" label="名称" min-width="140" />
@@ -165,7 +165,7 @@
           </el-table-column>
           <el-table-column label="操作" width="180" fixed="right">
             <template #default="{ row }">
-              <template v-if="canWrite && detail.status !== 'DONE' && detail.status !== 'CANCELLED'">
+              <template v-if="canDeliverableWrite && !isTerminal(detail.status)">
                 <el-button v-if="row.status !== 'ACCEPTED'" link type="primary" @click="onDelSubmit(row)">提交</el-button>
                 <el-button v-if="row.status === 'SUBMITTED'" link type="success" @click="onDelAccept(row)">验收</el-button>
                 <el-button v-if="row.status === 'SUBMITTED'" link type="warning" @click="onDelReject(row)">驳回</el-button>
@@ -221,8 +221,25 @@
         <el-form-item label="任务描述">
           <el-input v-model="form.description" type="textarea" :rows="3" maxlength="2000" placeholder="干什么、做到什么程度" />
         </el-form-item>
+        <el-form-item label="成果小结">
+          <el-input v-model="form.resultSummary" maxlength="500" placeholder="可选，完成后填写成果/结论" />
+        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" maxlength="500" />
+        </el-form-item>
+        <el-form-item v-if="!editRow" label="初始交付物">
+          <div class="del-list">
+            <div v-for="(d, i) in form.deliverables" :key="i" class="del-row">
+              <el-input v-model="d.name" maxlength="200" placeholder="交付物名称，如：检修报告" />
+              <el-select v-model="d.deliverableType" style="width: 110px">
+                <el-option v-for="t in deliverableTypes" :key="t.value" :label="t.label" :value="t.value" />
+              </el-select>
+              <el-checkbox v-model="d.requiredFlag" :true-value="1" :false-value="0">必备</el-checkbox>
+              <el-button link type="danger" @click="form.deliverables.splice(i, 1)">移除</el-button>
+            </div>
+            <el-button link type="primary" @click="addDeliverableRow">+ 添加交付物</el-button>
+            <div class="del-tip">名称留空的交付物不会创建；必备交付物全部验收后才能上报 100% / 完成任务。</div>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -235,7 +252,7 @@
     <el-dialog v-model="progressVisible" title="上报进度" width="460px" :close-on-click-modal="false">
       <el-form label-width="80px">
         <el-form-item label="进度">
-          <el-slider v-model="progressForm.progress" :min="0" :max="100" show-input />
+          <el-slider v-model="progressForm.progress" :min="Number(progressRow?.progress || 0)" :max="100" show-input />
         </el-form-item>
         <el-form-item label="日期">
           <el-date-picker v-model="progressForm.reportDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
@@ -252,10 +269,10 @@
 
     <!-- 进度回退弹窗 -->
     <el-dialog v-model="rollbackVisible" title="进度调整（需管理密码）" width="460px" :close-on-click-modal="false">
-      <div class="tip">下调进度需管理密码授权，且会记录原因。已完成的任务回退到 100% 以下会回到「进行中」。</div>
+      <div class="tip">下调进度需管理密码授权，且会记录原因。已完成的任务回退到 100% 以下会回到「进行中」并清空实际完成时间；回退目标最高 99%，要完成任务请走「完成」或上报 100%。</div>
       <el-form label-width="80px">
         <el-form-item label="新进度">
-          <el-slider v-model="rollbackForm.progress" :min="0" :max="100" show-input />
+          <el-slider v-model="rollbackForm.progress" :min="0" :max="99" show-input />
         </el-form-item>
         <el-form-item label="原因" required>
           <el-input v-model="rollbackForm.reason" type="textarea" :rows="2" maxlength="500" placeholder="必填" />
@@ -307,7 +324,7 @@
         <div class="el-upload__text">把 Excel 拖到这里，或<em>点击选择</em></div>
       </el-upload>
       <div v-if="importFile" class="picked">已选择：{{ importFile.name }}</div>
-      <el-checkbox v-model="importOverwrite" class="ov">覆盖同名任务（不勾选则跳过）</el-checkbox>
+      <el-checkbox v-model="importOverwrite" class="ov">覆盖同名任务（已完成/已取消会被跳过，其余同名任务的字段会被覆盖）</el-checkbox>
       <div v-if="importResult" class="import-result">
         <div class="res-line">
           共 {{ importResult.total }} 行 ·
@@ -342,10 +359,31 @@ import {
 import { useUserStore } from '@/store/user'
 
 const userStore = useUserStore()
-const canWrite = computed(() => userStore.hasPerm('task', 'write'))
-const canDelete = computed(() => userStore.hasPerm('task', 'delete'))
-const canImport = computed(() => userStore.hasPerm('task', 'import'))
-const canExport = computed(() => userStore.hasPerm('task', 'export'))
+// 任务与交付物是后端两个独立子模块权限：分别判定，避免只授一个却露出另一组写按钮
+const canWrite = computed(() => userStore.hasPerm('task.tasks', 'write'))
+const canDelete = computed(() => userStore.hasPerm('task.tasks', 'delete'))
+const canImport = computed(() => userStore.hasPerm('task.tasks', 'import'))
+const canExport = computed(() => userStore.hasPerm('task.tasks', 'export'))
+const canDeliverableWrite = computed(() => userStore.hasPerm('task.deliverables', 'write'))
+
+const isTerminal = (status) => status === 'DONE' || status === 'CANCELLED'
+
+/** 本地日期 YYYY-MM-DD（不用 toISOString：UTC+8 凌晨会变成前一天） */
+function todayStr() {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** 确认框取消不抛未捕获 rejection */
+async function confirmAction(message, title, opts = {}) {
+  try {
+    await ElMessageBox.confirm(message, title, { type: 'warning', ...opts })
+    return true
+  } catch (e) {
+    return false
+  }
+}
 
 const loading = ref(false)
 const saving = ref(false)
@@ -456,8 +494,15 @@ const formRef = ref(null)
 const form = reactive({
   name: '', taskType: 'OTHER', priority: 'P2', ownerName: '',
   planStart: '', planEnd: '', projectName: '', eqpName: '', itemName: '',
-  description: '', remark: ''
+  description: '', resultSummary: '', remark: '',
+  // 关联 ID 不进输入框但必须随编辑回传，否则后端 apply 会把关联清空
+  ownerUserId: null, projectId: null, eqpId: null, itemId: null,
+  deliverables: []
 })
+const emptyDeliverable = () => ({ name: '', deliverableType: 'OTHER', requiredFlag: 1 })
+function addDeliverableRow() {
+  form.deliverables.push(emptyDeliverable())
+}
 const rules = {
   name: [{ required: true, message: '请填写任务名称', trigger: 'blur' }],
   ownerName: [{ required: true, message: '请填写责任人', trigger: 'blur' }],
@@ -470,13 +515,19 @@ function openForm(row) {
     Object.assign(form, {
       name: row.name, taskType: row.taskType, priority: row.priority, ownerName: row.ownerName,
       planStart: row.planStart, planEnd: row.planEnd, projectName: row.projectName,
-      eqpName: row.eqpName, itemName: row.itemName, description: row.description, remark: row.remark
+      eqpName: row.eqpName, itemName: row.itemName, description: row.description,
+      resultSummary: row.resultSummary || '', remark: row.remark,
+      ownerUserId: row.ownerUserId ?? null, projectId: row.projectId ?? null,
+      eqpId: row.eqpId ?? null, itemId: row.itemId ?? null,
+      deliverables: []
     })
   } else {
     Object.assign(form, {
       name: '', taskType: 'OTHER', priority: 'P2', ownerName: '',
       planStart: '', planEnd: '', projectName: '', eqpName: '', itemName: '',
-      description: '', remark: ''
+      description: '', resultSummary: '', remark: '',
+      ownerUserId: null, projectId: null, eqpId: null, itemId: null,
+      deliverables: []
     })
   }
   formVisible.value = true
@@ -490,15 +541,21 @@ async function onSave() {
   }
   saving.value = true
   try {
+    const body = { ...form }
+    // 编辑不提交交付物清单（后端 update 不处理 deliverables）
+    if (editRow.value) delete body.deliverables
+    else body.deliverables = form.deliverables.filter((d) => (d.name || '').trim())
     if (editRow.value) {
-      await taskUpdate(editRow.value.id, form)
+      await taskUpdate(editRow.value.id, body)
       ElMessage.success('已保存')
     } else {
-      await taskCreate(form)
+      await taskCreate(body)
       ElMessage.success('已创建')
     }
     formVisible.value = false
     await reload()
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
@@ -506,9 +563,11 @@ async function onSave() {
 
 // ---------------------------------------------------------------- 行操作
 async function onStart(row) {
-  await taskStart(row.id)
-  ElMessage.success('已开始')
-  await reload()
+  try {
+    await taskStart(row.id)
+    ElMessage.success('已开始')
+    await reload()
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 const progressVisible = ref(false)
@@ -518,7 +577,7 @@ const progressForm = reactive({ progress: 0, reportDate: '', note: '' })
 function openProgress(row) {
   progressRow.value = row
   progressForm.progress = row.progress || 0
-  progressForm.reportDate = new Date().toISOString().slice(0, 10)
+  progressForm.reportDate = todayStr()
   progressForm.note = ''
   progressVisible.value = true
 }
@@ -531,6 +590,8 @@ async function onProgressSave() {
     progressVisible.value = false
     if (detailVisible.value) await openDetail(progressRow.value)
     await reload()
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
@@ -549,17 +610,20 @@ async function onAction(cmd, row) {
 }
 
 async function onComplete(row) {
-  await ElMessageBox.confirm(
-    `完成任务前会校验必备交付物是否已验收。确定完成「${row.name}」吗？`, '完成任务', { type: 'warning' })
-  const res = await taskComplete(row.id)
-  ElMessage.success('已完成')
-  if (detailVisible.value) detail.value = res
-  await reload()
+  if (!(await confirmAction(
+    `完成任务前会校验必备交付物是否已验收。确定完成「${row.name}」吗？`, '完成任务'))) return
+  try {
+    const res = await taskComplete(row.id)
+    ElMessage.success('已完成')
+    if (detailVisible.value) detail.value = res
+    await reload()
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 function openRollback(row) {
   rollbackRow.value = row
-  rollbackForm.progress = row.progress || 0
+  // 回退目标最高 99%（后端也拒绝 100%：要完成请走完成或上报）
+  rollbackForm.progress = Math.min(Number(row.progress || 0), 99)
   rollbackForm.reason = ''
   rollbackVisible.value = true
 }
@@ -576,33 +640,52 @@ async function onRollbackSave() {
     rollbackVisible.value = false
     if (detailVisible.value) await openDetail(rollbackRow.value)
     await reload()
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
 }
 
 async function onCancel(row) {
-  const { value } = await ElMessageBox.prompt('取消后不可恢复，请填写取消原因', '取消任务', {
-    confirmButtonText: '确认取消', inputPlaceholder: '取消原因（必填）', inputValidator: (v) => (v && v.trim() ? true : '原因不能为空')
-  })
-  await taskCancel(row.id, value)
-  ElMessage.success('已取消')
-  await reload()
+  let value = ''
+  try {
+    const res = await ElMessageBox.prompt('取消后不可恢复，请填写取消原因', '取消任务', {
+      confirmButtonText: '确认取消', inputPlaceholder: '取消原因（必填）',
+      inputValidator: (v) => (v && v.trim() ? true : '原因不能为空')
+    })
+    value = res.value
+  } catch (e) {
+    return
+  }
+  try {
+    await taskCancel(row.id, value)
+    ElMessage.success('已取消')
+    await reload()
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 async function onDelete(row) {
-  await ElMessageBox.confirm(`删除「${row.name}」后交付物与进度一并删除，不可恢复。确定删除吗？`, '删除任务', { type: 'warning', confirmButtonText: '删除' })
-  await taskDelete(row.id)
-  ElMessage.success('已删除')
-  await reload()
+  if (!(await confirmAction(
+    `删除「${row.name}」后交付物与进度一并删除，不可恢复。确定删除吗？`, '删除任务',
+    { confirmButtonText: '删除' }))) return
+  try {
+    await taskDelete(row.id)
+    ElMessage.success('已删除')
+    await reload()
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
-function onExport() {
-  taskExport(query)
+async function onExport() {
+  try {
+    await taskExport(query)
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
-function onTemplate() {
-  taskTemplate()
+async function onTemplate() {
+  try {
+    await taskTemplate()
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 交付物
@@ -639,6 +722,8 @@ async function onDeliverableSave() {
     ElMessage.success('已保存')
     deliverableVisible.value = false
     detail.value = await taskGet(detail.value.id)
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
@@ -657,37 +742,50 @@ async function onDelFileChange(e) {
     await deliverableSubmit(submittingDeliverable.value.id, file)
     ElMessage.success('已提交交付物')
     detail.value = await taskGet(detail.value.id)
+  } catch (err) {
+    /* 请求拦截器已提示 */
   } finally {
     submittingDeliverable.value = null
+    e.target.value = ''
   }
 }
 
 async function onDelAccept(row) {
-  await deliverableAccept(row.id)
-  ElMessage.success('已验收')
-  detail.value = await taskGet(detail.value.id)
+  try {
+    await deliverableAccept(row.id)
+    ElMessage.success('已验收')
+    detail.value = await taskGet(detail.value.id)
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 async function onDelReject(row) {
-  await deliverableReject(row.id)
-  ElMessage.success('已驳回')
-  detail.value = await taskGet(detail.value.id)
+  try {
+    await deliverableReject(row.id)
+    ElMessage.success('已驳回')
+    detail.value = await taskGet(detail.value.id)
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 async function onDelDelete(row) {
-  await ElMessageBox.confirm(`确定删除交付物「${row.name}」吗？`, '删除交付物', { type: 'warning', confirmButtonText: '删除' })
-  await deliverableDelete(row.id)
-  ElMessage.success('已删除')
-  detail.value = await taskGet(detail.value.id)
+  if (!(await confirmAction(`确定删除交付物「${row.name}」吗？`, '删除交付物', { confirmButtonText: '删除' }))) return
+  try {
+    await deliverableDelete(row.id)
+    ElMessage.success('已删除')
+    detail.value = await taskGet(detail.value.id)
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 async function onDelPreview(row) {
-  const url = await deliverableBlobUrl(row.id)
-  window.open(url, '_blank')
+  try {
+    const url = await deliverableBlobUrl(row.id)
+    window.open(url, '_blank')
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 async function onDelDownload(row) {
-  await deliverableDownload(row.id, row.fileName || 'deliverable')
+  try {
+    await deliverableDownload(row.id, row.fileName || 'deliverable')
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 导入
@@ -711,11 +809,19 @@ function onFileChange(file) {
 
 async function doImport() {
   if (!importFile.value) return
+  if (importOverwrite.value) {
+    const go = await confirmAction(
+      '已勾选覆盖同名任务：已完成/已取消的任务会被跳过并记错误，其余同名同责任人的任务字段会被本次表格覆盖（进度与状态保留）。确定继续导入吗？',
+      '覆盖导入确认')
+    if (!go) return
+  }
   importing.value = true
   try {
     importResult.value = await taskImport(importFile.value, importOverwrite.value)
     ElMessage.success(`导入完成：新增 ${importResult.value.created}，覆盖 ${importResult.value.updated}，跳过 ${importResult.value.skipped}`)
     await reload()
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     importing.value = false
   }
@@ -938,5 +1044,19 @@ onMounted(async () => {
 }
 .err-tbl {
   margin-top: 8px;
+}
+.del-list {
+  width: 100%;
+}
+.del-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.del-tip {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.5;
 }
 </style>

@@ -326,6 +326,123 @@ const listAfterDel = await findTasks(`${delNo}`)
 ok('已删编号复用的导入行未落库', !listAfterDel.some((t) => t.name.includes('导入复用编号')),
   listAfterDel.map((t) => t.name).join(','))
 
+// ---------- S6-04 到期清单 / 看板口径 / 状态与逾期叠加语义 ----------
+const pad2 = (n) => String(n).padStart(2, '0')
+const dOff = (off) => {
+  const t = new Date()
+  t.setDate(t.getDate() + off)
+  return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`
+}
+const today = dOff(0)
+const tOverResp = await mkTask({
+  name: `${tag}逾期待办`, ownerName: '甲', taskType: 'DAILY', priority: 'P1',
+  planStart: '2026-07-01', planEnd: dOff(-2), remark: 'over'
+})
+const idOver = num(tOverResp.data)
+const tSoonResp = await mkTask({
+  name: `${tag}近7天到期`, ownerName: '甲', taskType: 'DAILY', priority: 'P2',
+  planStart: '2026-07-01', planEnd: dOff(3), remark: 'soon'
+})
+const idSoon = num(tSoonResp.data)
+const tDoneResp = await mkTask({
+  name: `${tag}已完成到期`, ownerName: '甲', taskType: 'DAILY', priority: 'P2',
+  planStart: '2026-07-01', planEnd: dOff(1), remark: 'done-soon'
+})
+const idDoneSoon = num(tDoneResp.data)
+const tCancelResp = await mkTask({
+  name: `${tag}已取消到期`, ownerName: '甲', taskType: 'DAILY', priority: 'P2',
+  planStart: '2026-07-01', planEnd: dOff(1), remark: 'cancel-soon'
+})
+const idCancelSoon = num(tCancelResp.data)
+const startOver = await api('POST', `/task/tasks/${idOver}/start`)
+ok('S6 逾期待办任务进入进行中', startOver.code === 0 && startOver.data?.status === 'DOING',
+  `${startOver.code} ${startOver.data?.status}`)
+const doneSoon = await api('POST', `/task/tasks/${idDoneSoon}/complete`)
+const cancelSoon = await api('POST', `/task/tasks/${idCancelSoon}/cancel?reason=${encodeURIComponent('冒烟取消到期')}`)
+ok('S6 构造已完成/已取消的到期任务', doneSoon.code === 0 && cancelSoon.code === 0,
+  `${doneSoon.code}/${cancelSoon.code}`)
+
+const exp7 = (await api('GET', '/task/tasks/expiring?days=7')).data || []
+const expIds = exp7.map((x) => num(x.id));
+ok('S6 /tasks/expiring 排除 DONE 与 CANCELLED',
+  expIds.includes(idOver) && expIds.includes(idSoon)
+  && !expIds.includes(idDoneSoon) && !expIds.includes(idCancelSoon)
+  && exp7.every((x) => x.status !== 'DONE' && x.status !== 'CANCELLED'),
+  `n=${exp7.length} ids=${expIds.slice(0, 8).join(',')}`)
+const expOrderOk = exp7.every((x, i) => {
+  if (i === 0) return true
+  const a = exp7[i - 1]
+  const aOver = a.planEnd < today
+  const bOver = x.planEnd < today
+  if (aOver !== bOver) return aOver && !bOver
+  return a.planEnd <= x.planEnd
+})
+ok('S6 /tasks/expiring 排序：已逾期在前（最久逾期在前）、再近 7 天到期（计划结束升序）',
+  expOrderOk, exp7.slice(0, 6).map((x) => `${x.planEnd}${x.planEnd < today ? '*' : ''}`).join(' '))
+
+// 概览：total/done/doing/overdue 与列表一致；完成率分母排除已取消；monthly 按 planStart 月份
+const dashBefore = (await api('GET', '/task/dashboard')).data || {}
+const allPage = (await api('GET', '/task/tasks?page=1&size=1')).data || {}
+const donePage = (await api('GET', '/task/tasks?status=DONE&page=1&size=1')).data || {}
+const doingPage = (await api('GET', '/task/tasks?status=DOING&page=1&size=1')).data || {}
+const overduePage = (await api('GET', '/task/tasks?status=OVERDUE&page=1&size=1')).data || {}
+const cancelPage = (await api('GET', '/task/tasks?status=CANCELLED&page=1&size=1')).data || {}
+const totalAll = num(allPage.total)
+const cancelledAll = num(cancelPage.total)
+const expectedRate = totalAll - cancelledAll <= 0 ? '-'
+  : Math.round(num(dashBefore.done) * 100 / (totalAll - cancelledAll)) + '%'
+ok('S6 概览 total/doing/done/overdue 与列表口径一致',
+  num(dashBefore.total) === totalAll && num(dashBefore.doing) === num(doingPage.total)
+  && num(dashBefore.done) === num(donePage.total) && num(dashBefore.overdue) === num(overduePage.total),
+  `total=${dashBefore.total}/${totalAll} doing=${dashBefore.doing}/${doingPage.total} done=${dashBefore.done}/${donePage.total} overdue=${dashBefore.overdue}/${overduePage.total}`)
+ok('S6 完成率分母排除已取消任务（done / (total - cancelled)）',
+  cancelledAll > 0 && dashBefore.doneRateLabel === expectedRate,
+  `label=${dashBefore.doneRateLabel} expect=${expectedRate} total=${totalAll} cancelled=${cancelledAll} done=${dashBefore.done}`)
+
+const tMonth = await mkTask({
+  name: `${tag}月度统计`, ownerName: '甲', taskType: 'DAILY', priority: 'P2',
+  planStart: '2026-07-01', planEnd: dOff(20), remark: 'month'
+})
+const idMonth = num(tMonth.data)
+const monthDone = await api('POST', `/task/tasks/${idMonth}/complete`)
+const dashAfter = (await api('GET', '/task/dashboard')).data || {}
+const mB = (dashBefore.monthly || [])[6] || {}
+const mA = (dashAfter.monthly || [])[6] || {}
+ok('S6 monthly 按 planStart 月份统计（7 月 total/done 各 +1，固定 12 个月）',
+  monthDone.code === 0 && (dashAfter.monthly || []).length === 12
+  && num(mA.total) === num(mB.total) + 1 && num(mA.done) === num(mB.done) + 1,
+  `m7 total ${mB.total}→${mA.total} done ${mB.done}→${mA.done}`)
+
+const dashExp = dashAfter.expiringList || []
+const dashExpOk = dashExp.length <= 20
+  && dashExp.every((x) => x.status !== 'DONE' && x.status !== 'CANCELLED'
+    && x.planEnd && x.planEnd <= dOff(7))
+  && dashExp.every((x, i) => {
+    if (i === 0) return true
+    const a = dashExp[i - 1]
+    const aOver = a.planEnd < today
+    const bOver = x.planEnd < today
+    if (aOver !== bOver) return aOver && !bOver
+    return a.planEnd <= x.planEnd
+  })
+ok('S6 概览 expiringList 最多 20 条、排除终态且与 /tasks/expiring 同排序',
+  dashExpOk, `n=${dashExp.length}`)
+
+// 查询语义：status 与 overdueOnly 叠加（AND）；status=OVERDUE 等价于只看逾期
+const qDoOver = (await api('GET', `/task/tasks?keyword=${encodeURIComponent(tag)}&status=DOING&overdueOnly=1&page=1&size=50`)).data || {}
+const qDoOverIds = (qDoOver.list || []).map((x) => num(x.id))
+const qTodoOver = (await api('GET', `/task/tasks?keyword=${encodeURIComponent(tag)}&status=TODO&overdueOnly=1&page=1&size=50`)).data || {}
+const qOverdue = (await api('GET', `/task/tasks?keyword=${encodeURIComponent(tag)}&status=OVERDUE&page=1&size=50`)).data || {}
+const qOverdueIds = (qOverdue.list || []).map((x) => num(x.id))
+ok('S6 status=DOING + overdueOnly 叠加为「进行中且逾期」',
+  qDoOverIds.length === 1 && qDoOverIds[0] === idOver, `ids=${qDoOverIds.join(',')}`)
+ok('S6 status=TODO + overdueOnly 交集为空（投入进度进行中不算 TODO）',
+  num(qTodoOver.total) === 0, `total=${qTodoOver.total}`)
+ok('S6 status=OVERDUE 只返回逾期未结项任务',
+  qOverdueIds.includes(idOver) && !qOverdueIds.includes(idSoon)
+  && !qOverdueIds.includes(idDoneSoon) && !qOverdueIds.includes(idCancelSoon),
+  `ids=${qOverdueIds.join(',')}`)
+
 // ---------- 收尾清理 ----------
 const leftovers = await findTasks()
 for (const t of leftovers) {
