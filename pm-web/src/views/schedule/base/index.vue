@@ -373,6 +373,18 @@ const canStaffDelete = computed(() => userStore.hasPerm('schedule.staffs', 'dele
 const canShiftWrite = computed(() => userStore.hasPerm('schedule.shifts', 'write'))
 const canShiftDelete = computed(() => userStore.hasPerm('schedule.shifts', 'delete'))
 
+/** 只读/无权限用户看到提示（按钮已隐藏，这里兜底直接调用的情况） */
+const NO_PERM_TIP = '当前账号没有该操作的维护权限'
+/** 统一确认框：取消返回 false，不把 cancel rejection 抛到控制台 */
+async function confirmAction(message, title, opts = {}) {
+  try {
+    await ElMessageBox.confirm(message, title, opts)
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
 const tab = ref('post')
 const saving = ref(false)
 const posts = ref([])
@@ -458,6 +470,8 @@ async function loadPosts() {
   loadingPost.value = true
   try {
     posts.value = await postList()
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     loadingPost.value = false
   }
@@ -500,6 +514,10 @@ function openPost(row) {
 }
 
 async function savePost() {
+  if (!canPostWrite.value) {
+    ElMessage.warning(NO_PERM_TIP)
+    return
+  }
   if (!postForm.name.trim()) {
     ElMessage.warning('请填写岗位名称')
     return
@@ -522,16 +540,25 @@ async function savePost() {
     postVisible.value = false
     ElMessage.success('已保存')
     await loadPosts()
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     saving.value = false
   }
 }
 
 async function removePost(row) {
-  await ElMessageBox.confirm(`确定删除岗位「${row.name}」吗？岗位下还有人员时不允许删除。`, '删除岗位', { type: 'warning' })
-  await postDelete(row.id)
-  ElMessage.success('已删除')
-  await loadPosts()
+  if (!canPostDelete.value) {
+    ElMessage.warning(NO_PERM_TIP)
+    return
+  }
+  const okGo = await confirmAction(`确定删除岗位「${row.name}」吗？岗位下还有人员时不允许删除。`, '删除岗位', { type: 'warning' })
+  if (!okGo) return
+  try {
+    await postDelete(row.id)
+    ElMessage.success('已删除')
+    await loadPosts()
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // ---------------- 人员 ----------------
@@ -550,6 +577,8 @@ async function loadStaff() {
       keyword: staffQuery.keyword || undefined,
       active: staffQuery.active === null || staffQuery.active === '' ? undefined : staffQuery.active
     })
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     loadingStaff.value = false
   }
@@ -572,6 +601,10 @@ function openStaff(row) {
 }
 
 async function saveStaff() {
+  if (!canStaffWrite.value) {
+    ElMessage.warning(NO_PERM_TIP)
+    return
+  }
   if (!staffForm.name.trim()) {
     ElMessage.warning('请填写姓名')
     return
@@ -589,17 +622,26 @@ async function saveStaff() {
     ElMessage.success('已保存')
     await loadStaff()
     await loadPosts()
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     saving.value = false
   }
 }
 
 async function removeStaff(row) {
-  await ElMessageBox.confirm(`确定删除人员「${row.name}」吗？若当前月及以后仍有排班，需先替换/清空排班后才能删除。`, '删除人员', { type: 'warning' })
-  await staffDelete(row.id)
-  ElMessage.success('已删除')
-  await loadStaff()
-  await loadPosts()
+  if (!canStaffDelete.value) {
+    ElMessage.warning(NO_PERM_TIP)
+    return
+  }
+  const okGo = await confirmAction(`确定删除人员「${row.name}」吗？若当前月及以后仍有排班，需先替换/清空排班后才能删除。`, '删除人员', { type: 'warning' })
+  if (!okGo) return
+  try {
+    await staffDelete(row.id)
+    ElMessage.success('已删除')
+    await loadStaff()
+    await loadPosts()
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // ---------------- 班次 ----------------
@@ -613,6 +655,8 @@ async function loadShifts() {
   loadingShift.value = true
   try {
     shifts.value = await shiftList()
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     loadingShift.value = false
   }
@@ -636,6 +680,10 @@ function openShift(row) {
 }
 
 async function saveShift() {
+  if (!canShiftWrite.value) {
+    ElMessage.warning(NO_PERM_TIP)
+    return
+  }
   if (!shiftForm.name.trim()) {
     ElMessage.warning('请填写班次名称')
     return
@@ -647,16 +695,25 @@ async function saveShift() {
     shiftVisible.value = false
     ElMessage.success('已保存')
     await loadShifts()
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     saving.value = false
   }
 }
 
 async function removeShift(row) {
-  await ElMessageBox.confirm(`确定删除班次「${row.name}」吗？已被排班使用的班次不允许删除。`, '删除班次', { type: 'warning' })
-  await shiftDelete(row.id)
-  ElMessage.success('已删除')
-  await loadShifts()
+  if (!canShiftDelete.value) {
+    ElMessage.warning(NO_PERM_TIP)
+    return
+  }
+  const okGo = await confirmAction(`确定删除班次「${row.name}」吗？已被排班使用的班次不允许删除。`, '删除班次', { type: 'warning' })
+  if (!okGo) return
+  try {
+    await shiftDelete(row.id)
+    ElMessage.success('已删除')
+    await loadShifts()
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // ---------------- 初始化 ----------------

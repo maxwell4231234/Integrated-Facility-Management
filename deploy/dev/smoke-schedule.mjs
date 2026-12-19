@@ -44,6 +44,29 @@ async function api(method, path, body, raw) {
   return r.json().catch(() => ({}))
 }
 const jump = (o) => o?.data
+async function apiAs(method, path, body, token) {
+  const headers = { Authorization: `Bearer ${token}` }
+  let payload
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
+  const r = await fetch(BASE + path, { method, headers, body: payload })
+  return r.json().catch(() => ({}))
+}
+async function rawTextAs(path, token) {
+  const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${token}` } })
+  return { status: r.status, text: await r.text() }
+}
+async function loginAs(username, password) {
+  const r = await fetch(BASE + '/system/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password })
+  })
+  const j = await r.json().catch(() => ({}))
+  if (j.code !== 0) throw new Error(`临时用户登录失败 ${username}: ${j.code} ${j.message || ''}`)
+  return j.data.token
+}
 const suffix = String(Date.now()).slice(-5)
 const tag = `S${suffix}`
 const own = (list, ids) => (list || []).filter((x) => ids.includes(x.postId))
@@ -1109,6 +1132,123 @@ ok('S5-01 班次并发更新后库内为成功方提交值',
   !!s5Win && s5After?.remark === s5Win.remark, `db=${s5After?.remark} win=${s5Win?.remark}`)
 const s5Del = await api('DELETE', `/schedule/shifts/${s5Shift}`)
 ok('S5 并发班次清理成功', s5Del.code === 0, s5Del.message)
+
+// ---------------------------------------------------------------- S6-07 权限门禁 / 需求保存不丢停用班次
+const s6ShiftOff = jump(await api('POST', '/schedule/shifts', {
+  name: `${tag}-S6停用班`, shortName: '停', startTime: '00:00', endTime: '08:00',
+  color: '#909399', requiredCount: 1, sortNo: 48, active: 0
+}))
+const s6ShiftOn = jump(await api('POST', '/schedule/shifts', {
+  name: `${tag}-S6启用班`, shortName: '启', startTime: '08:00', endTime: '16:00',
+  color: '#409eff', requiredCount: 1, sortNo: 49, active: 1
+}))
+const s6Demands = [
+  ...Array.from({ length: 7 }, (_, i) => ({ shiftId: s6ShiftOff, weekday: i + 1, requiredCount: 2 })),
+  ...Array.from({ length: 7 }, (_, i) => ({ shiftId: s6ShiftOn, weekday: i + 1, requiredCount: 1 }))
+]
+const s6Post = jump(await api('POST', '/schedule/posts', {
+  name: `${tag}-S6需求岗位`, requiredCount: 3, schedulable: 1, active: 1, sortNo: 48,
+  ruleType: 'MONTH_REST', monthRest: 2, restWeekdays: '6,7', demands: s6Demands
+}))
+ok('S6 前置：创建停用/启用班次与带停用班次需求的岗位',
+  !!s6ShiftOff && !!s6ShiftOn && !!s6Post,
+  `shiftOff=${s6ShiftOff} shiftOn=${s6ShiftOn} post=${s6Post}`)
+const s6PostOne = (jump(await api('GET', '/schedule/posts')) || []).find((p) => String(p.id) === String(s6Post))
+const s6RowOff = (s6PostOne?.demands || []).find((d) => String(d.shiftId) === String(s6ShiftOff))
+const s6RowOn = (s6PostOne?.demands || []).find((d) => String(d.shiftId) === String(s6ShiftOn))
+ok('S6 岗位接口回显全部班次（含停用班次已保存需求）',
+  !!s6RowOff && s6RowOff.active === 0 && (s6RowOff.counts || []).every((c) => Number(c) === 2)
+  && !!s6RowOn && (s6RowOn.counts || []).every((c) => Number(c) === 1),
+  `rows=${(s6PostOne?.demands || []).length} off=${JSON.stringify(s6RowOff?.counts)} on=${JSON.stringify(s6RowOn?.counts)}`)
+ok('S6 岗位需求汇总只算启用班次（停用班次不进人天）',
+  (s6PostOne?.demandByWeekday || []).every((c) => Number(c) === 1),
+  JSON.stringify(s6PostOne?.demandByWeekday))
+// 模拟需求弹窗再次保存（含停用班次的新数值）：停用班次需求不能被清掉
+const s6UpdateDemands = [
+  ...Array.from({ length: 7 }, (_, i) => ({ shiftId: s6ShiftOff, weekday: i + 1, requiredCount: 3 })),
+  ...Array.from({ length: 7 }, (_, i) => ({ shiftId: s6ShiftOn, weekday: i + 1, requiredCount: 1 }))
+]
+const s6Upd = await api('PUT', `/schedule/posts/${s6Post}`, {
+  name: `${tag}-S6需求岗位`, requiredCount: 3, schedulable: 1, active: 1, sortNo: 48,
+  ruleType: 'MONTH_REST', monthRest: 2, restWeekdays: '6,7', demands: s6UpdateDemands
+})
+const s6PostTwo = (jump(await api('GET', '/schedule/posts')) || []).find((p) => String(p.id) === String(s6Post))
+const s6RowOff2 = (s6PostTwo?.demands || []).find((d) => String(d.shiftId) === String(s6ShiftOff))
+ok('S6 需求弹窗保存不丢停用班次（新需求已落库）',
+  s6Upd.code === 0 && !!s6RowOff2 && (s6RowOff2.counts || []).every((c) => Number(c) === 3),
+  `upd=${s6Upd.code} off=${JSON.stringify(s6RowOff2?.counts)}`)
+
+// 只读角色（仅 view）直接调写接口一律 1006，读接口正常；前端按钮按权限隐藏（代码核对）
+const s6Digits = String(Date.now()).slice(-5)
+const s6RoleId = Number(jump(await api('POST', '/system/roles', {
+  code: `SCHRO${s6Digits}`, name: `${tag}-排班只读角色`, remark: tag
+})))
+const s6Perm = await api('PUT', `/system/roles/${s6RoleId}/perms`, {
+  perms: [
+    'schedule.schedules:view', 'schedule.posts:view', 'schedule.shifts:view',
+    'schedule.staffs:view', 'schedule.versions:view'
+  ],
+  dataScope: 'ALL'
+})
+const s6Username = `schro_${s6Digits}`
+const s6RealName = `${tag}-排班只读用户`
+const s6UserCreate = await api('POST', '/system/users', {
+  username: s6Username, realName: s6RealName, post: '验收', password: 'Test@123', status: 1, roleIds: [s6RoleId]
+})
+const s6Uid = Number(jump(s6UserCreate))
+const s6Token = s6UserCreate.code === 0 ? await loginAs(s6Username, 'Test@123') : ''
+ok('S6 只读角色创建/授权/登录成功', s6RoleId > 0 && s6Perm.code === 0 && !!s6Token,
+  `role=${s6RoleId} perm=${s6Perm.code} user=${s6UserCreate.code} ${s6Perm.message || ''}`)
+
+const s6ReadMx = await apiAs('GET', `/schedule/schedules?year=${YEAR}&month=${MONTH}`, undefined, s6Token)
+ok('S6 只读用户可查看月度排班矩阵', s6ReadMx.code === 0 && !!s6ReadMx.data,
+  `${s6ReadMx.code} ${s6ReadMx.message || ''}`)
+const s6ReadPosts = await apiAs('GET', '/schedule/posts', undefined, s6Token)
+const s6ReadShifts = await apiAs('GET', '/schedule/shifts', undefined, s6Token)
+const s6ReadStaffs = await apiAs('GET', '/schedule/staffs', undefined, s6Token)
+ok('S6 只读用户可查看基础资料（岗位/班次/人员）',
+  s6ReadPosts.code === 0 && s6ReadShifts.code === 0 && s6ReadStaffs.code === 0,
+  `${s6ReadPosts.code}/${s6ReadShifts.code}/${s6ReadStaffs.code}`)
+
+// 写接口逐个探：权限注解在参数解析前拦截，非法入参也应先得到 1006
+const s6Cell = await apiAs('PUT', '/schedule/schedules/cell',
+  { year: YEAR, month: MONTH, day: 1, staffId: 1, shiftId: 1 }, s6Token)
+ok('S6 只读用户换班被拒 1006', s6Cell.code === 1006, `${s6Cell.code} ${s6Cell.message || ''}`)
+const s6Confirm = await apiAs('POST', `/schedule/schedules/confirm?year=${YEAR}&month=${MONTH}`, undefined, s6Token)
+ok('S6 只读用户确认排班被拒 1006', s6Confirm.code === 1006, `${s6Confirm.code}`)
+const s6PostCreate = await apiAs('POST', '/schedule/posts', { name: `${tag}-越权岗`, requiredCount: 1 }, s6Token)
+ok('S6 只读用户新增岗位被拒 1006', s6PostCreate.code === 1006, `${s6PostCreate.code}`)
+const s6ShiftCreate = await apiAs('POST', '/schedule/shifts', { name: `${tag}-越权班` }, s6Token)
+ok('S6 只读用户新增班次被拒 1006', s6ShiftCreate.code === 1006, `${s6ShiftCreate.code}`)
+const s6StaffCreate = await apiAs('POST', '/schedule/staffs', { name: `${tag}-越权人`, postId: 1 }, s6Token)
+ok('S6 只读用户新增人员被拒 1006', s6StaffCreate.code === 1006, `${s6StaffCreate.code}`)
+const s6Rollback = await apiAs('POST', '/schedule/versions/1/rollback', undefined, s6Token)
+ok('S6 只读用户回滚版本被拒 1006', s6Rollback.code === 1006, `${s6Rollback.code}`)
+const s6Export = await rawTextAs(`/schedule/schedules/export?year=${YEAR}&month=${MONTH}`, s6Token)
+let s6ExportCode = null
+try { s6ExportCode = JSON.parse(s6Export.text).code } catch (e) { s6ExportCode = 'non-json' }
+ok('S6 只读用户导出排班表被拒 1006', s6ExportCode === 1006, `status=${s6Export.status} code=${s6ExportCode}`)
+// 自动排班/清空走 delete 权限 + 管理密码：先通过管理密码校验，再验证权限拦截为 1006
+const s6Mp = await apiAs('POST', '/system/manage-auth/verify', { password: MANAGE_PWD }, s6Token)
+const s6Gen = await apiAs('POST', '/schedule/schedules/generate',
+  { year: YEAR, month: MONTH, postIds: [], shiftIds: [] }, s6Token)
+ok('S6 只读用户自动排班被拒 1006（非 1002）', s6Mp.code === 0 && s6Gen.code === 1006,
+  `mp=${s6Mp.code} gen=${s6Gen.code} ${s6Gen.message || ''}`)
+const s6Reset = await apiAs('DELETE', `/schedule/schedules?year=${YEAR}&month=${MONTH}`, undefined, s6Token)
+ok('S6 只读用户清空本月被拒 1006', s6Reset.code === 1006, `${s6Reset.code} ${s6Reset.message || ''}`)
+
+// 清理 S6 临时数据
+const s6Clean = []
+s6Clean.push((await api('DELETE', `/schedule/posts/${s6Post}`)).code)
+s6Clean.push((await api('DELETE', `/schedule/shifts/${s6ShiftOff}`)).code)
+s6Clean.push((await api('DELETE', `/schedule/shifts/${s6ShiftOn}`)).code)
+ok('S6 临时岗位/班次清理成功', s6Clean.every((c) => c === 0), s6Clean.join(','))
+const s6Unbind = await api('PUT', `/system/users/${s6Uid}`, {
+  username: s6Username, realName: s6RealName, post: '验收', status: 0, roleIds: []
+})
+const s6DelRole = await api('DELETE', `/system/roles/${s6RoleId}`)
+ok('S6 临时只读用户解绑、角色删除成功', s6Unbind.code === 0 && s6DelRole.code === 0,
+  `${s6Unbind.code}/${s6DelRole.code}`)
 
 // ---------------------------------------------------------------- 汇总
 const failed = results.filter((r) => !r.pass)

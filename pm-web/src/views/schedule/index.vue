@@ -9,7 +9,7 @@
         :clearable="false"
         size="default"
         class="month-picker"
-        @change="reload"
+        @change="onMonthChange"
       />
       <el-button v-if="canDelete" type="primary" :icon="MagicStick" @click="openGenerate">自动排班</el-button>
       <el-button v-if="canWrite" :icon="Select" :disabled="!stats.cellCount" @click="onConfirm">确认排班</el-button>
@@ -397,17 +397,43 @@ const canViewVersions = computed(() => userStore.hasPerm('schedule.versions', 'v
 const canRollback = computed(() => userStore.hasPerm('schedule.versions', 'delete'))
 
 const now = new Date()
+// 与后端 SchConstants.MIN_YEAR / MAX_YEAR 一致
+const YEAR_MIN = 1900
+const YEAR_MAX = 2999
 const initial = (() => {
   const y = Number(route.query.year)
   const m = Number(route.query.month)
-  if (y >= 2000 && m >= 1 && m <= 12) {
+  if (y >= YEAR_MIN && y <= YEAR_MAX && m >= 1 && m <= 12) {
     return `${y}-${String(m).padStart(2, '0')}`
   }
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 })()
 const monthPicker = ref(initial)
-const year = computed(() => Number(monthPicker.value.slice(0, 4)))
-const month = computed(() => Number(monthPicker.value.slice(5, 7)))
+// 容错：选择器被清空或异常值时回退当前年月，不让 slice 抛错
+const year = computed(() => Number(monthPicker.value?.slice(0, 4)) || now.getFullYear())
+const month = computed(() => Number(monthPicker.value?.slice(5, 7)) || now.getMonth() + 1)
+
+/** 月份切换：非法年月给明确提示并回退，不把空值发给后端 */
+function onMonthChange(v) {
+  const okFormat = /^\d{4}-(0[1-9]|1[0-2])$/.test(v || '')
+  const y = Number((v || '').slice(0, 4))
+  if (!okFormat || y < YEAR_MIN || y > YEAR_MAX) {
+    ElMessage.warning(`请选择有效的年月（${YEAR_MIN}-${YEAR_MAX}）`)
+    monthPicker.value = initial
+    return
+  }
+  reload()
+}
+
+/** 统一确认框：取消返回 false，不把 cancel rejection 抛到控制台 */
+async function confirmAction(message, title, opts = {}) {
+  try {
+    await ElMessageBox.confirm(message, title, opts)
+    return true
+  } catch (e) {
+    return false
+  }
+}
 
 const loading = ref(false)
 const days = ref([])
@@ -508,6 +534,8 @@ async function reload() {
     pending.value = data.pendingSubstitutes || []
     stats.value = data.stats || {}
     router.replace({ query: { ...route.query, year: year.value, month: month.value } })
+  } catch (e) {
+    /* 非法年月/网络错误由请求拦截器提示，保留页面结构不白屏 */
   } finally {
     loading.value = false
   }
@@ -574,6 +602,8 @@ async function submitCell() {
       cellVisible.value = false
     }
     await reload()
+  } catch (e) {
+    /* 拦截器已提示（含权限 1006 / 乐观锁 1009） */
   } finally {
     cellSaving.value = false
   }
@@ -658,6 +688,8 @@ async function submitSubstitute() {
     if (ret.gap > 0) ElMessage.info(`这一天该岗位还缺 ${ret.gap} 人`)
     subVisible.value = false
     await reload()
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     subSaving.value = false
   }
@@ -672,6 +704,10 @@ const genForm = reactive({
 })
 
 function openGenerate() {
+  if (!canDelete.value) {
+    ElMessage.info('自动排班需要「排班管理」删除权限')
+    return
+  }
   genForm.postIds = []
   genForm.shiftIds = []
   genForm.maxContinuous = 6
@@ -685,6 +721,7 @@ function openGenerate() {
 }
 
 async function submitGenerate() {
+  if (!canDelete.value) return
   genLoading.value = true
   try {
     const ret = await generate({
@@ -719,6 +756,8 @@ async function submitGenerate() {
     } else {
       ElMessage.success(ret.message || '排班已生成')
     }
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     genLoading.value = false
   }
@@ -726,30 +765,47 @@ async function submitGenerate() {
 
 // ---------------- 确认 / 导出 ----------------
 async function onConfirm() {
-  await ElMessageBox.confirm(
+  if (!canWrite.value) return
+  const okGo = await confirmAction(
     `确认 ${year.value} 年 ${month.value} 月排班后，会记录一个「确认」版本，供后续对比与回滚。确定继续吗？`,
     '确认排班',
     { type: 'warning' }
   )
-  const ret = await confirmMonth(year.value, month.value)
-  ElMessage.success(ret.message || '已确认')
-  if (versionVisible.value) await loadVersions()
+  if (!okGo) return
+  try {
+    const ret = await confirmMonth(year.value, month.value)
+    ElMessage.success(ret.message || '已确认')
+    if (versionVisible.value) await loadVersions()
+  } catch (e) {
+    /* 拦截器已提示 */
+  }
 }
 
 async function onExport() {
-  await exportMonth(year.value, month.value)
-  ElMessage.success('排班表已导出')
+  if (!canExport.value) return
+  try {
+    await exportMonth(year.value, month.value)
+    ElMessage.success('排班表已导出')
+  } catch (e) {
+    /* 拦截器已提示 */
+  }
 }
 
 async function onReset() {
-  await ElMessageBox.confirm(
+  if (!canDelete.value) return
+  const okGo = await confirmAction(
     `清空会删掉 ${year.value} 年 ${month.value} 月当前全部排班格。清空前系统会自动记一个版本，需要时可在「版本记录」里回滚回来。确定清空吗？`,
     '清空本月排班',
     { type: 'warning', confirmButtonText: '确定清空' }
   )
-  const ret = await resetMonth(year.value, month.value)
-  ElMessage.success(ret.message || '已清空')
-  await reload()
+  if (!okGo) return
+  try {
+    const ret = await resetMonth(year.value, month.value)
+    ElMessage.success(ret.message || '已清空')
+    await reload()
+  } catch (e) {
+    /* 拦截器已提示 */
+  }
 }
 
 // ---------------- 版本 ----------------
@@ -758,36 +814,47 @@ const versions = ref([])
 const compare = ref(null)
 
 async function loadVersions() {
-  versions.value = await versionList(year.value, month.value)
+  try {
+    versions.value = await versionList(year.value, month.value)
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 async function openVersions() {
+  if (!canViewVersions.value) return
   compare.value = null
   await loadVersions()
   versionVisible.value = true
 }
 
 async function onCompare(row) {
-  const other = versions.value.find((v) => v.id !== row.id && v.versionNo === row.versionNo - 1)
-  const base = other || versions.value.find((v) => v.id !== row.id)
-  if (!base) {
-    ElMessage.info('本月只有这一个版本，没有可对比的对象')
-    return
-  }
-  compare.value = await versionCompare(base.id, row.id)
+  try {
+    const other = versions.value.find((v) => v.id !== row.id && v.versionNo === row.versionNo - 1)
+    const base = other || versions.value.find((v) => v.id !== row.id)
+    if (!base) {
+      ElMessage.info('本月只有这一个版本，没有可对比的对象')
+      return
+    }
+    compare.value = await versionCompare(base.id, row.id)
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 async function onRollback(row) {
-  await ElMessageBox.confirm(
+  if (!canRollback.value) return
+  const okGo = await confirmAction(
     `回滚会用 v${row.versionNo} 覆盖 ${month.value} 月当前排班，并额外记一个「回滚」版本。历史版本不会删除。确定回滚吗？`,
     '回滚版本',
     { type: 'warning' }
   )
-  const ret = await versionRollback(row.id)
-  ElMessage.success(ret.message || '已回滚')
-  compare.value = null
-  await reload()
-  await loadVersions()
+  if (!okGo) return
+  try {
+    const ret = await versionRollback(row.id)
+    ElMessage.success(ret.message || '已回滚')
+    compare.value = null
+    await reload()
+    await loadVersions()
+  } catch (e) {
+    /* 拦截器已提示 */
+  }
 }
 
 // ---------------- 工具 ----------------
