@@ -66,6 +66,7 @@ public class TskDeliverableService {
         TskDeliverable d = getEntity(id);
         TskTask t = requireTask(d.getTaskId());
         assertEditable(t);
+        assertDeliverableEditable(d, "修改");
         validate(req);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVo(d), 4000));
         AuditContext.setTargetId(id);
@@ -78,6 +79,7 @@ public class TskDeliverableService {
         TskDeliverable d = getEntity(id);
         TskTask t = requireTask(d.getTaskId());
         assertEditable(t);
+        assertDeliverableEditable(d, "删除");
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVo(d), 4000));
         AuditContext.setTargetId(id);
         // 只删台账行，物理文件由 FileGcService 回收
@@ -92,6 +94,12 @@ public class TskDeliverableService {
         TskDeliverable d = getEntity(id);
         TskTask t = requireTask(d.getTaskId());
         assertEditable(t);
+        if (TskConstants.DEL_ACCEPTED.equals(d.getStatus())) {
+            throw BizException.conflict("已验收的交付物不能重新提交");
+        }
+        if (!TskConstants.DEL_PENDING.equals(d.getStatus()) && !TskConstants.DEL_REJECTED.equals(d.getStatus())) {
+            throw BizException.conflict("已提交的交付物不能重复提交，如需替换请先驳回");
+        }
         if (file == null || file.isEmpty()) {
             throw BizException.param("请选择要提交的文件");
         }
@@ -198,6 +206,15 @@ public class TskDeliverableService {
         if (TskConstants.isTerminal(t.getStatus())) {
             throw BizException.conflict("已" + TskConstants.statusLabel(t.getStatus()) + "的任务不能修改交付物");
         }
+    }
+
+    /** 已提交 / 已验收的交付物冻结，需先驳回；只有待提交 / 不合格可改可删 */
+    private void assertDeliverableEditable(TskDeliverable d, String action) {
+        if (TskConstants.DEL_PENDING.equals(d.getStatus()) || TskConstants.DEL_REJECTED.equals(d.getStatus())) {
+            return;
+        }
+        String state = TskConstants.DEL_ACCEPTED.equals(d.getStatus()) ? "已验收" : "已提交";
+        throw BizException.conflict(state + "的交付物不能" + action + "，请先驳回");
     }
 
     private void validate(DeliverableSaveRequest req) {

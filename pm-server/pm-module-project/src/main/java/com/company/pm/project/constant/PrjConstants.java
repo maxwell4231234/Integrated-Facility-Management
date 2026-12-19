@@ -106,6 +106,65 @@ public final class PrjConstants {
     /** 进度长时间未更新的判定天数（默认 15 天进门户提醒） */
     public static final int STALE_DAYS = 15;
 
+    /** 非终态的手工推进顺序：只能向后不能倒退 */
+    public static final Map<String, Integer> STATUS_RANK = new LinkedHashMap<>();
+
+    static {
+        STATUS_RANK.put(STATUS_PLANNING, 0);
+        STATUS_RANK.put(STATUS_BIDDING, 1);
+        STATUS_RANK.put(STATUS_PREPARING, 2);
+        STATUS_RANK.put(STATUS_DOING, 3);
+        STATUS_RANK.put(STATUS_DONE, 4);
+        STATUS_RANK.put(STATUS_ACCEPTED, 5);
+    }
+
+    /**
+     * 统一状态机：返回 from → to 在指定触发下是否合法。
+     *
+     * <ul>
+     *   <li>{@code manual}（编辑页手工改状态）：非终态只能按 规划→招标→准备→施工 向前推进；
+     *       任意非终态可手工置已完工/已验收（进度同步 100%）；已完工仅可再升为已验收；已验收为终态不可降。</li>
+     *   <li>{@code progress}（普通进度上报）：只能前进；已完工/已验收保持；不可由终态退回。</li>
+     *   <li>{@code adjust}（管理密码进度回退）：已验收终态不可回退；已完工可退回施工中；其余前进保持。</li>
+     * </ul>
+     */
+    public static boolean canTransit(String from, String to, String trigger) {
+        if (from == null || to == null || from.equals(to)) {
+            return true;
+        }
+        if (!isStatus(to)) {
+            return false;
+        }
+        if ("manual".equals(trigger)) {
+            if (STATUS_ACCEPTED.equals(from)) {
+                return false;
+            }
+            if (STATUS_DONE.equals(from)) {
+                return STATUS_ACCEPTED.equals(to);
+            }
+            if (isClosed(to)) {
+                return true;
+            }
+            return STATUS_RANK.getOrDefault(to, -1) >= STATUS_RANK.getOrDefault(from, 99);
+        }
+        if ("progress".equals(trigger) || "adjust".equals(trigger)) {
+            if (STATUS_ACCEPTED.equals(from)) {
+                return STATUS_ACCEPTED.equals(to);
+            }
+            if (STATUS_DONE.equals(from)) {
+                return STATUS_DONE.equals(to)
+                        || ("adjust".equals(trigger) && STATUS_DOING.equals(to));
+            }
+            if (STATUS_DOING.equals(from)) {
+                return STATUS_DOING.equals(to) || STATUS_DONE.equals(to);
+            }
+            if (isPreStart(from)) {
+                return isPreStart(to) || STATUS_DOING.equals(to) || STATUS_DONE.equals(to);
+            }
+        }
+        return false;
+    }
+
     /** 类型/状态/类别是否合法 */
     public static boolean isType(String code) {
         return code != null && TYPES.containsKey(code);

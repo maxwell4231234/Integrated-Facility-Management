@@ -52,6 +52,8 @@ async function cleanYear() {
   for (const p0 of leftover) {
     const recs = (await api('GET', `/training/plans/${p0.id}/records`)).data || []
     for (const r of recs) await api('DELETE', `/training/records/${r.id}`)
+    // 已发布计划需先撤回草稿才能删；已关闭计划只读（无记录清理不了，跳过）
+    if (p0.status === 'PUBLISHED') await api('POST', `/training/plans/${p0.id}/unpublish`)
     const d0 = await api('DELETE', `/training/plans/${p0.id}`)
     if (d0.code === 0) n++
   }
@@ -103,6 +105,20 @@ ok('编辑计划', upd.code === 0)
 ok('编辑后课时与形式已更新',
   num((await api('GET', `/training/plans/${plan2}`)).data.hours) === 2.5, 'hours=2.5')
 
+// S3-12：编辑只改主题时，未传的课时与多月份保留原值；新建缺月份不默认落 1 月
+const keepPlan = await api('POST', '/training/plans', {
+  year, topic: '默认值保留校验', content: 'x', planMonth: 3, months: [3, 9], hours: 4, form: 'ONSITE'
+})
+const keepId = keepPlan.data
+const keepUpd = await api('PUT', `/training/plans/${keepId}`, { topic: '默认值保留校验（只改主题）' })
+const keepVo = keepUpd.code === 0 ? (await api('GET', `/training/plans/${keepId}`)).data : {}
+ok('只改主题：课时仍 4、多月份仍 3,9',
+  keepUpd.code === 0 && num(keepVo.hours) === 4 && (keepVo.months || []).join(',') === '3,9',
+  `hours=${keepVo.hours} months=${keepVo.months}`)
+if (keepId) await api('DELETE', `/training/plans/${keepId}`)
+const noMonth = await api('POST', '/training/plans', { year, topic: '未填月份也无周期', content: 'x' })
+ok('新建不填月份且无周期可推导 → 1001', noMonth.code === 1001, `${noMonth.code} ${noMonth.message}`)
+
 // ---------- 筛选 ----------
 const kw = await api('GET', `/training/plans?year=${year}&keyword=${encodeURIComponent('消防')}`)
 ok('关键字筛选（主题命中）', num(kw.data.total) === 1, `total=${kw.data.total}`)
@@ -152,6 +168,18 @@ ok('修改记录（日期与人数同步）', recUpd.code === 0 && recAfter.data
 const rec2 = await api('POST', `/training/plans/${planId}/records`, { actualDate: `${year}-03-20`, attendees: [] })
 ok('同一计划登记第二次实施', rec2.code === 0 && (await api('GET', `/training/plans/${planId}/records`)).data.length === 2)
 
+// ---------- 已发布状态门禁（S3-11） ----------
+const updPub = await api('PUT', `/training/plans/${planId}`, { topic: '已发布不能改计划字段' })
+ok('已发布计划不能改字段（1009）', updPub.code === 1009, `${updPub.code} ${updPub.message}`)
+const delPub = await api('DELETE', `/training/plans/${planId}`)
+ok('已发布计划不能删除（1009）', delPub.code === 1009, `${delPub.code} ${delPub.message}`)
+const rmPub = await api('DELETE', `/training/plans/${planId}/months/3`)
+ok('已发布计划取消月份被拒（1009）', rmPub.code === 1009, `${rmPub.code} ${rmPub.message}`)
+const addMonPub = await api('PUT', `/training/plans/${planId}/month-status`, { month: 5, status: 'PENDING' })
+ok('已发布计划加排新月被拒（1009）', addMonPub.code === 1009, `${addMonPub.code} ${addMonPub.message}`)
+const stPub = await api('PUT', `/training/plans/${planId}/month-status`, { month: 3, status: 'DONE' })
+ok('已发布计划改已有月份状态成功', stPub.code === 0, stPub.message)
+
 // ---------- 已实施 / 未实施筛选 ----------
 const impl = await api('GET', `/training/plans?year=${year}&implemented=true`)
 ok('筛选「已实施」=1 条', num(impl.data.total) === 1, `total=${impl.data.total}`)
@@ -179,13 +207,39 @@ const del2 = await api('DELETE', `/training/plans/${plan2}`)
 ok('无记录 → 删除成功', del2.code === 0)
 ok('删除后列表只剩 1 条', num((await api('GET', `/training/plans?year=${year}`)).data.total) === 1)
 
-// ---------- 关闭 ----------
-const closed = await api('POST', `/training/plans/${planId}/close`)
-ok('关闭计划', closed.code === 0)
-const recAfterClose = await api('POST', `/training/plans/${planId}/records`, { actualDate: `${year}-04-01`, attendees: [] })
-ok('已关闭 → 拒绝登记实施', recAfterClose.code !== 0, recAfterClose.message)
-const pubAfterClose = await api('POST', `/training/plans/${planId}/publish`)
-ok('已关闭 → 拒绝再发布', pubAfterClose.code !== 0, pubAfterClose.message)
+// ---------- 关闭与已关闭只读矩阵（S3-11，独立年度不干扰主年度计数） ----------
+const closeYear = Number(process.env.PM_TRN_CLOSE_YEAR || 2098)
+const closePlan = await api('POST', '/training/plans', {
+  year: closeYear, topic: `关闭状态校验-${Date.now()}`, content: 'x',
+  planMonth: 4, months: [4, 7], hours: 2, form: 'CENTER'
+})
+const closePid = closePlan.data
+const closePub = await api('POST', `/training/plans/${closePid}/publish`)
+const closed = await api('POST', `/training/plans/${closePid}/close`)
+ok('发布后关闭计划成功', closePlan.code === 0 && closePub.code === 0 && closed.code === 0, closed.message)
+const recAfterClose = await api('POST', `/training/plans/${closePid}/records`, { actualDate: `${closeYear}-04-01`, attendees: [] })
+ok('已关闭 → 拒绝登记实施（1009）', recAfterClose.code === 1009, `${recAfterClose.code} ${recAfterClose.message}`)
+const pubAfterClose = await api('POST', `/training/plans/${closePid}/publish`)
+ok('已关闭 → 拒绝再发布（1009）', pubAfterClose.code === 1009, `${pubAfterClose.code} ${pubAfterClose.message}`)
+const updAfterClose = await api('PUT', `/training/plans/${closePid}`, { topic: '改已关闭' })
+ok('已关闭 → 拒绝修改计划（1009）', updAfterClose.code === 1009, `${updAfterClose.code} ${updAfterClose.message}`)
+const delAfterClose = await api('DELETE', `/training/plans/${closePid}`)
+ok('已关闭 → 拒绝删除计划（1009）', delAfterClose.code === 1009, `${delAfterClose.code} ${delAfterClose.message}`)
+const unpubAfterClose = await api('POST', `/training/plans/${closePid}/unpublish`)
+ok('已关闭 → 拒绝撤回草稿（1009）', unpubAfterClose.code === 1009, `${unpubAfterClose.code} ${unpubAfterClose.message}`)
+const stAfterClose = await api('PUT', `/training/plans/${closePid}/month-status`, { month: 4, status: 'PENDING' })
+ok('已关闭 → 拒绝调整月度状态（1009）', stAfterClose.code === 1009, `${stAfterClose.code} ${stAfterClose.message}`)
+const rmAfterClose = await api('DELETE', `/training/plans/${closePid}/months/4`)
+ok('已关闭 → 拒绝取消月份（1009）', rmAfterClose.code === 1009, `${rmAfterClose.code} ${rmAfterClose.message}`)
+const draftPlan = await api('POST', '/training/plans', {
+  year: closeYear, topic: `草稿关闭校验-${Date.now()}`, content: 'x', planMonth: 5, hours: 1
+})
+const draftPid = draftPlan.data
+const draftClose = await api('POST', `/training/plans/${draftPid}/close`)
+ok('草稿直接关闭被拒（1009）', draftClose.code === 1009, `${draftClose.code} ${draftClose.message}`)
+const draftUnpub = await api('POST', `/training/plans/${draftPid}/unpublish`)
+ok('草稿撤回被拒（1009）', draftUnpub.code === 1009, `${draftUnpub.code} ${draftUnpub.message}`)
+if (draftPid) await api('DELETE', `/training/plans/${draftPid}`)
 
 // ---------- 附件 ----------
 // 上传策略 training/plan|record 允许 图片/Office/PDF 不含 txt；用扫描件常用的 .tif：
@@ -198,6 +252,10 @@ const up = await api('POST', `/training/attachments?ownerType=PLAN&ownerId=${pla
 const attId = up.data?.[0]?.id
 ok('上传计划课件（小文件显示字节数）', up.code === 0 && !!attId && /^\d+ B$/.test(up.data?.[0]?.sizeLabel || ''),
   `sizeLabel=${up.data?.[0]?.sizeLabel}`)
+const closeFd = new FormData()
+closeFd.append('files', new Blob([tif('已关闭材料')], { type: 'image/tiff' }), 'closed.tif')
+const upClosed = await api('POST', `/training/attachments?ownerType=PLAN&ownerId=${closePid}&kind=material`, closeFd)
+ok('已关闭计划上传材料被拒（1009）', upClosed.code === 1009, `${upClosed.code} ${upClosed.message}`)
 
 const fd2 = new FormData()
 fd2.append('files', new Blob([tif('签到表内容')], { type: 'image/tiff' }), '签到表.tif')
@@ -251,13 +309,28 @@ const fd4 = new FormData()
 fd4.append('file', new Blob([exp.buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'plan.xlsx')
 const imp2 = await api('POST', `/training/plans/import?year=${year}&overwrite=true`, fd4)
 const afterImp = await api('GET', `/training/plans/${planId}`)
-ok('覆盖导入：保留编号与状态',
-  num(imp2.data.updated) === 1 && afterImp.data.planNo === detail.data.planNo && afterImp.data.status === 'CLOSED',
-  `updated=${imp2.data.updated} planNo=${afterImp.data.planNo} status=${afterImp.data.status}`)
-// 覆盖导入同时验证 Excel 解析：月份「3月」→3、课时「1.5」→1.5、形式「现场实操」→ONSITE
-ok('Excel 解析回写正确（月份/课时/形式）',
-  afterImp.data.planMonth === 3 && Number(afterImp.data.hours) === 1.5 && afterImp.data.form === 'ONSITE',
-  `month=${afterImp.data.planMonth} hours=${afterImp.data.hours} form=${afterImp.data.form}`)
+ok('已发布计划拒绝覆盖导入（skipped=1 / updated=0 且给明细）',
+  imp2.code === 0 && num(imp2.data.updated) === 0 && num(imp2.data.skipped) === 1
+  && imp2.data.errors.length === 1 && /不能覆盖导入/.test(imp2.data.errors[0].message || ''),
+  `updated=${imp2.data.updated} skipped=${imp2.data.skipped} err=${imp2.data.errors[0]?.message}`)
+ok('拒绝覆盖后原计划未变（仍是已发布、编号不变）',
+  afterImp.data.planNo === detail.data.planNo && afterImp.data.status === 'PUBLISHED',
+  `${afterImp.data.planNo} ${afterImp.data.status}`)
+// 草稿计划可被覆盖导入，同时验证 Excel 解析：月份「3月」→3、形式「现场实操」→ONSITE（课时未被导入列覆盖仍保留）
+const draftImp = await api('POST', '/training/plans', {
+  year: closeYear, topic: '消防器材使用与初期火灾处置', content: '待覆盖', planMonth: 8,
+  months: [8, 11], hours: 1.5, form: 'ONLINE'
+})
+const draftImpId = draftImp.data
+const fd5 = new FormData()
+fd5.append('file', new Blob([exp.buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'plan.xlsx')
+const impDraft = await api('POST', `/training/plans/import?year=${closeYear}&overwrite=true`, fd5)
+const afterDraftImp = impDraft.code === 0 ? (await api('GET', `/training/plans/${draftImpId}`)).data : {}
+ok('草稿计划可覆盖导入并解析 Excel（月份/形式）',
+  impDraft.code === 0 && num(impDraft.data.updated) === 1
+  && afterDraftImp.planMonth === 3 && afterDraftImp.form === 'ONSITE' && afterDraftImp.status === 'DRAFT',
+  `updated=${impDraft.data?.updated} month=${afterDraftImp.planMonth} form=${afterDraftImp.form} status=${afterDraftImp.status}`)
+if (draftImpId) await api('DELETE', `/training/plans/${draftImpId}`)
 
 // 直接导入模板（含示例行）→ 示例行应被跳过，不生成计划
 const tplFd = new FormData()

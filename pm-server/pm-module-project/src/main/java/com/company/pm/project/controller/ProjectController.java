@@ -114,6 +114,7 @@ public class ProjectController {
 
     /** 进度回退 / 修正：需管理密码 + 原因必填，落库留痕 */
     @PostMapping("/{id}/progress/adjust")
+    @RequireManagePassword
     @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
     @AuditLog(module = PrjConstants.MODULE, action = "progress_adjust", target = "prj_progress")
     public R<Map<String, Object>> adjustProgress(@PathVariable Long id,

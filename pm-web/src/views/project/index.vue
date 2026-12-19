@@ -182,10 +182,10 @@
                             style="width: 100%" />
           </el-form-item>
           <el-form-item label="状态" prop="status">
-            <el-select v-model="form.status" style="width: 100%"
-                       :disabled="!!form.id && isClosedStatus(form.status)">
+            <el-select v-model="form.status" style="width: 100%">
               <el-option v-for="s in (form.id ? meta.statuses : meta.manualStatuses || [])"
-                         :key="s.value" :label="s.label" :value="s.value" />
+                         :key="s.value" :label="s.label" :value="s.value"
+                         :disabled="!canPickStatus(s.value)" />
             </el-select>
           </el-form-item>
         </div>
@@ -196,7 +196,7 @@
           提示：新建后进度为 0%，到「上报」里登记第一次进度；进度到 100% 自动结项并写实际完工日。
         </div>
         <div v-else-if="isClosedStatus(form.status)" class="tip-line">
-          已完工 / 已验收：保存后进度自动置为 100%；状态不能再改回施工前或施工中，如需退回请到「进度」做进度回退（需管理密码）。
+          已完工 / 已验收：保存后进度自动置为 100%；已完工可再升为「已验收」，已验收为终态不可降；如需退回施工请到「进度」做进度回退（需管理密码）。
         </div>
       </el-form>
       <template #footer>
@@ -566,8 +566,22 @@ const rules = {
   name: [{ required: true, message: '请填写工程名称', trigger: 'blur' }]
 }
 
+const editStatus = ref('')
+const STATUS_RANK = { PLANNING: 0, BIDDING: 1, PREPARING: 2, DOING: 3, DONE: 4, ACCEPTED: 5 }
+// 编辑弹窗状态可选项：非终态只能向前；已完工仅可升已验收；已验收为终态不可改
+function canPickStatus(code) {
+  if (!form.id) return true
+  const from = editStatus.value
+  if (from === code) return true
+  if (from === 'ACCEPTED') return false
+  if (from === 'DONE') return code === 'ACCEPTED'
+  if (isClosedStatus(code)) return true
+  return (STATUS_RANK[code] ?? 99) >= (STATUS_RANK[from] ?? 0)
+}
+
 function openForm(row) {
   Object.assign(form, emptyForm())
+  editStatus.value = ''
   if (row) {
     Object.assign(form, {
       id: row.id, projectNo: row.projectNo, name: row.name, type: row.type,
@@ -575,6 +589,7 @@ function openForm(row) {
       amount: Number(row.amount || 0), startDate: row.startDate, planEndDate: row.planEndDate,
       status: row.status, remark: row.remark
     })
+    editStatus.value = row.status || ''
   }
   formVisible.value = true
 }

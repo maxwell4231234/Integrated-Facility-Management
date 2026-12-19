@@ -227,6 +227,8 @@ async function main() {
   ok('删除作业文件需要管理密码（1002）', needPwd.code === 1002, `${needPwd.code} ${needPwd.message}`)
   const needPwdOb = await api('POST', `/doc/files/${B}/obsolete`, { reason: 'x' })
   ok('作废同样受管理密码保护（1002）', needPwdOb.code === 1002, `${needPwdOb.code} ${needPwdOb.message}`)
+  const needPwdPub = await api('POST', `/doc/files/${B}/publish`, {})
+  ok('发布同样需要管理密码（1002）', needPwdPub.code === 1002, `${needPwdPub.code} ${needPwdPub.message}`)
   const verify = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
   ok('管理密码校验通过', verify.code === 0, verify.message)
 
@@ -298,6 +300,12 @@ async function main() {
   const badDate = await api('POST', `/doc/files/${A}/publish`, { publishDate: '2026-11-10', effectiveDate: '2026-11-01' })
   ok('生效日期早于发布时间被拒（1001）', badDate.code === 1001, `${badDate.code} ${badDate.message}`)
 
+  // S3-07：已发布文件只允许上传新版本修改，不能直接改台账信息
+  const updActive = await api('PUT', `/doc/files/${A}`, { fileNo: NO_A, name: NAME_A + '改', category: 'GUIDE', applyPost: '电工' })
+  const activeDetail = (await api('GET', `/doc/files/${A}`)).data || {}
+  ok('已发布（ACTIVE）文件不能直接编辑（1009）且名称未变',
+    updActive.code === 1009 && activeDetail.name === NAME_A, `${updActive.code} ${updActive.message}`)
+
   // ---------------------------------------------------------------- 上传新版打回待发布
   const v3 = await api('POST', `/doc/files/${A}/versions`, form(PDF, '巡检指导书-V3.pdf', '第三次修订'))
   ok('已发布文件上传新版成功', v3.code === 0 && num(v3.data.versionNo) === 3, v3.data?.versionLabel)
@@ -306,6 +314,10 @@ async function main() {
   ok('当前版本为 V3', num(afterV3.data.versionNo) === 3)
   ok('版本数 3', num(afterV3.data.versionCount) === 3)
 
+  await api('POST', '/system/manage-auth/logout')
+  const pubNoMp = await api('POST', `/doc/files/${A}/publish`, { publishDate: '2026-11-20', effectiveDate: '2026-11-20' })
+  ok('退出管理态后发布被拒（1002）', pubNoMp.code === 1002, `${pubNoMp.code} ${pubNoMp.message}`)
+  await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
   const pub2 = await api('POST', `/doc/files/${A}/publish`, { publishDate: '2026-11-20', effectiveDate: '2026-11-20' })
   ok('再次发布 V3 成功', pub2.code === 0, pub2.message)
   ok('归档名含 V3', /_V3_\d{8}_\d{2}\.pdf$/.test(pub2.data.archived || ''), pub2.data.archived)
@@ -343,6 +355,8 @@ async function main() {
   ok('作废成功', ob.code === 0 && ob.data.status === 'OBSOLETE', ob.message)
   const obDetail = await api('GET', `/doc/files/${B}`)
   ok('作废后详情状态 OBSOLETE', obDetail.data.status === 'OBSOLETE')
+  const updObsolete = await api('PUT', `/doc/files/${B}`, { fileNo: NO_B, name: NAME_B + '改', category: 'RULE' })
+  ok('已作废（OBSOLETE）文件不能编辑（1009）', updObsolete.code === 1009, `${updObsolete.code} ${updObsolete.message}`)
   ok('作废原因写入备注', (obDetail.data.remark || '').includes('并入新规程'), obDetail.data.remark)
 
   const listNoB = await api('GET', `/doc/files?keyword=${encodeURIComponent(NAME_B)}&pageNum=1&pageSize=20`)

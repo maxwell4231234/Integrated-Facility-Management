@@ -374,13 +374,39 @@ const crossOk = await api('PUT', `/contract/contracts/${id7}/items`, { itemIds: 
 ok('区间不重叠（接续下一年度）允许关联同一项目',
   crossOk.code === 0 && num(crossOk.data.itemCount) === 1, `itemCount=${num(crossOk.data?.itemCount)}`)
 const itemBoth = (await api('GET', `/maintenance/items/${itemZ}`)).data
+const v7 = (await api('GET', `/contract/contracts/${id7}`)).data
 ok('同一项目被两份不重叠合同关联时，反写取最新一份',
-  itemBoth.contractNo === (await api('GET', `/contract/contracts/${id7}`)).data.contractNo,
-  itemBoth.contractNo)
+  itemBoth.contractNo === v7.contractNo && itemBoth.contractStart === d(365) && itemBoth.contractEnd === d(730),
+  `${itemBoth.contractNo} ${itemBoth.contractStart}~${itemBoth.contractEnd}`)
+
+// S3-09：更新合同（不传 itemIds）改区间/合同号时，仍要重跑互斥并刷新项目反写
+const upd7 = await api('PUT', `/contract/contracts/${id7}`, {
+  name: `${TAG} 配电房巡检合同（接续下一年度）`, type: 'SERVICE',
+  effectiveStart: d(400), effectiveEnd: d(700), amount: 18000
+})
+const itemAfterUpd7 = (await api('GET', `/maintenance/items/${itemZ}`)).data
+ok('PUT 只改区间不传 itemIds → 项目反写同步新区间',
+  upd7.code === 0 && itemAfterUpd7.contractStart === d(400) && itemAfterUpd7.contractEnd === d(700),
+  `${upd7.code} ${itemAfterUpd7.contractStart}~${itemAfterUpd7.contractEnd}`)
+const upd7Conflict = await api('PUT', `/contract/contracts/${id7}`, {
+  name: `${TAG} 配电房巡检合同（接续下一年度）`, type: 'SERVICE',
+  effectiveStart: d(-5), effectiveEnd: d(100), amount: 18000
+})
+ok('PUT 只改区间不传 itemIds 撞互斥 → 1009', upd7Conflict.code === 1009, `${upd7Conflict.code} ${upd7Conflict.message}`)
+const v7AfterConflict = (await api('GET', `/contract/contracts/${id7}`)).data
+ok('互斥冲突后合同日期未被改动', v7AfterConflict.effectiveStart === d(400), v7AfterConflict.effectiveStart)
 
 // ---------- 终止 ----------
 const termEmpty = await api('POST', `/contract/contracts/${id4}/terminate`, { reason: '  ' })
 ok('终止原因为空被拒', termEmpty.code !== 0, termEmpty.message)
+const termFuture = await api('POST', `/contract/contracts/${id4}/terminate`, {
+  reason: '终止日期填到未来', terminateDate: d(1)
+})
+ok('终止日期晚于今天被拒（1001）', termFuture.code === 1001, `${termFuture.code} ${termFuture.message}`)
+const termEarly = await api('POST', `/contract/contracts/${id4}/terminate`, {
+  reason: '终止日期早于生效', terminateDate: d(-90)
+})
+ok('终止日期早于合同生效日被拒（1001）', termEarly.code === 1001, `${termEarly.code} ${termEarly.message}`)
 
 const term = await api('POST', `/contract/contracts/${id4}/terminate`, {
   reason: '对方连续两月未按约到场，协商解除', terminateDate: d()
@@ -397,6 +423,12 @@ ok('终止后状态/原因/日期已落库',
   `${v4b.statusLabel} / ${v4b.terminateDate}`)
 const itemAfterTerm = (await api('GET', `/maintenance/items/${itemY}`)).data
 ok('终止后关联项目的合同反写被清空', !itemAfterTerm.contractNo, itemAfterTerm.contractNo ?? 'null')
+const termFileFd = new FormData()
+termFileFd.append('file', new Blob([PNG], { type: 'image/png' }), 'term-scan.png')
+const upTermFile = await api('POST', `/contract/contracts/${id4}/file`, termFileFd)
+ok('已终止合同不能上传扫描件（1009）', upTermFile.code === 1009, `${upTermFile.code} ${upTermFile.message}`)
+const delTermFile = await api('DELETE', `/contract/contracts/${id4}/file`)
+ok('已终止合同不能删除扫描件（1009）', delTermFile.code === 1009, `${delTermFile.code} ${delTermFile.message}`)
 
 const termTwice = await api('POST', `/contract/contracts/${id4}/terminate`, { reason: '再终止一次' })
 ok('重复终止被拒（1009）', termTwice.code === 1009, termTwice.message)

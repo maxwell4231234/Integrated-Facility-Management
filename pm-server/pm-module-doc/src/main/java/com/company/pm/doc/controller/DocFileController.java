@@ -181,6 +181,7 @@ public class DocFileController {
     // ---------------------------------------------------------------- 发布 / 作废
 
     @PostMapping("/{id}/publish")
+    @RequireManagePassword
     @RequirePermission(module = DocConstants.SUB_FILES, action = "write")
     @AuditLog(module = DocConstants.MODULE, action = "publish", target = "doc_file")
     public R<Map<String, Object>> publish(@PathVariable Long id,

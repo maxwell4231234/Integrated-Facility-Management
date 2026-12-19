@@ -251,6 +251,9 @@ public class TrnMatrixService {
         if (plan == null) {
             throw com.company.pm.common.exception.BizException.notFound("培训计划不存在或已删除");
         }
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw com.company.pm.common.exception.BizException.conflict("计划已关闭，不能调整月度状态");
+        }
         String applied = setMonthStatus(plan, req.getMonth(), req.getStatus(), req.getRemark());
         Map<String, Object> data = new HashMap<>();
         data.put("planId", planId);
@@ -284,6 +287,13 @@ public class TrnMatrixService {
             throw new com.company.pm.common.exception.BizException(
                     com.company.pm.common.api.ErrorCode.PARAM_INVALID,
                     "状态只能是 DONE / PENDING / OVERDUE");
+        }
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw com.company.pm.common.exception.BizException.conflict("计划已关闭，不能调整月度状态");
+        }
+        if (TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())
+                && !TrnConstants.planMonths(plan.getMonths(), plan.getCycle(), plan.getPlanMonth()).contains(m)) {
+            throw com.company.pm.common.exception.BizException.conflict("计划已发布，不能再加排培训月份；请先撤回为草稿");
         }
         // 该月还没排上 -> 写进计划的培训月份（同一课程可以有多个月）
         List<Integer> months = new ArrayList<>(
@@ -319,6 +329,12 @@ public class TrnMatrixService {
         TrnPlan plan = planMapper.selectById(planId);
         if (plan == null) {
             throw com.company.pm.common.exception.BizException.notFound("培训计划不存在或已删除");
+        }
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw com.company.pm.common.exception.BizException.conflict("计划已关闭，不能取消培训月份");
+        }
+        if (TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
+            throw com.company.pm.common.exception.BizException.conflict("计划已发布，不能取消培训月份；请先撤回为草稿");
         }
         int m = TrnConstants.clampMonth(month);
         List<Integer> months = new ArrayList<>(

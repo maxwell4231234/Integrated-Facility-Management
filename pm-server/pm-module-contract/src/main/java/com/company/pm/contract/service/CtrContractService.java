@@ -195,12 +195,25 @@ public class CtrContractService {
         validate(req);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(c)).get(0), 4000));
         AuditContext.setTargetId(id);
+        String oldNo = c.getContractNo();
+        LocalDate oldStart = c.getEffectiveStart();
+        LocalDate oldEnd = c.getEffectiveEnd();
         apply(c, req, resolveSupplier(req.getSupplierId(), c.getSupplierId()));
         c.setContractNo(no);
         c.setStatus(CtrConstants.calcStatus(c.getStatus(), c.getEffectiveEnd(), LocalDate.now()));
         contractMapper.updateById(c);
         if (req.getItemIds() != null) {
             saveItemsInternal(c, req.getItemIds());
+        } else if (!Objects.equals(oldNo, no) || !Objects.equals(oldStart, c.getEffectiveStart())
+                || !Objects.equals(oldEnd, c.getEffectiveEnd())) {
+            // 未传 itemIds 表示关联不变，但合同号/区间变了：仍要对现有项目重跑互斥校验并刷新反写
+            Set<Long> current = new LinkedHashSet<>(itemIdsOf(id));
+            if (!current.isEmpty()) {
+                checkItemConflict(c, current);
+                for (Long itemId : current) {
+                    refreshItemContract(itemId);
+                }
+            }
         }
         AuditContext.setAfter(auditSnapshot(c));
         archiveQuietly(id, "update");
@@ -211,13 +224,14 @@ public class CtrContractService {
         CtrContract c = getEntity(id);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(c)).get(0), 4000));
         AuditContext.setTargetId(id);
-        // 解除反写：只有项目当前挂的正是这份合同才清，避免误清后来接替的合同
-        for (Long itemId : itemIdsOf(id)) {
-            itemService.clearContract(itemId, c.getContractNo());
-        }
+        List<Long> affected = itemIdsOf(id);
         relMapper.deleteByContract(id);
         // 只删台账：扫描件按内容 MD5 共享，物理文件交给 FileGcService 回收
         contractMapper.deleteById(id);
+        // 删后按剩余未终止合同重算反写（有接续合同则恢复显示，没有则清空）
+        for (Long itemId : affected) {
+            refreshItemContract(itemId);
+        }
     }
 
     /**
@@ -230,14 +244,22 @@ public class CtrContractService {
         if (CtrConstants.STATUS_TERMINATED.equals(c.getStatus())) {
             throw BizException.conflict("该合同已经终止过了");
         }
+        LocalDate terminateDate = req.getTerminateDate() == null ? LocalDate.now() : req.getTerminateDate();
+        LocalDate today = LocalDate.now();
+        if (terminateDate.isAfter(today)) {
+            throw BizException.param("终止日期不能晚于今天");
+        }
+        if (c.getEffectiveStart() != null && terminateDate.isBefore(c.getEffectiveStart())) {
+            throw BizException.param("终止日期不能早于合同生效日期 " + c.getEffectiveStart());
+        }
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(c)).get(0), 4000));
         AuditContext.setTargetId(id);
         c.setStatus(CtrConstants.STATUS_TERMINATED);
-        c.setTerminateDate(req.getTerminateDate() == null ? LocalDate.now() : req.getTerminateDate());
+        c.setTerminateDate(terminateDate);
         c.setTerminateReason(req.getReason().trim());
         contractMapper.updateById(c);
         for (Long itemId : itemIdsOf(id)) {
-            itemService.clearContract(itemId, c.getContractNo());
+            refreshItemContract(itemId);
         }
         AuditContext.setAfter(auditSnapshot(c));
         String archived = archiveQuietly(id, "terminate");
@@ -353,16 +375,62 @@ public class CtrContractService {
             rel.setItemId(itemId);
             relMapper.insert(rel);
         }
-        // 被移除的项目：仅当它当前挂的就是本合同才清空
-        for (Long itemId : olds) {
-            if (!wanted.contains(itemId)) {
-                itemService.clearContract(itemId, c.getContractNo());
+        // 受影响项目（移除的 + 新挂的）统一按剩余未终止合同重算反写：
+        // 有接续合同恢复显示另一份，没有则清空；合同号/区间变化也在这里同步
+        Set<Long> affected = new LinkedHashSet<>(olds);
+        affected.addAll(wanted);
+        for (Long itemId : affected) {
+            refreshItemContract(itemId);
+        }
+    }
+
+    /**
+     * 重算单个维保项目的合同反写：在 ctr_item_rel 里找该项目关联的未终止合同，
+     * 取「生效起始日最新」的一份（同日取 id 大的）；一份都没有则清空三个字段。
+     * 不再依赖调用方传入的合同号做匹配，删除/终止/更新后都能收敛到一致状态。
+     */
+    private void refreshItemContract(Long itemId) {
+        if (itemId == null) {
+            return;
+        }
+        List<CtrItemRel> rels = relMapper.selectList(new LambdaQueryWrapper<CtrItemRel>()
+                .eq(CtrItemRel::getItemId, itemId));
+        CtrContract best = null;
+        if (!rels.isEmpty()) {
+            List<Long> contractIds = rels.stream().map(CtrItemRel::getContractId)
+                    .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+            if (!contractIds.isEmpty()) {
+                for (CtrContract candidate : contractMapper.selectBatchIds(contractIds)) {
+                    if (CtrConstants.STATUS_TERMINATED.equals(candidate.getStatus())) {
+                        continue;
+                    }
+                    if (best == null || isNewerContract(candidate, best)) {
+                        best = candidate;
+                    }
+                }
             }
         }
-        // 已在关联里的项目也要跟着合同号/区间变化更新
-        for (Long itemId : wanted) {
-            itemService.syncContract(itemId, c.getContractNo(), c.getEffectiveStart(), c.getEffectiveEnd());
+        if (best == null) {
+            itemService.syncContract(itemId, null, null, null);
+        } else {
+            itemService.syncContract(itemId, best.getContractNo(),
+                    best.getEffectiveStart(), best.getEffectiveEnd());
         }
+    }
+
+    private boolean isNewerContract(CtrContract a, CtrContract b) {
+        LocalDate sa = a.getEffectiveStart();
+        LocalDate sb = b.getEffectiveStart();
+        if (sa == null && sb != null) {
+            return false;
+        }
+        if (sa != null && sb == null) {
+            return true;
+        }
+        if (sa != null && sb != null && !sa.equals(sb)) {
+            return sa.isAfter(sb);
+        }
+        return a.getId() != null && b.getId() != null && a.getId() > b.getId();
     }
 
     private void checkItemConflict(CtrContract c, Set<Long> itemIds) {
@@ -418,6 +486,9 @@ public class CtrContractService {
     @Transactional
     public ContractVo uploadFile(Long id, MultipartFile file) {
         CtrContract c = getEntity(id);
+        if (CtrConstants.STATUS_TERMINATED.equals(c.getStatus())) {
+            throw BizException.conflict("已终止合同不能修改扫描件");
+        }
         StoredFile stored = storageService.store(file, CtrConstants.MODULE, "contract");
         AuditContext.setBefore("{\"fileName\":\"" + (c.getFileName() == null ? "" : c.getFileName()) + "\"}");
         AuditContext.setTargetId(id);
@@ -432,6 +503,9 @@ public class CtrContractService {
     @Transactional
     public void deleteFile(Long id) {
         CtrContract c = getEntity(id);
+        if (CtrConstants.STATUS_TERMINATED.equals(c.getStatus())) {
+            throw BizException.conflict("已终止合同不能修改扫描件");
+        }
         AuditContext.setTargetId(id);
         // 只清空台账指针；物理文件交给 FileGcService 回收
         contractMapper.update(null, new LambdaUpdateWrapper<CtrContract>()

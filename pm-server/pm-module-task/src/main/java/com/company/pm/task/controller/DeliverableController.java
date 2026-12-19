@@ -1,6 +1,7 @@
 package com.company.pm.task.controller;
 
 import com.company.pm.common.annotation.AuditLog;
+import com.company.pm.common.annotation.RequireManagePassword;
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
 import com.company.pm.common.exception.BizException;
@@ -69,6 +70,7 @@ public class DeliverableController {
     }
 
     @DeleteMapping("/deliverables/{id}")
+    @RequireManagePassword
     @RequirePermission(module = TskConstants.SUB_DELIVERABLES, action = "write")
     @AuditLog(module = TskConstants.MODULE, action = "delete_deliverable", target = "tsk_deliverable")
     public R<Void> delete(@PathVariable Long id) {

@@ -77,18 +77,23 @@ public class TrnAttachService {
         String k = TrnConstants.isKind(kind) ? kind : TrnConstants.DEFAULT_KIND;
 
         Long planId;
+        TrnPlan ownerPlan;
         if (TrnConstants.OWNER_RECORD.equals(type)) {
             TrnRecord r = recordMapper.selectById(ownerId);
             if (r == null) {
                 throw BizException.notFound("实施记录不存在或已删除");
             }
             planId = r.getPlanId();
+            ownerPlan = planId == null ? null : planMapper.selectById(planId);
         } else {
-            TrnPlan p = planMapper.selectById(ownerId);
-            if (p == null) {
+            ownerPlan = planMapper.selectById(ownerId);
+            if (ownerPlan == null) {
                 throw BizException.notFound("培训计划不存在或已删除");
             }
-            planId = p.getId();
+            planId = ownerPlan.getId();
+        }
+        if (ownerPlan != null && TrnConstants.STATUS_CLOSED.equals(ownerPlan.getStatus())) {
+            throw BizException.conflict("计划已关闭，不能上传材料");
         }
 
         if (files != null) {
@@ -125,7 +130,11 @@ public class TrnAttachService {
 
     @Transactional
     public void delete(Long id) {
-        getEntity(id);
+        TrnAttach a = getEntity(id);
+        TrnPlan plan = a.getPlanId() == null ? null : planMapper.selectById(a.getPlanId());
+        if (plan != null && TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已关闭，不能删除材料");
+        }
         // 只删记录，物理文件保留：同一 md5 可能被多条记录引用，且便于事后追溯
         attachMapper.deleteById(id);
     }

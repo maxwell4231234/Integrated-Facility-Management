@@ -103,7 +103,7 @@
       </el-table-column>
       <el-table-column label="操作" width="196" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
+          <el-button v-if="canWrite && row.status === 'DRAFT'" link type="primary" @click="openForm(row)">编辑</el-button>
           <el-button link type="primary" @click="openVersions(row)">版本</el-button>
           <el-button link type="primary" :disabled="!row.hasFile" @click="previewCurrent(row)">预览</el-button>
           <el-button v-if="canWrite && row.status !== 'OBSOLETE' && row.hasFile" link type="success"

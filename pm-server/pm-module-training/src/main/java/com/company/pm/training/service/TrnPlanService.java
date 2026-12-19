@@ -137,7 +137,7 @@ public class TrnPlanService {
         int year = req.getYear() == null ? LocalDate.now().getYear() : req.getYear();
         validate(req);
         TrnPlan plan = new TrnPlan();
-        apply(plan, req, year);
+        apply(plan, req, year, true);
         plan.setPlanNo(nextPlanNo(year));
         plan.setStatus(TrnConstants.STATUS_DRAFT);
         planMapper.insert(plan);
@@ -148,17 +148,24 @@ public class TrnPlanService {
     @Transactional
     public void update(Long id, PlanSaveRequest req) {
         TrnPlan plan = getEntity(id);
+        assertPlanEditable(plan);
         validate(req);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(plan), plan.getYear()).get(0), 4000));
         AuditContext.setTargetId(id);
         int year = req.getYear() == null ? plan.getYear() : req.getYear();
-        apply(plan, req, year);
+        apply(plan, req, year, false);
         planMapper.updateById(plan);
     }
 
     @Transactional
     public void delete(Long id) {
         TrnPlan plan = getEntity(id);
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已关闭，不能删除");
+        }
+        if (TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已发布，不能删除；请先撤回为草稿");
+        }
         Long records = recordMapper.selectCount(new LambdaQueryWrapper<TrnRecord>()
                 .eq(TrnRecord::getPlanId, id));
         if (records != null && records > 0) {
@@ -172,6 +179,16 @@ public class TrnPlanService {
         planMapper.deleteById(id);
     }
 
+    /** 计划字段编辑门禁：只有草稿可改；已发布/已关闭状态只读 */
+    private void assertPlanEditable(TrnPlan plan) {
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已关闭，不能修改");
+        }
+        if (TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已发布，不能修改；请先撤回为草稿");
+        }
+    }
+
     /**
      * 发布：状态置已发布，并归档当年全部计划为 xlsx。
      * 归档失败只记日志，不回滚发布（否则现场会因为磁盘问题发不出去）。
@@ -180,7 +197,7 @@ public class TrnPlanService {
     public Map<String, Object> publish(Long id) {
         TrnPlan plan = getEntity(id);
         if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
-            throw BizException.param("计划已关闭，不能发布");
+            throw BizException.conflict("计划已关闭，不能发布");
         }
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(plan), plan.getYear()).get(0), 4000));
         AuditContext.setTargetId(id);
@@ -201,6 +218,12 @@ public class TrnPlanService {
     @Transactional
     public void close(Long id) {
         TrnPlan plan = getEntity(id);
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已关闭");
+        }
+        if (!TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
+            throw BizException.conflict("只有已发布的计划才能关闭");
+        }
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(plan), plan.getYear()).get(0), 4000));
         AuditContext.setTargetId(id);
         plan.setStatus(TrnConstants.STATUS_CLOSED);
@@ -211,6 +234,12 @@ public class TrnPlanService {
     @Transactional
     public void unpublish(Long id) {
         TrnPlan plan = getEntity(id);
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已关闭，不能撤回为草稿");
+        }
+        if (!TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
+            throw BizException.conflict("只有已发布的计划才能撤回为草稿");
+        }
         Long records = recordMapper.selectCount(new LambdaQueryWrapper<TrnRecord>().eq(TrnRecord::getPlanId, id));
         if (records != null && records > 0) {
             throw BizException.conflict("该计划已有实施记录，不能撤回草稿");
@@ -413,25 +442,63 @@ public class TrnPlanService {
         }
     }
 
-    private void apply(TrnPlan plan, PlanSaveRequest req, int year) {
+    /**
+     * 入参落库。创建时缺失字段套默认值（课时 1、形式集中授课、月份按 planMonth/cycle 推导）；
+     * 更新时 req 为 null 的字段保留库里原值，不再被默认值悄悄覆盖。
+     */
+    private void apply(TrnPlan plan, PlanSaveRequest req, int year, boolean creating) {
         plan.setYear(year);
         plan.setTopic(req.getTopic().trim());
-        plan.setContent(req.getContent());
-        plan.setTrainer(req.getTrainer());
-        plan.setTarget(req.getTarget());
-        // 排期以「培训月份」多选为准；没传时退回单个月份
-        List<Integer> months = TrnConstants.normMonths(req.getMonths());
-        if (months.isEmpty()) {
-            months = List.of(TrnConstants.clampMonth(req.getPlanMonth()));
+        if (creating || req.getContent() != null) {
+            plan.setContent(req.getContent());
+        }
+        if (creating || req.getTrainer() != null) {
+            plan.setTrainer(req.getTrainer());
+        }
+        if (creating || req.getTarget() != null) {
+            plan.setTarget(req.getTarget());
+        }
+        if (creating || req.getRemark() != null) {
+            plan.setRemark(req.getRemark());
+        }
+        // 培训月份：显式传了多选就用多选；更新时完全没传（null）保留原排期；
+        // 创建时没传退回 planMonth；再没有则尝试按周期+起始月推导，推不出来报 1001（不再默认落 1 月）
+        List<Integer> months;
+        if (!creating && req.getMonths() == null && req.getPlanMonth() == null) {
+            months = new ArrayList<>(TrnConstants.planMonths(plan.getMonths(), plan.getCycle(), plan.getPlanMonth()));
+        } else {
+            months = TrnConstants.normMonths(req.getMonths());
+            if (months.isEmpty() && req.getPlanMonth() != null) {
+                months = List.of(TrnConstants.clampMonth(req.getPlanMonth()));
+            }
+            if (months.isEmpty()) {
+                String cycle = StringUtils.hasText(req.getCycle()) ? req.getCycle() : plan.getCycle();
+                if (StringUtils.hasText(cycle) && TrnConstants.isCycle(cycle)) {
+                    Integer anchor = req.getPlanMonth() != null ? req.getPlanMonth() : plan.getPlanMonth();
+                    months = new ArrayList<>(TrnConstants.monthsOf(cycle, anchor));
+                }
+            }
+            if (months.isEmpty()) {
+                throw BizException.param("请至少选择一个培训月份");
+            }
         }
         plan.setMonths(TrnConstants.joinMonths(months));
         plan.setPlanMonth(months.get(0));
         if (StringUtils.hasText(req.getCycle())) {
             plan.setCycle(TrnConstants.cycleOrDefault(req.getCycle()));
+        } else if (creating) {
+            plan.setCycle(TrnConstants.cycleOrDefault(plan.getCycle()));
         }
-        plan.setHours(req.getHours() == null ? BigDecimal.ONE : req.getHours());
-        plan.setForm(TrnConstants.isForm(req.getForm()) ? req.getForm() : TrnConstants.FORM_CENTER);
-        plan.setRemark(req.getRemark());
+        if (creating) {
+            plan.setHours(req.getHours() == null ? BigDecimal.ONE : req.getHours());
+        } else if (req.getHours() != null) {
+            plan.setHours(req.getHours());
+        }
+        if (StringUtils.hasText(req.getForm())) {
+            plan.setForm(TrnConstants.isForm(req.getForm()) ? req.getForm() : TrnConstants.FORM_CENTER);
+        } else if (creating || !StringUtils.hasText(plan.getForm())) {
+            plan.setForm(TrnConstants.FORM_CENTER);
+        }
     }
 
     /** 编号：TRN-2026-001。key 带年份且固定取 1 月 1 日，保证按年递增不跨日重置 */

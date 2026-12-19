@@ -177,14 +177,35 @@ public class PrjProjectService {
         apply(p, req);
         p.setProjectNo(no);
         int progress = req.getProgress() == null ? 0 : req.getProgress();
+        // 进度已 100% 时不能还停在施工前状态（规划/招标/准备）；施工中则自动落「已完工」
+        if (progress >= 100 && StringUtils.hasText(req.getStatus())
+                && PrjConstants.isPreStart(req.getStatus())) {
+            throw BizException.param("进度已到 100%，状态不能是「" + PrjConstants.statusLabel(req.getStatus()) + "」");
+        }
         p.setProgress(progress);
         p.setStatus(resolveStatus(req.getStatus(), progress, null));
-        if (PrjConstants.isClosed(p.getStatus())) {
-            // 建档即为已完工 / 已验收：进度按 100% 落，避免「已验收 0%」
+        boolean closed = PrjConstants.isClosed(p.getStatus());
+        LocalDate today = LocalDate.now();
+        if (closed) {
+            // 建档即为已完工 / 已验收：进度按 100% 落，避免「已验收 0%」；补一条 100% 进度记录保持口径一致
             p.setProgress(100);
-            p.setActualEndDate(req.getPlanEndDate() == null ? LocalDate.now() : p.getActualEndDate());
+            p.setActualEndDate(req.getPlanEndDate() == null ? today : req.getPlanEndDate());
+            if (p.getStartDate() == null) {
+                p.setStartDate(today);
+            }
+            p.setLastReportDate(today);
         }
         projectMapper.insert(p);
+        if (closed) {
+            PrjProgress r = new PrjProgress();
+            r.setProjectId(p.getId());
+            r.setReportDate(today);
+            r.setProgress(100);
+            r.setNote("建档即为「" + PrjConstants.statusLabel(p.getStatus()) + "」，进度自动置 100%");
+            r.setSubmittedBy(p.getOwner());
+            r.setRollbackFlag(0);
+            progressMapper.insert(r);
+        }
         AuditContext.setTargetId(p.getId());
         archiveQuietly(p.getId(), "create");
         return p.getId();
@@ -199,17 +220,17 @@ public class PrjProjectService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(p)).get(0), 4000));
         AuditContext.setTargetId(id);
 
-        // 已完工 / 已验收的工程不能直接把状态改回进行中：必须先回退进度，保证 progress 与 status 一致
+        // 统一状态机：非终态只能向前推进；已完工只能升已验收；已验收终态不可降
         String wanted = req.getStatus();
-        if (PrjConstants.isClosed(p.getStatus()) && StringUtils.hasText(wanted) && !PrjConstants.isClosed(wanted)) {
-            throw BizException.conflict("工程已完工或已验收，如需回到施工中请先做进度回退（需管理密码）");
-        }
-        apply(p, req);
-        p.setProjectNo(no);
         if (StringUtils.hasText(wanted)) {
             if (!PrjConstants.MANUAL_STATUSES.contains(wanted)) {
                 throw BizException.param("状态不合法：" + wanted);
             }
+            assertTransition(p.getStatus(), wanted, "manual");
+        }
+        apply(p, req);
+        p.setProjectNo(no);
+        if (StringUtils.hasText(wanted)) {
             // 手工标记已完工 / 已验收：进度必须同步到 100%，否则台账会出现「已验收 20%」的矛盾数据
             int cur = p.getProgress() == null ? 0 : p.getProgress();
             if (PrjConstants.isClosed(wanted) && cur < 100) {
@@ -364,34 +385,68 @@ public class PrjProjectService {
      * @param rollback true = 管理密码调整（允许把 DONE 退回 DOING）；false = 普通上报（只前进）
      */
     private void applyProgress(PrjProject p, int progress, LocalDate reportDate, boolean rollback) {
+        String from = p.getStatus();
+        String trigger = rollback ? "adjust" : "progress";
         p.setProgress(progress);
         LocalDate cur = p.getLastReportDate();
         if (cur == null || reportDate.isAfter(cur)) {
             p.setLastReportDate(reportDate);
         }
         if (progress >= 100) {
-            p.setStatus(PrjConstants.STATUS_DONE);
-            if (p.getActualEndDate() == null) {
+            // 已验收保持已验收（不得降回已完工）；其余（施工前/施工中/已完工）落已完工
+            String target = PrjConstants.STATUS_ACCEPTED.equals(from)
+                    ? PrjConstants.STATUS_ACCEPTED : PrjConstants.STATUS_DONE;
+            assertTransition(from, target, trigger);
+            p.setStatus(target);
+            if (PrjConstants.STATUS_DONE.equals(target) && p.getActualEndDate() == null) {
                 p.setActualEndDate(reportDate);
             }
             return;
         }
-        // 进度不足 100：已完工 / 已验收的要退回施工中（只有回退操作会走到这里）
-        if (PrjConstants.isClosed(p.getStatus())) {
+        // 进度不足 100：已验收为终态禁止回退；已完工只有管理回退能退回施工中
+        if (PrjConstants.isClosed(from)) {
+            if (PrjConstants.STATUS_ACCEPTED.equals(from)) {
+                throw BizException.conflict("工程已验收为终态，不能回退进度");
+            }
             if (!rollback) {
                 throw BizException.conflict("工程已完工或已验收，进度只能保持 100%");
             }
+            assertTransition(from, PrjConstants.STATUS_DOING, trigger);
             p.setStatus(PrjConstants.STATUS_DOING);
             p.setActualEndDate(null);
             return;
         }
         // 规划中 / 招标中 / 准备中，一旦有进度就进入施工中
-        if (PrjConstants.isPreStart(p.getStatus()) && progress > 0) {
+        if (PrjConstants.isPreStart(from) && progress > 0) {
+            assertTransition(from, PrjConstants.STATUS_DOING, trigger);
             p.setStatus(PrjConstants.STATUS_DOING);
         }
         if (p.getStartDate() == null && progress > 0) {
             p.setStartDate(reportDate);
         }
+    }
+
+    /** 状态机守卫：非法迁移统一 1001，提示当前状态与原因 */
+    private void assertTransition(String from, String to, String trigger) {
+        if (PrjConstants.canTransit(from, to, trigger)) {
+            return;
+        }
+        String fromLabel = PrjConstants.statusLabel(from);
+        String toLabel = PrjConstants.statusLabel(to);
+        if ("manual".equals(trigger)) {
+            if (PrjConstants.STATUS_ACCEPTED.equals(from)) {
+                throw BizException.param("工程已验收为终态，不能改为「" + toLabel + "」");
+            }
+            if (PrjConstants.STATUS_DONE.equals(from)) {
+                throw BizException.param("工程已完工，只能变更为「已验收」，不能改为「" + toLabel
+                        + "」；如需退回施工请先做进度回退");
+            }
+            throw BizException.param("工程状态不能从「" + fromLabel + "」回退为「" + toLabel + "」，只能按流程向前推进");
+        }
+        if (PrjConstants.STATUS_ACCEPTED.equals(from)) {
+            throw BizException.conflict("工程已验收为终态，不能回退进度");
+        }
+        throw BizException.param("工程状态不能从「" + fromLabel + "」变更为「" + toLabel + "」");
     }
 
     // ---------------------------------------------------------------- 现场照片
@@ -693,9 +748,12 @@ public class PrjProjectService {
         p.setRemark(req.getRemark());
     }
 
-    /** 新增时的状态推导：没指定就按进度判断 */
+    /** 新增时的状态推导：没指定就按进度判断；进度 100% 时非终态统一落已完工 */
     private String resolveStatus(String wanted, int progress, String fallback) {
         if (StringUtils.hasText(wanted) && PrjConstants.MANUAL_STATUSES.contains(wanted)) {
+            if (progress >= 100 && !PrjConstants.isClosed(wanted)) {
+                return PrjConstants.STATUS_DONE;
+            }
             return wanted;
         }
         if (progress >= 100) {

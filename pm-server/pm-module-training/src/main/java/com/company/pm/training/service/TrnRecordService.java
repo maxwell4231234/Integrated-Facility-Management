@@ -77,7 +77,7 @@ public class TrnRecordService {
             throw BizException.notFound("培训计划不存在或已删除");
         }
         if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
-            throw BizException.param("计划已关闭，不能再登记实施记录");
+            throw BizException.conflict("计划已关闭，不能再登记实施记录");
         }
         TrnRecord r = new TrnRecord();
         r.setPlanId(planId);
@@ -90,6 +90,7 @@ public class TrnRecordService {
     @Transactional
     public void update(Long id, RecordSaveRequest req) {
         TrnRecord r = getEntity(id);
+        assertPlanOpen(r.getPlanId(), "修改实施记录");
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVo(r), 4000));
         AuditContext.setTargetId(id);
         apply(r, req);
@@ -99,6 +100,7 @@ public class TrnRecordService {
     @Transactional
     public void delete(Long id) {
         TrnRecord r = getEntity(id);
+        assertPlanOpen(r.getPlanId(), "删除实施记录");
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVo(r), 4000));
         AuditContext.setTargetId(id);
         // 记录级材料（签到表、照片）一并逻辑删除
@@ -106,6 +108,17 @@ public class TrnRecordService {
                 .eq(TrnAttach::getOwnerType, TrnConstants.OWNER_RECORD)
                 .eq(TrnAttach::getOwnerId, id));
         recordMapper.deleteById(id);
+    }
+
+    /** 已关闭计划只读：记录不能增改删 */
+    private void assertPlanOpen(Long planId, String action) {
+        TrnPlan plan = planId == null ? null : planMapper.selectById(planId);
+        if (plan == null) {
+            throw BizException.notFound("培训计划不存在或已删除");
+        }
+        if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
+            throw BizException.conflict("计划已关闭，不能" + action);
+        }
     }
 
     public TrnRecord getEntity(Long id) {

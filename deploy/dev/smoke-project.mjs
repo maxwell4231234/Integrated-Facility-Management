@@ -252,13 +252,67 @@ try {
   ok('未知工程类型被拒（1001）', badType.code === 1001, badType.message)
   const badStatus = await api('POST', '/project/projects', { name: NAME_C + '错状态', status: 'XX' })
   ok('未知状态被拒（1001）', badStatus.code === 1001, badStatus.message)
-  const manualDone = await api('POST', '/project/projects', { name: NAME_C + '建档即已验收', status: 'ACCEPTED' })
-  const mDoneVo = manualDone.code === 0
-    ? (await api('GET', `/project/projects/${num(manualDone.data)}`)).data || {} : {}
+  const manualDone = await api('POST', '/project/projects', {
+    name: NAME_C + '建档即已验收', status: 'ACCEPTED', planEndDate: d(30)
+  })
+  const mDoneId = manualDone.code === 0 ? num(manualDone.data) : 0
+  const mDoneVo = mDoneId ? (await api('GET', `/project/projects/${mDoneId}`)).data || {} : {}
+  const mDoneHis = mDoneId ? (await api('GET', `/project/projects/${mDoneId}/progress`)).data || [] : []
   ok('建档即已验收：状态接受且进度自动 100%',
     manualDone.code === 0 && mDoneVo.status === 'ACCEPTED' && num(mDoneVo.progress) === 100,
     `code=${manualDone.code} status=${mDoneVo.status} progress=${mDoneVo.progress}`)
-  if (manualDone.code === 0 && manualDone.data) await api('DELETE', `/project/projects/${num(manualDone.data)}`)
+  ok('建档 ACCEPTED：实际完工日有值（取计划完工日）',
+    mDoneVo.actualEndDate != null && mDoneVo.actualEndDate === d(30), String(mDoneVo.actualEndDate))
+  ok('建档 ACCEPTED：进度历史 1 条 100% 且 reportCount=1',
+    mDoneHis.length === 1 && num(mDoneHis[0].progress) === 100 && num(mDoneVo.reportCount) === 1,
+    `his=${mDoneHis.length} reportCount=${mDoneVo.reportCount}`)
+  if (mDoneId) await api('DELETE', `/project/projects/${mDoneId}`)
+
+  const noPlanAcc = await api('POST', '/project/projects', { name: NAME_C + '建档已验收无计划日', status: 'ACCEPTED' })
+  const noPlanAccVo = noPlanAcc.code === 0
+    ? (await api('GET', `/project/projects/${num(noPlanAcc.data)}`)).data || {} : {}
+  ok('不带 planEndDate 建档 ACCEPTED：actualEndDate 取今天',
+    noPlanAcc.code === 0 && noPlanAccVo.actualEndDate === d(0), String(noPlanAccVo.actualEndDate))
+  if (noPlanAcc.code === 0 && noPlanAcc.data) await api('DELETE', `/project/projects/${num(noPlanAcc.data)}`)
+
+  const badProgressStatus = await api('POST', '/project/projects', {
+    name: NAME_C + '规划中但100%', status: 'PLANNING', progress: 100
+  })
+  ok('PLANNING + progress=100 创建被拒（1001）', badProgressStatus.code === 1001, badProgressStatus.message)
+
+  // 状态机矩阵（S3-06）：非终态只能向前；DONE→ACCEPTED；ACCEPTED 终态不可降、上报/调整 100 保持、回退拒绝
+  const sm = await api('POST', '/project/projects', { name: NAME_C + '状态机矩阵', type: 'RENOVATE', planEndDate: d(40) })
+  const smId = sm.code === 0 ? num(sm.data) : 0
+  const smBody = (status) => ({ name: NAME_C + '状态机矩阵', type: 'RENOVATE', planEndDate: d(40), status })
+  ok('状态机测试工程创建', sm.code === 0 && smId > 0, sm.message)
+  const sm1 = await api('PUT', `/project/projects/${smId}`, smBody('PREPARING'))
+  ok('PLANNING→PREPARING 允许', sm1.code === 0, sm1.message)
+  const sm2 = await api('PUT', `/project/projects/${smId}`, smBody('BIDDING'))
+  ok('PREPARING→BIDDING 倒退被拒（1001）', sm2.code === 1001, `${sm2.code} ${sm2.message}`)
+  const sm2v = (await api('GET', `/project/projects/${smId}`)).data || {}
+  ok('倒退被拒后状态保持 PREPARING', sm2v.status === 'PREPARING', sm2v.status)
+  const sm3 = await api('PUT', `/project/projects/${smId}`, smBody('DOING'))
+  ok('PREPARING→DOING 允许', sm3.code === 0, sm3.message)
+  await api('POST', `/project/projects/${smId}/progress`, { reportDate: d(0), progress: 50, note: '状态机 50%' })
+  const smBack = await api('PUT', `/project/projects/${smId}`, smBody('PLANNING'))
+  ok('DOING→PLANNING 倒退被拒（1001）', smBack.code === 1001, `${smBack.code} ${smBack.message}`)
+  const sm100 = await api('POST', `/project/projects/${smId}/progress`, { reportDate: d(0), progress: 100, note: '状态机 100%' })
+  ok('上报 100% 自动置已完工', sm100.code === 0 && sm100.data?.status === 'DONE', `${sm100.code} ${sm100.data?.status}`)
+  const smAcc = await api('PUT', `/project/projects/${smId}`, smBody('ACCEPTED'))
+  ok('DONE→ACCEPTED 允许', smAcc.code === 0, smAcc.message)
+  const smAccDone = await api('PUT', `/project/projects/${smId}`, smBody('DONE'))
+  ok('ACCEPTED→DONE 被拒（1001）', smAccDone.code === 1001, `${smAccDone.code} ${smAccDone.message}`)
+  const smAccDoing = await api('PUT', `/project/projects/${smId}`, smBody('DOING'))
+  ok('ACCEPTED→DOING 被拒（1001）', smAccDoing.code === 1001, `${smAccDoing.code} ${smAccDoing.message}`)
+  const smRep100 = await api('POST', `/project/projects/${smId}/progress`, { reportDate: d(0), progress: 100, note: '已验收再报 100' })
+  const smV1 = (await api('GET', `/project/projects/${smId}`)).data || {}
+  ok('ACCEPTED 上报 100% 保持 ACCEPTED', smRep100.code === 0 && smV1.status === 'ACCEPTED', `${smRep100.code}/${smV1.status}`)
+  const smAdj100 = await api('POST', `/project/projects/${smId}/progress/adjust`, { progress: 100, reason: '已验收调整 100', reportDate: d(0) })
+  const smV2 = (await api('GET', `/project/projects/${smId}`)).data || {}
+  ok('ACCEPTED 调整 100% 保持 ACCEPTED', smAdj100.code === 0 && smV2.status === 'ACCEPTED', `${smAdj100.code}/${smV2.status}`)
+  const smAdj50 = await api('POST', `/project/projects/${smId}/progress/adjust`, { progress: 50, reason: '已验收回退 50', reportDate: d(0) })
+  ok('ACCEPTED 调整回 50% 被拒（1009）', smAdj50.code === 1009, `${smAdj50.code} ${smAdj50.message}`)
+  if (smId) await api('DELETE', `/project/projects/${smId}`)
 
   // ------------------------------------------------------------ 列表筛选
   const kw = encodeURIComponent(TAG)
@@ -297,7 +351,8 @@ try {
     startDate: d(-10), planEndDate: d(40), status: 'BIDDING'
   })
   const gA3b = (await api('GET', `/project/projects/${A}`)).data || {}
-  ok('可手工切成招标中', upBid.code === 0 && gA3b.status === 'BIDDING', gA3b.statusLabel)
+  ok('已到准备中不能再退回招标中（1001）', upBid.code === 1001 && gA3b.status === 'PREPARING',
+    `${upBid.code} ${gA3b.statusLabel}`)
   await api('PUT', `/project/projects/${A}`, {
     projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
     startDate: d(-10), planEndDate: d(40), status: 'DOING'
@@ -357,7 +412,7 @@ try {
     projectNo: CUSTOM_NO, name: NAME_A + '（改）', type: 'RENOVATE', amount: 200000,
     startDate: d(-10), planEndDate: d(40), status: 'DOING'
   })
-  ok('已完工不能直接把状态改回施工中（1009）', upDone.code === 1009, upDone.message)
+  ok('已完工不能直接把状态改回施工中（1001）', upDone.code === 1001, upDone.message)
 
   const his1 = (await api('GET', `/project/projects/${A}/progress`)).data || []
   ok('进度历史 4 条', his1.length === 4, `${his1.length} 条`)
@@ -382,11 +437,13 @@ try {
     progArcs[0]?.fileName)
 
   // ------------------------------------------------------------ 进度回退
-  // 进度回退（/progress/adjust）自 12-05 三档权限调整后只要求 write 权限、不再要管理密码，
-  // 管理密码守卫保留在「删除工程」上：退出管理态后删工程应被 1002 拦下。
+  // 进度回退（/progress/adjust）需要管理密码（S3-04），删除工程同样需要：
+  // 退出管理态后两者都应被 1002 拦下。
   await api('POST', '/system/manage-auth/logout')
   const noManage = await api('DELETE', `/project/projects/${A}`)
   ok('退出管理态后删除工程被拒（1002）', noManage.code === 1002, `code=${noManage.code}`)
+  const noManageAdj = await api('POST', `/project/projects/${A}/progress/adjust`, { progress: 60, reason: '无管理态' })
+  ok('退出管理态后进度调整被拒（1002）', noManageAdj.code === 1002, `code=${noManageAdj.code} ${noManageAdj.message}`)
   const reVerify = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
   ok('重新验证管理密码通过', reVerify.code === 0)
   const noReason = await api('POST', `/project/projects/${A}/progress/adjust`, { progress: 60, reason: '' })

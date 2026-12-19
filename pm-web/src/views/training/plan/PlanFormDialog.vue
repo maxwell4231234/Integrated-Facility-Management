@@ -42,6 +42,12 @@
         <el-input v-model="form.target" maxlength="200" placeholder="如：全体工程人员 / 电梯班组" />
       </el-form-item>
 
+      <el-form-item label="计划课时">
+        <el-input-number v-model="form.hours" :min="0" :step="0.5" :precision="1"
+                         controls-position="right" style="width: 180px" />
+        <span class="months-tip" style="margin-left: 8px; display: inline">单位：小时</span>
+      </el-form-item>
+
       <el-form-item label="培训内容">
         <el-input v-model="form.content" type="textarea" :rows="5" maxlength="2000" show-word-limit
                   placeholder="要点式写清培训内容，会带进导出表" />
@@ -86,6 +92,7 @@ const form = reactive({
   months: [],
   topic: '',
   form: 'CENTER',
+  hours: 1,
   target: '',
   trainer: '',
   content: '',
@@ -116,6 +123,8 @@ watch(() => props.modelValue, (v) => {
     : [r?.planMonth || (new Date().getMonth() + 1)]
   form.topic = r?.topic || ''
   form.form = r?.form || 'CENTER'
+  // 编辑时回填原课时，避免提交时把已有课时冲回默认 1
+  form.hours = r?.hours != null ? Number(r.hours) : 1
   form.target = r?.target || ''
   form.trainer = r?.trainer || ''
   form.content = r?.content || ''

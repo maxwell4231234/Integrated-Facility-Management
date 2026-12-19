@@ -2,6 +2,7 @@ package com.company.pm.task.service;
 
 import com.alibaba.excel.EasyExcel;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.company.pm.common.api.PageResult;
 import com.company.pm.common.archive.ArchiveCommand;
@@ -231,6 +232,10 @@ public class TskTaskService {
         if (p < cur) {
             throw BizException.param("进度只能递增，如需下调请走「进度调整」");
         }
+        // 100% 视为完成：先校验必备交付物全部验收，校验不过不写进度记录、不改状态
+        if (p >= 100) {
+            assertRequiredDeliverablesAccepted(id);
+        }
         AuditContext.setTargetId(id);
 
         TskProgress pr = new TskProgress();
@@ -244,7 +249,8 @@ public class TskTaskService {
         progressMapper.insert(pr);
 
         t.setProgress(p);
-        if (TskConstants.STATUS_TODO.equals(t.getStatus())) {
+        // 0% 上报不推进状态（未开始仍是未开始）；有实际进度才进入进行中
+        if (TskConstants.STATUS_TODO.equals(t.getStatus()) && p > 0) {
             t.setStatus(TskConstants.STATUS_DOING);
             if (t.getActualStart() == null) {
                 t.setActualStart(LocalDateTime.now());
@@ -275,6 +281,10 @@ public class TskTaskService {
         if (p < 0 || p > 100) {
             throw BizException.param("进度必须在 0-100 之间");
         }
+        // 100% 等于完成任务，回退通道只负责回调；要走完成请用「完成任务」或正常上报
+        if (p >= 100) {
+            throw BizException.param("进度回退目标不能是 100%，如需完成任务请使用「完成任务」或上报到 100%");
+        }
         if (!StringUtils.hasText(req.getReason())) {
             throw BizException.param("回退原因不能为空");
         }
@@ -290,12 +300,40 @@ public class TskTaskService {
         pr.setRollbackReason(req.getReason());
         progressMapper.insert(pr);
 
+        String oldStatus = t.getStatus();
+        boolean clearActualEnd = false;
+        boolean setActualStart = false;
+        String newStatus = oldStatus;
+        if (TskConstants.STATUS_DONE.equals(oldStatus)) {
+            newStatus = TskConstants.STATUS_DOING;
+            clearActualEnd = true;
+        } else if (TskConstants.STATUS_TODO.equals(oldStatus) && p > 0) {
+            newStatus = TskConstants.STATUS_DOING;
+            setActualStart = true;
+        }
+
         t.setProgress(p);
-        if (p < 100 && TskConstants.STATUS_DONE.equals(t.getStatus())) {
-            t.setStatus(TskConstants.STATUS_DOING);
+        t.setStatus(newStatus);
+        if (clearActualEnd) {
             t.setActualEnd(null);
         }
-        taskMapper.updateById(t);
+        LocalDateTime startAt = t.getActualStart();
+        if (setActualStart && startAt == null) {
+            startAt = LocalDateTime.now();
+        }
+        // updateById 默认忽略 null 字段，清空 actual_end 必须显式 set null
+        LambdaUpdateWrapper<TskTask> up = new LambdaUpdateWrapper<TskTask>()
+                .eq(TskTask::getId, id)
+                .set(TskTask::getProgress, p)
+                .set(TskTask::getStatus, newStatus);
+        if (clearActualEnd) {
+            up.set(TskTask::getActualEnd, null);
+        }
+        if (setActualStart && startAt != null) {
+            up.set(TskTask::getActualStart, startAt);
+            t.setActualStart(startAt);
+        }
+        taskMapper.update(null, up);
         AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "rollback");
         return get(id);
@@ -310,14 +348,7 @@ public class TskTaskService {
         if (TskConstants.STATUS_CANCELLED.equals(t.getStatus())) {
             throw BizException.conflict("已取消的任务不能完成");
         }
-        List<TskDeliverable> dels = listDeliverables(id);
-        long missing = dels.stream()
-                .filter(d -> d.getRequiredFlag() != null && d.getRequiredFlag() == 1
-                        && !TskConstants.DEL_ACCEPTED.equals(d.getStatus()))
-                .count();
-        if (missing > 0) {
-            throw BizException.conflict("还有 " + missing + " 项必备交付物未验收，不能完成任务");
-        }
+        assertRequiredDeliverablesAccepted(id);
         AuditContext.setTargetId(id);
 
         t.setProgress(100);
@@ -509,6 +540,18 @@ public class TskTaskService {
                 result.getTotal(), result.getCreated(), result.getUpdated(),
                 result.getSkipped(), result.getErrors().size());
         return result;
+    }
+
+    /** 任务完成门禁：必备交付物全部「已验收」才允许到 100% / 完成；上报与完成共用 */
+    private void assertRequiredDeliverablesAccepted(Long taskId) {
+        List<TskDeliverable> dels = listDeliverables(taskId);
+        long missing = dels.stream()
+                .filter(d -> d.getRequiredFlag() != null && d.getRequiredFlag() == 1
+                        && !TskConstants.DEL_ACCEPTED.equals(d.getStatus()))
+                .count();
+        if (missing > 0) {
+            throw BizException.conflict("还有 " + missing + " 项必备交付物未验收，不能完成任务");
+        }
     }
 
     // ---------------------------------------------------------------- 归档

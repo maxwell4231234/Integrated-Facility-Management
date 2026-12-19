@@ -79,6 +79,13 @@ public class TrnImportService {
                 result.setSkipped(result.getSkipped() + 1);
                 continue;
             }
+            // 只有草稿计划可被覆盖导入；已发布/已关闭的状态与排期锁定
+            if (exists != null && overwrite && !TrnConstants.STATUS_DRAFT.equals(exists.getStatus())) {
+                String st = TrnConstants.STATUS_CLOSED.equals(exists.getStatus()) ? "已关闭" : "已发布";
+                result.addError(rowNo, "培训主题", "同名计划" + st + "，不能覆盖导入，已跳过");
+                result.setSkipped(result.getSkipped() + 1);
+                continue;
+            }
 
             TrnPlan plan = exists != null ? exists : new TrnPlan();
             plan.setYear(y);

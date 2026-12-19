@@ -156,6 +156,12 @@ public class DocFileService {
     @Transactional
     public void update(Long id, DocSaveRequest req) {
         DocFile f = getEntity(id);
+        if (DocConstants.ST_OBSOLETE.equals(f.getStatus())) {
+            throw BizException.conflict("文件已作废，不能编辑");
+        }
+        if (DocConstants.ST_ACTIVE.equals(f.getStatus())) {
+            throw BizException.conflict("已发布文件不能直接修改台账信息，请上传新版本修改");
+        }
         String no = StringUtils.hasText(req.getFileNo()) ? req.getFileNo().trim() : f.getFileNo();
         checkNoUnique(no, id);
         if (!DocConstants.isCategory(req.getCategory())) {
