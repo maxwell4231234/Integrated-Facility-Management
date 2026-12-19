@@ -114,7 +114,7 @@
                     <span v-for="(t, i) in model.items" :key="i">{{ i + 1 }}、{{ t }}（　　）<br /></span>
                   </template>
                   <template v-else>
-                    <span v-for="(t, i) in printItems" :key="i">{{ i + 1 }}、{{ t }}（　　）<br /></span>
+                    <span v-for="(t, i) in readonlyItems" :key="i">{{ i + 1 }}、{{ t }}（　　）<br /></span>
                   </template>
                 </div>
                 <div v-if="!readonly" class="extra-items">
@@ -235,8 +235,8 @@ const props = defineProps({
 const emit = defineEmits(['pick-photo', 'clear-photo', 'del-page', 'extra-change'])
 const root = ref(null)
 
-/** 打印态：模板检查项 + 非空补充项，连续编号 */
-const printItems = computed(() => {
+/** 只读态（预览）：模板检查项 + 非空补充项，连续编号 */
+const readonlyItems = computed(() => {
   const extra = (props.model.extraItems || []).map((s) => (s || '').trim()).filter(Boolean)
   return [...(props.model.items || []), ...extra]
 })

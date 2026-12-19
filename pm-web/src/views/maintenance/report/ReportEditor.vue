@@ -44,7 +44,6 @@
       <el-button :icon="Picture" @click="batchPick('grid6')">＋ 六宫格</el-button>
       <el-button :icon="Picture" @click="batchPick('single')">＋ 单张</el-button>
       <el-button :icon="View" @click="openPreview">预览</el-button>
-      <el-button :icon="Printer" @click="printReport">打印</el-button>
       <el-button :icon="Select" type="success" :loading="saving" @click="save">
         {{ saving ? savingHint : '保存' }}
       </el-button>
@@ -69,8 +68,7 @@
         @extra-change="scheduleStretch"
       />
       <div class="canvas-tip">
-        点「保存」会把报告内容、项目 json、照片和 PDF 一起存到服务器报告包（PDF 由当前页面渲染生成，会随保存自动更新）。
-        打印请单独用「打印」按钮，纸张 A4、边距「无」、勾选「背景图形」。
+        点「保存」会把报告内容、项目 json、照片和 PDF 一起存到服务器报告包（PDF 由服务端生成，会随保存自动更新）。
       </div>
     </div>
 
@@ -94,7 +92,6 @@
           <span class="pv-zoom">{{ Math.round(pvScale * 100) }}%</span>
           <el-button size="small" @click="zoomPreview(0.1)">＋</el-button>
           <div class="sp"></div>
-          <el-button size="small" @click="printReport">打印</el-button>
           <el-button size="small" @click="previewVisible = false">关闭</el-button>
         </div>
       </template>
@@ -104,13 +101,6 @@
         </div>
       </div>
     </el-dialog>
-
-    <!-- ==================== 打印容器（屏幕外，可测量） ==================== -->
-    <Teleport to="body">
-      <div id="wb-report-print">
-        <ReportPageSet ref="printRef" :model="model" :photos="photos" :logo="logo" readonly />
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -120,7 +110,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Picture,
-  Printer,
   Select,
   View
 } from '@element-plus/icons-vue'
@@ -166,7 +155,6 @@ const logo = ref('')
 
 const canvasRef = ref(null)
 const editRef = ref(null)
-const printRef = ref(null)
 const pvRef = ref(null)
 const pvStageRef = ref(null)
 const pvBoxRef = ref(null)
@@ -675,7 +663,6 @@ function stretchContainer(rootEl) {
 
 function doStretch() {
   stretchContainer(editRef.value?.root)
-  stretchContainer(printRef.value?.root)
   stretchContainer(pvRef.value?.root)
 }
 
@@ -903,20 +890,7 @@ function onPvScroll() {
   }
 }
 
-// ---------------------------------------------------------------- 打印
-
-/** 纯打印：调起浏览器打印对话框，用户自己选「另存为 PDF」 */
-function printReport() {
-  if (!model.sysCode || !model.tplCode) {
-    ElMessage.warning('请先选择设备系统和保养类别')
-    return
-  }
-  previewVisible.value = false
-  nextTick(() => {
-    stretchContainer(printRef.value?.root)
-    setTimeout(() => window.print(), 150)
-  })
-}
+// ---------------------------------------------------------------- PDF
 
 /**
  * 生成 PDF —— 交给后端。

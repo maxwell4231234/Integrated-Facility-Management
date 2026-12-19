@@ -2,13 +2,12 @@
  * 维保报告 A4 版式
  *
  * 作用域全部收敛在 .wb-rpt 内，避免影响 Element Plus。
- * 打印时 #wb-report-print 从屏幕外的离屏位置回到正常流，其余界面整体隐藏。
  * 尺寸与「工程运维维保报告生成器」原工具保持一致：A4 210×296mm。
  *
  * 内置仿宋字体（朱雀仿宋，SIL OFL 1.1 开源）由 ReportEditor.vue 用 JS 注入
- * @font-face，这里只声明 font-family 引用它。预览与打印用同一个字体，字间距/字形一致。
+ * @font-face，这里只声明 font-family 引用它。预览统一使用该字体，字间距/字形一致。
  *
- * 注意：这份 CSS 只服务浏览器里的预览与打印。导出 PDF 由后端渲染，
+ * 注意：这份 CSS 只服务浏览器里的预览。导出 PDF 由后端渲染，
  * 版式实现在 pm-server 的 resources/report/report-print.css（openhtmltopdf 不支持
  * flex/grid，那份是表格 + 绝对定位的等价实现）。改版式时两边要一起改。
  * ========================================================================== */
@@ -399,63 +398,4 @@
 /* 内容行裁切容器：由 JS 精确拉伸到占满整页 */
 .wb-rpt .content-clip {
   overflow: hidden;
-}
-
-/* ==========================================================================
- * 打印容器：平时放在屏幕外（可测量），打印时回到正常流
- * ========================================================================== */
-#wb-report-print {
-  position: fixed;
-  left: -20000px;
-  top: 0;
-  z-index: -1;
-  background: #fff;
-}
-
-@media print {
-  html,
-  body {
-    background: #fff !important;
-    height: auto !important;
-    overflow: visible !important;
-  }
-  body > #app {
-    display: none !important;
-  }
-  #wb-report-print {
-    position: static !important;
-    left: auto !important;
-    top: auto !important;
-    z-index: auto !important;
-  }
-  #wb-report-print .page {
-    margin: 0;
-    box-shadow: none;
-    width: 210mm;
-    height: 296mm;
-    page-break-after: always;
-    break-after: page;
-  }
-  #wb-report-print .page:last-child {
-    page-break-after: auto;
-    break-after: auto;
-  }
-  @page {
-    size: A4 portrait;
-    margin: 0;
-  }
-  #wb-report-print input,
-  #wb-report-print textarea {
-    color: #000 !important;
-    -webkit-appearance: none;
-  }
-  #wb-report-print ::placeholder {
-    color: transparent !important;
-  }
-  /* 浮层、消息提示不进打印 */
-  .el-overlay,
-  .el-message,
-  .el-message-box__wrapper {
-    display: none !important;
-  }
 }
