@@ -7,4 +7,10 @@ package com.company.pm.common.archive;
 public interface ArchiveService {
 
     ArchiveResult archive(ArchiveCommand command);
+
+    /**
+     * 按 (module, objectType, objectId) 取下一个归档版本号（无记录返回 1）。
+     * 同一对象多次归档版本号递增，避免全部挂 versionNo=1。
+     */
+    int nextVersionNo(String moduleCode, String objectType, Long objectId);
 }

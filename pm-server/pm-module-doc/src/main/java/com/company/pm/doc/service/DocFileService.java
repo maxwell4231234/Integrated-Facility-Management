@@ -24,6 +24,7 @@ import com.company.pm.doc.entity.DocVersion;
 import com.company.pm.doc.excel.DocExportRow;
 import com.company.pm.doc.mapper.DocFileMapper;
 import com.company.pm.doc.mapper.DocVersionMapper;
+import com.company.pm.system.service.JobLogService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,15 +60,17 @@ public class DocFileService {
     private final SeqService seqService;
     private final ArchiveService archiveService;
     private final FileStorageService storageService;
+    private final JobLogService jobLogService;
 
     public DocFileService(DocFileMapper fileMapper, DocVersionMapper versionMapper,
                           SeqService seqService, ArchiveService archiveService,
-                          FileStorageService storageService) {
+                          FileStorageService storageService, JobLogService jobLogService) {
         this.fileMapper = fileMapper;
         this.versionMapper = versionMapper;
         this.seqService = seqService;
         this.archiveService = archiveService;
         this.storageService = storageService;
+        this.jobLogService = jobLogService;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -146,6 +149,7 @@ public class DocFileService {
         f.setStatus(DocConstants.ST_DRAFT);
         fileMapper.insert(f);
         AuditContext.setTargetId(f.getId());
+        AuditContext.setAfter(auditSnapshot(f));
         return f.getId();
     }
 
@@ -162,6 +166,7 @@ public class DocFileService {
         apply(f, req);
         f.setFileNo(no);
         fileMapper.updateById(f);
+        AuditContext.setAfter(auditSnapshot(f));
     }
 
     /** 删整份文件：物理清理版本行（唯一键 (file_id, version_no) 逻辑删除会占位），磁盘文件交给 FileGcService 回收 */
@@ -227,6 +232,11 @@ public class DocFileService {
         f.setVerSize(stored.getSize());
         f.setStatus(DocConstants.ST_DRAFT);
         fileMapper.updateById(f);
+        Map<String, Object> after = auditMap(f);
+        after.put("versionNo", next);
+        after.put("versionFileName", stored.getOriginalName());
+        after.put("versionFileSize", stored.getSize());
+        AuditContext.setAfter(JsonUtils.toJsonQuietly(after, 4000));
 
         log.info("作业文件 {} 上传版本 V{}：{}", f.getFileNo(), next, stored.getOriginalName());
         return toVersionVo(v, next);
@@ -266,6 +276,7 @@ public class DocFileService {
         f.setPublishDate(publishDate);
         f.setEffectiveDate(effectiveDate);
         fileMapper.updateById(f);
+        AuditContext.setAfter(auditSnapshot(f));
 
         String archivedName = archiveQuietly(f, current);
 
@@ -301,6 +312,7 @@ public class DocFileService {
         f.setStatus(DocConstants.ST_OBSOLETE);
         f.setRemark(remark);
         fileMapper.updateById(f);
+        AuditContext.setAfter(auditSnapshot(f));
         // updateById 忽略 null，这里没有要清空的字段，保持显式提醒：状态与备注都非空
         log.info("作业文件 {} 作废：{}", f.getFileNo(), note);
     }
@@ -438,8 +450,37 @@ public class DocFileService {
             return result.getFileName();
         } catch (IOException | RuntimeException e) {
             log.warn("作业文件 {} 发布归档失败：{}", f.getFileNo(), e.getMessage());
+            recordArchiveFailure(f, v, e);
             return null;
         }
+    }
+
+    private void recordArchiveFailure(DocFile f, DocVersion v, Exception e) {
+        try {
+            jobLogService.recordFailure("doc-archive", "publish",
+                    "module=doc objectType=doc_file objectId=" + f.getId()
+                            + " versionNo=" + v.getVersionNo() + " error=" + e.getMessage());
+        } catch (Exception logErr) {
+            log.warn("写归档失败任务日志失败：{}", logErr.getMessage());
+        }
+    }
+
+    private Map<String, Object> auditMap(DocFile f) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", f.getId());
+        m.put("fileNo", f.getFileNo());
+        m.put("name", f.getName());
+        m.put("category", f.getCategory());
+        m.put("status", f.getStatus());
+        m.put("versionNo", f.getVersionNo());
+        m.put("verName", f.getVerName());
+        m.put("publishDate", f.getPublishDate() == null ? null : f.getPublishDate().toString());
+        m.put("effectiveDate", f.getEffectiveDate() == null ? null : f.getEffectiveDate().toString());
+        return m;
+    }
+
+    private String auditSnapshot(DocFile f) {
+        return JsonUtils.toJsonQuietly(auditMap(f), 4000);
     }
 
     private void apply(DocFile f, DocSaveRequest req) {

@@ -15,6 +15,7 @@ import com.company.pm.common.security.UserContext;
 import com.company.pm.common.seq.SeqService;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.task.constant.TskConstants;
+import com.company.pm.system.service.JobLogService;
 import com.company.pm.task.dto.query.TaskQuery;
 import com.company.pm.task.dto.request.ProgressRequest;
 import com.company.pm.task.dto.request.ProgressRollbackRequest;
@@ -70,16 +71,19 @@ public class TskTaskService {
     private final SeqService seqService;
     private final ArchiveService archiveService;
     private final TskDeliverableService deliverableService;
+    private final JobLogService jobLogService;
 
     public TskTaskService(TskTaskMapper taskMapper, TskDeliverableMapper deliverableMapper,
                           TskProgressMapper progressMapper, SeqService seqService,
-                          ArchiveService archiveService, TskDeliverableService deliverableService) {
+                          ArchiveService archiveService, TskDeliverableService deliverableService,
+                          JobLogService jobLogService) {
         this.taskMapper = taskMapper;
         this.deliverableMapper = deliverableMapper;
         this.progressMapper = progressMapper;
         this.seqService = seqService;
         this.archiveService = archiveService;
         this.deliverableService = deliverableService;
+        this.jobLogService = jobLogService;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -155,6 +159,8 @@ public class TskTaskService {
         taskMapper.insert(t);
         saveDeliverables(t.getId(), req.getDeliverables());
         AuditContext.setTargetId(t.getId());
+        AuditContext.setAfter(auditSnapshot(t));
+        archiveTask(t, "create");
         return t.getId();
     }
 
@@ -176,6 +182,7 @@ public class TskTaskService {
             t.setTaskNo(no);
         }
         taskMapper.updateById(t);
+        AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "update");
     }
 
@@ -205,6 +212,8 @@ public class TskTaskService {
             t.setActualStart(LocalDateTime.now());
         }
         taskMapper.updateById(t);
+        AuditContext.setAfter(auditSnapshot(t));
+        archiveTask(t, "start");
         return get(id);
     }
 
@@ -251,6 +260,7 @@ public class TskTaskService {
             }
         }
         taskMapper.updateById(t);
+        AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "progress");
         return get(id);
     }
@@ -286,6 +296,7 @@ public class TskTaskService {
             t.setActualEnd(null);
         }
         taskMapper.updateById(t);
+        AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "rollback");
         return get(id);
     }
@@ -328,6 +339,7 @@ public class TskTaskService {
         pr.setRollbackFlag(0);
         progressMapper.insert(pr);
 
+        AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "complete");
         return get(id);
     }
@@ -345,6 +357,7 @@ public class TskTaskService {
         t.setStatus(TskConstants.STATUS_CANCELLED);
         t.setRemark((StringUtils.hasText(t.getRemark()) ? t.getRemark() + " " : "") + "取消原因：" + reason.trim());
         taskMapper.updateById(t);
+        AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "cancel");
     }
 
@@ -504,19 +517,21 @@ public class TskTaskService {
         try {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             EasyExcel.write(bos, TaskExportRow.class).sheet("任务管理").doWrite(buildRows(List.of(t)));
-            Long cnt = progressMapper.selectCount(new LambdaQueryWrapper<TskProgress>().eq(TskProgress::getTaskId, t.getId()));
+            String moduleCode = ModuleCode.TASK.getCode();
+            int versionNo = archiveService.nextVersionNo(moduleCode, "tsk_task", t.getId());
             var result = archiveService.archive(new ArchiveCommand()
-                    .setModuleCode(ModuleCode.TASK.getCode())
+                    .setModuleCode(moduleCode)
                     .setObjectType("tsk_task")
                     .setObjectId(t.getId())
-                    .setVersionNo(cnt == null ? 1 : cnt.intValue() + 1)
+                    .setVersionNo(versionNo)
                     .setFileName(t.getTaskNo() + "_" + t.getName())
                     .setExt("xlsx")
                     .setContent(bos.toByteArray())
                     .setTriggerType(trigger));
             return result == null ? null : result.getFileName();
         } catch (Exception e) {
-            log.warn("任务归档失败 id={}：{}", t.getId(), e.getMessage());
+            log.warn("任务归档失败 id={} trigger={}：{}", t.getId(), trigger, e.getMessage());
+            recordArchiveFailure(trigger, t.getId(), e);
             return null;
         }
     }
@@ -525,11 +540,13 @@ public class TskTaskService {
         try {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             EasyExcel.write(bos, TaskExportRow.class).sheet("任务管理").doWrite(rows);
+            String moduleCode = ModuleCode.TASK.getCode();
+            int versionNo = archiveService.nextVersionNo(moduleCode, "tsk_task_export", 0L);
             var result = archiveService.archive(new ArchiveCommand()
-                    .setModuleCode(ModuleCode.TASK.getCode())
+                    .setModuleCode(moduleCode)
                     .setObjectType("tsk_task_export")
                     .setObjectId(0L)
-                    .setVersionNo(1)
+                    .setVersionNo(versionNo)
                     .setFileName("任务管理台账导出")
                     .setExt("xlsx")
                     .setContent(bos.toByteArray())
@@ -537,8 +554,32 @@ public class TskTaskService {
             return result == null ? null : result.getFileName();
         } catch (Exception e) {
             log.warn("任务导出归档失败：{}", e.getMessage());
+            recordArchiveFailure(trigger, 0L, e);
             return null;
         }
+    }
+
+    private void recordArchiveFailure(String trigger, Long taskId, Exception e) {
+        try {
+            jobLogService.recordFailure("task-archive", trigger,
+                    "module=task objectType=tsk_task objectId=" + taskId
+                            + " trigger=" + trigger + " error=" + e.getMessage());
+        } catch (Exception logErr) {
+            log.warn("写归档失败任务日志失败：{}", logErr.getMessage());
+        }
+    }
+
+    private String auditSnapshot(TskTask t) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("id", t.getId());
+        m.put("taskNo", t.getTaskNo());
+        m.put("name", t.getName());
+        m.put("status", t.getStatus());
+        m.put("progress", t.getProgress());
+        m.put("ownerName", t.getOwnerName());
+        m.put("planEnd", t.getPlanEnd() == null ? null : t.getPlanEnd().toString());
+        m.put("actualEnd", t.getActualEnd() == null ? null : t.getActualEnd().toString());
+        return JsonUtils.toJsonQuietly(m, 4000);
     }
 
     // ---------------------------------------------------------------- 编号

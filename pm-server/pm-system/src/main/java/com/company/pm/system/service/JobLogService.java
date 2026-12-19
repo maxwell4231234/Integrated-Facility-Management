@@ -10,6 +10,8 @@ import com.company.pm.system.mapper.SysJobLogMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -27,6 +29,17 @@ public class JobLogService {
     public JobLogService(SysJobLogMapper logMapper, SysJobLockMapper lockMapper) {
         this.logMapper = logMapper;
         this.lockMapper = lockMapper;
+    }
+
+    /**
+     * 记录一次失败（独立事务提交，不随调用方事务回滚丢日志）。
+     * 用于归档失败等「不回滚主业务但需要可追溯」的场景。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Long recordFailure(String jobName, String triggerType, String message) {
+        Long id = start(jobName, triggerType);
+        finish(id, "FAILED", message);
+        return id;
     }
 
     public Long start(String jobName, String triggerType) {

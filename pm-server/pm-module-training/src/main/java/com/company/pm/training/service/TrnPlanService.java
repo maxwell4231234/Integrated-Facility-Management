@@ -25,6 +25,7 @@ import com.company.pm.training.excel.PlanExportRow;
 import com.company.pm.training.mapper.TrnAttachMapper;
 import com.company.pm.training.mapper.TrnPlanMapper;
 import com.company.pm.training.mapper.TrnRecordMapper;
+import com.company.pm.system.service.JobLogService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,15 +63,17 @@ public class TrnPlanService {
     private final TrnAttachMapper attachMapper;
     private final SeqService seqService;
     private final ArchiveService archiveService;
+    private final JobLogService jobLogService;
 
     public TrnPlanService(TrnPlanMapper planMapper, TrnRecordMapper recordMapper,
                           TrnAttachMapper attachMapper, SeqService seqService,
-                          ArchiveService archiveService) {
+                          ArchiveService archiveService, JobLogService jobLogService) {
         this.planMapper = planMapper;
         this.recordMapper = recordMapper;
         this.attachMapper = attachMapper;
         this.seqService = seqService;
         this.archiveService = archiveService;
+        this.jobLogService = jobLogService;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -367,6 +370,13 @@ public class TrnPlanService {
             return archive(y, rows, trigger);
         } catch (Exception e) {
             log.warn("培训计划归档失败 year={}：{}", year, e.getMessage());
+            try {
+                jobLogService.recordFailure("training-archive", trigger,
+                        "module=training objectType=trn_plan objectId=" + year
+                                + " trigger=" + trigger + " error=" + e.getMessage());
+            } catch (Exception logErr) {
+                log.warn("写归档失败任务日志失败：{}", logErr.getMessage());
+            }
             return null;
         }
     }

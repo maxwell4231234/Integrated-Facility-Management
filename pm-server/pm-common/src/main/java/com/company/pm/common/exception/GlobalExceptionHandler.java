@@ -5,6 +5,7 @@ import com.company.pm.common.api.R;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -65,6 +66,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<R<Object>> handleNoResource(NoResourceFoundException e, HttpServletRequest req) {
         log.debug("资源不存在 {} {}", req.getMethod(), req.getRequestURI());
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(R.fail(ErrorCode.NOT_FOUND, "资源不存在"));
+    }
+
+    /** 唯一键冲突（含并发撞键）：统一 1009 友好提示，不回显 SQL/表名 */
+    @ExceptionHandler(DuplicateKeyException.class)
+    public R<Object> handleDuplicate(DuplicateKeyException e, HttpServletRequest req) {
+        log.warn("唯一键冲突 {} {} -> {}", req.getMethod(), req.getRequestURI(),
+                e.getMostSpecificCause() == null ? e.getMessage() : e.getMostSpecificCause().getMessage());
+        return R.fail(ErrorCode.CONFLICT, "数据已存在或正在被修改，请刷新后重试");
     }
 
     @ExceptionHandler(Exception.class)

@@ -33,6 +33,7 @@ import com.company.pm.maintenance.service.MntItemService;
 import com.company.pm.supplier.constant.SupConstants;
 import com.company.pm.supplier.dto.vo.SupOption;
 import com.company.pm.supplier.service.SupLookupService;
+import com.company.pm.system.service.JobLogService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,11 +79,12 @@ public class CtrContractService {
     private final FileStorageService storageService;
     /** 只读门面：取供应商名称/编码，不直接访问 supplier 的 mapper */
     private final SupLookupService supLookupService;
+    private final JobLogService jobLogService;
 
     public CtrContractService(CtrContractMapper contractMapper, CtrItemRelMapper relMapper,
                               MntItemService itemService, SeqService seqService,
                               ArchiveService archiveService, FileStorageService storageService,
-                              SupLookupService supLookupService) {
+                              SupLookupService supLookupService, JobLogService jobLogService) {
         this.contractMapper = contractMapper;
         this.relMapper = relMapper;
         this.itemService = itemService;
@@ -90,6 +92,7 @@ public class CtrContractService {
         this.archiveService = archiveService;
         this.storageService = storageService;
         this.supLookupService = supLookupService;
+        this.jobLogService = jobLogService;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -176,6 +179,7 @@ public class CtrContractService {
         contractMapper.insert(c);
         AuditContext.setTargetId(c.getId());
         saveItemsInternal(c, req.getItemIds());
+        AuditContext.setAfter(auditSnapshot(c));
         archiveQuietly(c.getId(), "create");
         return c.getId();
     }
@@ -198,6 +202,7 @@ public class CtrContractService {
         if (req.getItemIds() != null) {
             saveItemsInternal(c, req.getItemIds());
         }
+        AuditContext.setAfter(auditSnapshot(c));
         archiveQuietly(id, "update");
     }
 
@@ -234,6 +239,7 @@ public class CtrContractService {
         for (Long itemId : itemIdsOf(id)) {
             itemService.clearContract(itemId, c.getContractNo());
         }
+        AuditContext.setAfter(auditSnapshot(c));
         String archived = archiveQuietly(id, "terminate");
         Map<String, Object> ret = new HashMap<>();
         ret.put("status", c.getStatus());
@@ -419,6 +425,7 @@ public class CtrContractService {
         c.setFilePath(stored.getRelPath());
         c.setFileName(stored.getOriginalName());
         contractMapper.updateById(c);
+        AuditContext.setAfter(auditSnapshot(c));
         return toVos(List.of(c)).get(0);
     }
 
@@ -431,6 +438,7 @@ public class CtrContractService {
                 .eq(CtrContract::getId, id)
                 .set(CtrContract::getFilePath, null)
                 .set(CtrContract::getFileName, null));
+        AuditContext.setAfter("{\"id\":" + id + ",\"fileName\":null}");
     }
 
     public CtrContract fileOwner(Long id) {
@@ -502,9 +510,10 @@ public class CtrContractService {
         List<ContractExportRow> rows = buildRows(listAll(q));
         ExcelHelper.write(response, "合同台账", "合同台账", ContractExportRow.class, rows);
         try {
-            archive(rows, "export");
+            archive(rows, "export", 0L);
         } catch (Exception e) {
             log.warn("合同导出归档失败：{}", e.getMessage());
+            recordArchiveFailure("export", 0L, e);
         }
     }
 
@@ -570,35 +579,64 @@ public class CtrContractService {
         return map;
     }
 
-    /** 单合同归档（生效 / 变更 / 终止）。失败只记 warn，不回滚业务 */
+    /** 单合同归档（生效 / 变更 / 终止）。失败记任务日志，不回滚业务 */
     private String archiveQuietly(Long contractId, String trigger) {
         try {
             CtrContract c = contractMapper.selectById(contractId);
             if (c == null) {
                 return null;
             }
-            return archive(buildRows(List.of(c)), trigger);
+            return archive(buildRows(List.of(c)), trigger, contractId);
         } catch (Exception e) {
             log.warn("合同归档失败 id={} trigger={}：{}", contractId, trigger, e.getMessage());
+            recordArchiveFailure(trigger, contractId, e);
             return null;
         }
     }
 
-    private String archive(List<ContractExportRow> rows, String trigger) {
+    private void recordArchiveFailure(String trigger, Long contractId, Exception e) {
+        try {
+            jobLogService.recordFailure("contract-archive", trigger,
+                    "module=contract objectType=ctr_contract objectId=" + contractId
+                            + " trigger=" + trigger + " error=" + e.getMessage());
+        } catch (Exception logErr) {
+            log.warn("写归档失败任务日志失败：{}", logErr.getMessage());
+        }
+    }
+
+    /** objectId 传业务主键（单合同=合同 id；导出=0），版本按对象递增 */
+    private String archive(List<ContractExportRow> rows, String trigger, Long objectId) {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         EasyExcel.write(bos, ContractExportRow.class).sheet("合同台账").doWrite(rows);
         String name = rows.isEmpty() ? "合同台账"
                 : safe(rows.get(0).getContractNo()) + "_" + safe(rows.get(0).getName());
+        String moduleCode = ModuleCode.CONTRACT.getCode();
+        long oid = objectId == null ? 0L : objectId;
+        int versionNo = archiveService.nextVersionNo(moduleCode, "ctr_contract", oid);
         var result = archiveService.archive(new ArchiveCommand()
-                .setModuleCode(ModuleCode.CONTRACT.getCode())
+                .setModuleCode(moduleCode)
                 .setObjectType("ctr_contract")
-                .setObjectId(rows.isEmpty() ? 0L : rows.get(0).getNo().longValue())
-                .setVersionNo(1)
+                .setObjectId(oid)
+                .setVersionNo(versionNo)
                 .setFileName(name)
                 .setExt("xlsx")
                 .setContent(bos.toByteArray())
                 .setTriggerType(trigger));
         return result == null ? null : result.getFileName();
+    }
+
+    /** 审计 after 快照：操作后状态与关键字段 */
+    private String auditSnapshot(CtrContract c) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", c.getId());
+        m.put("contractNo", c.getContractNo());
+        m.put("name", c.getName());
+        m.put("status", c.getStatus());
+        m.put("effectiveStart", c.getEffectiveStart() == null ? null : c.getEffectiveStart().toString());
+        m.put("effectiveEnd", c.getEffectiveEnd() == null ? null : c.getEffectiveEnd().toString());
+        m.put("fileName", c.getFileName());
+        m.put("terminateDate", c.getTerminateDate() == null ? null : c.getTerminateDate().toString());
+        return JsonUtils.toJsonQuietly(m, 4000);
     }
 
     // ---------------------------------------------------------------- 内部

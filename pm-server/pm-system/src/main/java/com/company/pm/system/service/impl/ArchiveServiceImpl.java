@@ -4,6 +4,7 @@ import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveResult;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.base.ModuleCode;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.config.AppProperties;
 import com.company.pm.common.seq.SeqService;
 import com.company.pm.system.entity.SysArchiveRecord;
@@ -11,6 +12,8 @@ import com.company.pm.system.mapper.SysArchiveRecordMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.DigestUtils;
 
 import java.io.IOException;
@@ -51,9 +54,10 @@ public class ArchiveServiceImpl implements ArchiveService {
         String fileName = String.format("%s_%s_%s_%02d.%s", moduleLabel, safeName, DAY.format(today), seq, ext);
 
         Path dir = Paths.get(props.getArchiveRoot()).resolve(moduleLabel);
+        Path target = dir.resolve(fileName);
         try {
             Files.createDirectories(dir);
-            Files.write(dir.resolve(fileName), cmd.getContent());
+            Files.write(target, cmd.getContent());
         } catch (IOException e) {
             throw new RuntimeException("归档文件写入失败：" + e.getMessage(), e);
         }
@@ -69,8 +73,44 @@ public class ArchiveServiceImpl implements ArchiveService {
         rec.setMd5(md5);
         rec.setSize((long) cmd.getContent().length);
         rec.setTriggerType(cmd.getTriggerType());
-        recordMapper.insert(rec);
+        try {
+            recordMapper.insert(rec);
+        } catch (RuntimeException e) {
+            // 台账没落成，刚写的归档文件不能留成孤儿
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException ignored) {
+                log.warn("归档台账写入失败后清理文件失败：{}", target);
+            }
+            throw e;
+        }
+        // 外层事务回滚时把已写盘的归档文件一并删掉（归档目录不在 FileGcService 扫描范围）
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) {
+                        try {
+                            Files.deleteIfExists(target);
+                        } catch (IOException e) {
+                            log.warn("事务回滚清理归档文件失败 {}：{}", target, e.getMessage());
+                        }
+                    }
+                }
+            });
+        }
         log.info("归档完成 {} -> {}", fileName, rec.getFilePath());
         return new ArchiveResult(rec.getId(), fileName, rec.getFilePath(), md5);
+    }
+
+    @Override
+    public int nextVersionNo(String moduleCode, String objectType, Long objectId) {
+        SysArchiveRecord last = recordMapper.selectOne(new LambdaQueryWrapper<SysArchiveRecord>()
+                .eq(SysArchiveRecord::getModule, moduleCode)
+                .eq(SysArchiveRecord::getObjectType, objectType)
+                .eq(SysArchiveRecord::getObjectId, objectId == null ? 0L : objectId)
+                .orderByDesc(SysArchiveRecord::getVersionNo)
+                .last("LIMIT 1"));
+        return last == null || last.getVersionNo() == null ? 1 : last.getVersionNo() + 1;
     }
 }

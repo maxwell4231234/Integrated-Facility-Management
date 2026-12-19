@@ -16,6 +16,7 @@ import com.company.pm.common.mask.MaskType;
 import com.company.pm.common.seq.SeqService;
 import com.company.pm.common.storage.FileStorageService;
 import com.company.pm.common.storage.StoredFile;
+import com.company.pm.system.service.JobLogService;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.project.constant.PrjConstants;
 import com.company.pm.project.dto.query.ProjectQuery;
@@ -77,16 +78,19 @@ public class PrjProjectService {
     private final SeqService seqService;
     private final ArchiveService archiveService;
     private final FileStorageService storageService;
+    private final JobLogService jobLogService;
 
     public PrjProjectService(PrjProjectMapper projectMapper, PrjProgressMapper progressMapper,
                              PrjArchiveMapper archiveMapper, SeqService seqService,
-                             ArchiveService archiveService, FileStorageService storageService) {
+                             ArchiveService archiveService, FileStorageService storageService,
+                             JobLogService jobLogService) {
         this.projectMapper = projectMapper;
         this.progressMapper = progressMapper;
         this.archiveMapper = archiveMapper;
         this.seqService = seqService;
         this.archiveService = archiveService;
         this.storageService = storageService;
+        this.jobLogService = jobLogService;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -452,6 +456,8 @@ public class PrjProjectService {
         d.setRequiredFlag(PrjConstants.isRequiredCategory(category) ? 1 : 0);
         d.setRemark(remark);
         archiveMapper.insert(d);
+        AuditContext.setTargetId(d.getId());
+        AuditContext.setAfter(auditDocSnapshot(d));
         log.info("工程 {} 上传资料 {}/{}", p.getProjectNo(), category, stored.getOriginalName());
         return toDocVo(d);
     }
@@ -472,6 +478,17 @@ public class PrjProjectService {
         AuditContext.setTargetId(docId);
         // 只逻辑删资料行；物理文件由 FileGcService 按引用回收（同内容可能被其他资料/工程共用）
         archiveMapper.deleteById(docId);
+        AuditContext.setAfter("{\"docId\":" + docId + ",\"deleted\":true}");
+    }
+
+    private String auditDocSnapshot(PrjArchive d) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("docId", d.getId());
+        m.put("projectId", d.getProjectId());
+        m.put("category", d.getCategory());
+        m.put("fileName", d.getFileName());
+        m.put("fileSize", d.getFileSize());
+        return JsonUtils.toJsonQuietly(m, 4000);
     }
 
     // ---------------------------------------------------------------- 概览
@@ -559,6 +576,7 @@ public class PrjProjectService {
             archive(rows, "export", 1, 0L);
         } catch (Exception e) {
             log.warn("工程导出台账归档失败：{}", e.getMessage());
+            recordArchiveFailure("export", 0L, e);
         }
     }
 
@@ -610,7 +628,18 @@ public class PrjProjectService {
             return archive(buildRows(List.of(p)), trigger, versionNo, projectId);
         } catch (Exception e) {
             log.warn("工程归档失败 id={} trigger={}：{}", projectId, trigger, e.getMessage());
+            recordArchiveFailure(trigger, projectId, e);
             return null;
+        }
+    }
+
+    private void recordArchiveFailure(String trigger, Long projectId, Exception e) {
+        try {
+            jobLogService.recordFailure("project-archive", trigger,
+                    "module=project objectType=prj_project objectId=" + projectId
+                            + " trigger=" + trigger + " error=" + e.getMessage());
+        } catch (Exception logErr) {
+            log.warn("写归档失败任务日志失败：{}", logErr.getMessage());
         }
     }
 
