@@ -85,12 +85,31 @@ ok('登录获取 token', !!TOKEN)
 const mv = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
 ok('管理密码验证', mv.code === 0)
 
+// S4-08 入参边界：非法年月返回 1001（不是 500），缺省仍取当前年月
+const badYear0 = await api('GET', '/schedule/schedules?year=0&month=1')
+ok('matrix year=0 返回 1001', badYear0.code === 1001, `${badYear0.code} ${badYear0.message}`)
+const badYearNeg = await api('GET', '/schedule/schedules?year=-1&month=1')
+ok('matrix year=-1 返回 1001', badYearNeg.code === 1001, `${badYearNeg.code} ${badYearNeg.message}`)
+const badMonth13 = await api('GET', '/schedule/schedules?year=2027&month=13')
+ok('matrix month=13 返回 1001', badMonth13.code === 1001, `${badMonth13.code} ${badMonth13.message}`)
+const badMonth0 = await api('GET', '/schedule/schedules?year=2027&month=0')
+ok('matrix month=0 返回 1001', badMonth0.code === 1001, `${badMonth0.code} ${badMonth0.message}`)
+const badVerYear = await api('GET', '/schedule/versions?year=0&month=1')
+ok('版本列表 year=0 返回 1001', badVerYear.code === 1001, `${badVerYear.code} ${badVerYear.message}`)
+const badGenMonth = await api('POST', '/schedule/schedules/generate', { year: 2027, month: 13 })
+ok('generate month=13 返回 1001', badGenMonth.code === 1001, `${badGenMonth.code} ${badGenMonth.message}`)
+const badResetYear = await api('DELETE', '/schedule/schedules?year=0&month=1')
+ok('reset year=0 返回 1001', badResetYear.code === 1001, `${badResetYear.code} ${badResetYear.message}`)
+const defaultMx = await api('GET', '/schedule/schedules')
+ok('matrix 缺省年月仍取当前月', defaultMx.code === 0 && jump(defaultMx)?.month === new Date().getMonth() + 1, `${defaultMx.code} ${jump(defaultMx)?.year}-${jump(defaultMx)?.month}`)
+
 const preReset = await api('DELETE', `/schedule/schedules?year=${YEAR}&month=${MONTH}`)
 ok('清空回归月份（可重复执行）', preReset.code === 0 || /不需要清空/.test(preReset.message || ''), preReset.message)
 
 // ---------------------------------------------------------------- 字典 / 标签
 const labels = jump(await api('GET', '/schedule/meta/labels'))
-ok('labels 暴露状态/动作/来源', labels.statuses?.length === 3 && labels.actions?.length === 3 && labels.sources?.length === 2)
+ok('labels 暴露状态/动作/来源', labels.statuses?.length === 3 && labels.actions?.length === 4 && labels.sources?.length === 2)
+ok('labels 动作含 CLEAR 清空', labels.actions?.some((a) => a.value === 'CLEAR' && a.label === '清空'), labels.actions?.map((a) => a.value).join(','))
 ok('labels 暴露三种岗位休息规则', labels.ruleTypes?.length === 3 &&
   ['MONTH_REST', 'CYCLE', 'WEEKEND'].every((t) => labels.ruleTypes.some((r) => r.value === t)),
   labels.ruleTypes?.map((r) => r.value).join(','))
@@ -271,6 +290,22 @@ ok('岗位行带规则中文与 7 项星期需求',
   m.posts.find((p) => p.postId === postIds.cycle)?.demandByWeekday?.length === 7)
 const onePerDay = m.rows.every((r) => Object.keys(r.cells || {}).length === (r.workDays || 0))
 ok('一人一天最多一个班（格数 = 出勤天数）', onePerDay)
+// S4-05 替岗班次必须与目标格一致
+const cellWorker = m.rows.find((r) => cellOf(m, r.staffId, 1))
+const srcCell = cellOf(m, cellWorker?.staffId, 1)
+const otherShift = srcCell?.shiftId === shiftIds.白 ? shiftIds.中 : shiftIds.白
+const wrongTargetSub = await api('POST', '/schedule/schedules/substitute', {
+  year: YEAR, month: MONTH, day: 1, staffId: cellWorker?.staffId,
+  substituteStaffId: staffOff, shiftId: otherShift
+})
+ok('替岗班次与目标格不一致被拒', wrongTargetSub.code !== 0 && /一致/.test(wrongTargetSub.message || ''),
+  `${wrongTargetSub.code} ${wrongTargetSub.message}`)
+const ghostSub = await api('POST', '/schedule/schedules/substitute', {
+  year: YEAR, month: MONTH, day: leaveDay, staffId: leaveStaff.id,
+  substituteStaffId: 99999999, shiftId: shiftIds.白
+})
+ok('替岗人不存在或已删被拒', ghostSub.code !== 0 && /不存在|已删除/.test(ghostSub.message || ''),
+  `${ghostSub.code} ${ghostSub.message}`)
 
 // 星期差异化需求：逐日核对该岗位在岗人数 == 当天需求（无请假/无规则强制休息的岗位）
 const prLeave = m.posts.find((p) => p.postId === postIds.leave)
@@ -346,6 +381,14 @@ ok('人工替岗成功', subRet.code === 0 && /替/.test(sr?.message || ''), sr?
 ok('替岗返回跨岗位标记与被顶岗位 id', sr?.crossPost === true && String(sr?.postId) === String(postIds.leave),
   `crossPost=${sr?.crossPost} postId=${sr?.postId}`)
 ok('替岗接口回带当天剩余缺口', sr?.gap === 0, `gap=${sr?.gap}`)
+ok('替岗返回版本快照 id 与格子 id', jump(subRet)?.versionId > 0 && jump(subRet)?.cellId > 0,
+  `v${jump(subRet)?.versionNo} cell=${jump(subRet)?.cellId}`)
+const dupSub = await api('POST', '/schedule/schedules/substitute', {
+  year: YEAR, month: MONTH, day: leaveDay, staffId: leaveStaff.id,
+  substituteStaffId: staffOff, shiftId: shiftIds.白
+})
+ok('已有替岗的目标格再次替岗被拒 1009', dupSub.code === 1009 && /已在替岗/.test(dupSub.message || ''),
+  `${dupSub.code} ${dupSub.message}`)
 
 const m2 = jump(await api('GET', `/schedule/schedules?year=${YEAR}&month=${MONTH}`))
 ok('替岗后总缺口 -1（跨岗位也计入被顶岗位）', m2.stats.gapPeople === gapBefore - 1,
@@ -399,12 +442,22 @@ const confirm = await api('POST', `/schedule/schedules/confirm?year=${YEAR}&mont
 ok('确认排班生成版本', confirm.code === 0 && jump(confirm)?.versionNo > 0, jump(confirm)?.message)
 const versions = jump(await api('GET', `/schedule/versions?year=${YEAR}&month=${MONTH}`))
 ok('版本列表按版本号倒序', Array.isArray(versions) && versions[0]?.action === 'CONFIRM', versions?.[0]?.actionLabel)
-const saveVersion = versions.find((v) => v.action === 'SAVE')
+const saveVersions = versions.filter((v) => v.action === 'SAVE')
+const saveVersion = saveVersions[0]
 const cmp = jump(await api('GET', `/schedule/versions/compare?leftId=${saveVersion.id}&rightId=${versions[0].id}`))
 ok('版本对比返回差异明细', Array.isArray(cmp.diffs) && cmp.diffs.length > 0, `${cmp?.diffs?.length} 处差异`)
-ok('版本对比能看出替岗对象',
-  cmp.diffs.some((d) => /（替.+）/.test(`${d.leftShift || ''}|${d.rightShift || ''}`)),
-  JSON.stringify(cmp.diffs.find((d) => /（替/.test(JSON.stringify(d)))))
+let subCmp = null
+for (const sv of saveVersions) {
+  const c = jump(await api('GET', `/schedule/versions/compare?leftId=${sv.id}&rightId=${versions[0].id}`))
+  if ((c?.diffs || []).some((d) => /（替.+）/.test(`${d.leftShift || ''}|${d.rightShift || ''}`))) {
+    subCmp = c
+    break
+  }
+}
+ok('版本对比能看出替岗对象', !!subCmp,
+  subCmp ? `${subCmp.diffs.length} 处差异` : `${saveVersions.length} 个 SAVE 版本均未找到含替岗差异`)
+ok('版本列表不返回 snapshot_json 大字段',
+  versions.every((v) => !Object.keys(v).some((k) => /snapshot/i.test(k))), Object.keys(versions[0] || {}).join(','))
 
 // 把替岗格置休，再回滚，验证快照保留 substitute_for / is_substitute / postId
 await api('PUT', '/schedule/schedules/cell', {
@@ -413,6 +466,7 @@ await api('PUT', '/schedule/schedules/cell', {
 const m4 = jump(await api('GET', `/schedule/schedules?year=${YEAR}&month=${MONTH}`))
 ok('置休后替岗标记消失且缺口回升', (m4.stats.substituteCount || 0) === 0 && m4.stats.gapPeople === gapBefore,
   `缺口 ${m4.stats.gapPeople}`)
+const versionsBeforeRollback = jump(await api('GET', `/schedule/versions?year=${YEAR}&month=${MONTH}`))
 const rollback = await api('POST', `/schedule/versions/${versions[0].id}/rollback`)
 ok('回滚恢复旧版本班次', rollback.code === 0 && jump(rollback)?.restored > 0, jump(rollback)?.message)
 const m5 = jump(await api('GET', `/schedule/schedules?year=${YEAR}&month=${MONTH}`))
@@ -423,8 +477,8 @@ ok('回滚后缺口重新算平（跨岗位 postId 没丢）', m5.stats.gapPeopl
   `缺口 ${m5.stats.gapPeople}`)
 const versions2 = jump(await api('GET', `/schedule/versions?year=${YEAR}&month=${MONTH}`))
 ok('回滚后再记一个新版本（历史不覆盖）',
-  versions2[0]?.action === 'ROLLBACK' && versions2.length === versions.length + 1,
-  `v${versions2[0]?.versionNo} ${versions2[0]?.actionLabel}`)
+  versions2[0]?.action === 'ROLLBACK' && versions2.length === versionsBeforeRollback.length + 1,
+  `v${versions2[0]?.versionNo} ${versions2[0]?.actionLabel} ${versionsBeforeRollback.length}→${versions2.length}`)
 
 // ---------------------------------------------------------------- 导出与归档
 const xlsx = await api('GET', `/schedule/schedules/export?year=${YEAR}&month=${MONTH}`, undefined, true)
@@ -591,6 +645,21 @@ ok('轮转隔离场景班次清理成功', rotCleanShifts.every((r) => r.code ==
 // ---------------------------------------------------------------- 收尾
 const reset = await api('DELETE', `/schedule/schedules?year=${YEAR}&month=${MONTH}`)
 ok('清空回归月份排班', reset.code === 0 && jump(reset)?.deleted > 0, jump(reset)?.message)
+const resetRet = jump(reset)
+ok('清空先拍 CLEAR 版本并返回 versionId', resetRet?.versionId > 0 && resetRet?.versionNo > 0,
+  `v${resetRet?.versionNo} cellCount=${resetRet?.deleted}`)
+const resetVersionList = jump(await api('GET', `/schedule/versions?year=${YEAR}&month=${MONTH}`))
+ok('清空版本 action=CLEAR 且 cellCount=删除格数',
+  resetVersionList[0]?.action === 'CLEAR' && resetVersionList[0]?.cellCount === Number(resetRet?.deleted),
+  `${resetVersionList[0]?.action}/${resetVersionList[0]?.cellCount} vs ${resetRet?.deleted}`)
+const rbReset = await api('POST', `/schedule/versions/${resetRet.versionId}/rollback`)
+const restoredMx = jump(await api('GET', `/schedule/schedules?year=${YEAR}&month=${MONTH}`))
+ok('清空版本可回滚恢复全部排班格',
+  rbReset.code === 0 && Number(jump(rbReset)?.restored) === Number(resetRet.deleted) &&
+  Number(restoredMx.stats?.cellCount) === Number(resetRet.deleted),
+  `restored=${jump(rbReset)?.restored} cellCount=${restoredMx?.stats?.cellCount}`)
+const resetAgain = await api('DELETE', `/schedule/schedules?year=${YEAR}&month=${MONTH}`)
+ok('回滚验证后再次清空回归月份', resetAgain.code === 0 && jump(resetAgain)?.deleted > 0, jump(resetAgain)?.message)
 
 for (const id of [...Object.values(staffIds).flat(), staffOff]) await api('DELETE', `/schedule/staffs/${id}`)
 const cleanPosts = await Promise.all([...Object.values(postIds), postOff].map((id) => api('DELETE', `/schedule/posts/${id}`)))
@@ -615,8 +684,398 @@ const after = jump(await api('GET', `/schedule/schedules?year=${YEAR}&month=${MO
 ok('人员删除后排班矩阵不再出现孤儿行',
   (after.rows || []).every((r) => ![...Object.values(staffIds).flat(), staffOff].includes(r.staffId)))
 const finalVersions = jump(await api('GET', `/schedule/versions?year=${YEAR}&month=${MONTH}`))
-ok('清空操作也留下版本（可回滚）', finalVersions.some((v) => /清空/.test(v.changeSummary || '')),
-  finalVersions[0]?.changeSummary)
+ok('清空操作也留下版本（可回滚）', finalVersions.some((v) => /清空/.test(v.changeSummary || '')) &&
+  finalVersions[0]?.action === 'CLEAR',
+  `${finalVersions[0]?.action} ${finalVersions[0]?.changeSummary}`)
+
+// ================================================================ S4 排班数据安全与一致性（隔离场景）
+const S4Y = 2097, S4M = 5
+const s4Days = new Date(S4Y, S4M, 0).getDate()
+const s4FutY = 2099, s4FutM = 1, s4HistY = 2001, s4HistM = 1
+for (const [y, m] of [[S4Y, S4M], [s4FutY, s4FutM], [s4HistY, s4HistM]]) {
+  await api('DELETE', `/schedule/schedules?year=${y}&month=${m}`)
+}
+const s4All1 = [1, 1, 1, 1, 1, 1, 1]
+const s4Dem = (pairs) => pairs.flatMap(([sid, counts]) => counts.map((c, i) => ({
+  shiftId: sid, weekday: i + 1, requiredCount: c
+})))
+const s4Shifts = {}
+for (const [key, label, shortName, sortNo, active] of [
+  ['A', '白', 'S白', 41, 1], ['B', '中', 'S中', 42, 1], ['Off', '停用班', '停', 43, 0]
+]) {
+  s4Shifts[key] = jump(await api('POST', '/schedule/shifts', {
+    name: `${tag}-S4${label}`, shortName, startTime: '08:00', endTime: '16:00',
+    color: '#409eff', requiredCount: 1, sortNo, active
+  }))
+}
+const s4PostA = jump(await api('POST', '/schedule/posts', {
+  name: `${tag}-S4岗A`, requiredCount: 3, schedulable: 1, sortNo: 41, active: 1,
+  ruleType: 'MONTH_REST', monthRest: 0,
+  demands: s4Dem([[s4Shifts.A, s4All1], [s4Shifts.B, s4All1]])
+}))
+const s4PostB = jump(await api('POST', '/schedule/posts', {
+  name: `${tag}-S4岗B`, requiredCount: 2, schedulable: 1, sortNo: 42, active: 1,
+  ruleType: 'MONTH_REST', monthRest: 0,
+  demands: s4Dem([[s4Shifts.A, s4All1]])
+}))
+const s4StaffA = []
+for (let i = 1; i <= 3; i++) {
+  s4StaffA.push(jump(await api('POST', '/schedule/staffs', {
+    name: `${tag}S4A${i}`, postId: s4PostA, skills: 'S4', leaveDates: '', sortNo: i, active: 1
+  })))
+}
+const s4StaffB = []
+for (let i = 1; i <= 2; i++) {
+  s4StaffB.push(jump(await api('POST', '/schedule/staffs', {
+    name: `${tag}S4B${i}`, postId: s4PostB, skills: 'S4', leaveDates: '', sortNo: i, active: 1
+  })))
+}
+const s4Inactive = jump(await api('POST', '/schedule/staffs', {
+  name: `${tag}S4停用`, postId: s4PostB, skills: 'S4', leaveDates: '', sortNo: 9, active: 0
+}))
+ok('S4 隔离场景建立（2 岗 / 2 启用班次 + 1 停用班次 / 5 人 + 1 停用人员）',
+  Object.values(s4Shifts).every(Boolean) && !!s4PostA && !!s4PostB &&
+  s4StaffA.every(Boolean) && s4StaffB.every(Boolean) && !!s4Inactive)
+
+const s4Cells = (mx, ids) => {
+  const out = {}
+  for (const sid of ids) {
+    const row = (mx.rows || []).find((r) => String(r.staffId) === String(sid))
+    out[sid] = {}
+    for (const [d, c] of Object.entries(row?.cells || {})) out[sid][String(d)] = c.shiftId
+  }
+  return out
+}
+const s4AllCells = (mx, ids) => ids.flatMap((sid) => {
+  const row = (mx.rows || []).find((r) => String(r.staffId) === String(sid))
+  return Object.entries(row?.cells || {}).map(([d, c]) => ({
+    staffId: sid, day: Number(d), shiftId: c.shiftId
+  }))
+}).sort((a, b) => a.staffId - b.staffId || a.day - b.day)
+const s4GenBody = (overwrite, posts, shifts) => ({
+  year: S4Y, month: S4M, postIds: posts, shiftIds: shifts,
+  maxContinuous: 0, weeklyRest: 0, respectLeave: true, overwrite,
+  balanceShifts: false, carryOverDays: 0
+})
+
+const s4Gen = await api('POST', '/schedule/schedules/generate',
+  s4GenBody(true, [s4PostA, s4PostB], [s4Shifts.A, s4Shifts.B]))
+const s4GenRet = jump(s4Gen)
+ok('S4 初始生成成功且只排启用人员',
+  s4Gen.code === 0 && Number(s4GenRet?.created) === s4Days * 3 && Number(s4GenRet?.staffCount) === 5 &&
+  s4GenRet?.versionId > 0,
+  `created=${s4GenRet?.created} staff=${s4GenRet?.staffCount} v=${s4GenRet?.versionNo}`)
+const s4m0 = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+ok('S4 停用人员不出现在矩阵人员行/统计',
+  (s4m0.rows || []).every((r) => r.staffId !== s4Inactive) && (s4m0.stats?.cellCount || 0) === s4Days * 3,
+  `cellCount=${s4m0.stats?.cellCount}`)
+const s4SigB0 = JSON.stringify(s4Cells(s4m0, s4StaffB))
+const s4SigA_B0 = s4AllCells(s4m0, s4StaffA).filter((c) => c.shiftId === s4Shifts.B)
+
+// S4-02 范围删除：只重排岗位 A + 班次白，岗位 B 与岗位 A 的中班原样保留
+const s4ScopeRefuse = await api('POST', '/schedule/schedules/generate',
+  s4GenBody(false, [s4PostA], [s4Shifts.A]))
+ok('S4 范围重排未勾选覆盖被拒（只统计所选岗位/班次已有格）',
+  s4ScopeRefuse.code === 1009 && /所选岗位/.test(s4ScopeRefuse.message || '') &&
+  /覆盖/.test(s4ScopeRefuse.message || ''),
+  `${s4ScopeRefuse.code} ${s4ScopeRefuse.message}`)
+const s4Scope = await api('POST', '/schedule/schedules/generate',
+  s4GenBody(true, [s4PostA], [s4Shifts.A]))
+const s4ScopeRet = jump(s4Scope)
+ok('S4 范围重排（只选岗位 A + 班次白）成功',
+  s4Scope.code === 0 && s4ScopeRet?.created === s4Days && s4ScopeRet?.replaced === s4Days,
+  `created=${s4ScopeRet?.created} replaced=${s4ScopeRet?.replaced}`)
+const s4m1 = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+const s4Cells1 = s4AllCells(s4m1, s4StaffA)
+const s4RetainedB = s4Cells1.filter((c) => c.shiftId === s4Shifts.B)
+ok('S4 范围外岗位 B 排班原样保留',
+  JSON.stringify(s4Cells(s4m1, s4StaffB)) === s4SigB0)
+ok('S4 同岗位未选班次（岗位 A 中班）排班原样保留',
+  JSON.stringify(s4RetainedB) === JSON.stringify(s4SigA_B0),
+  `${s4SigA_B0.length} → ${s4RetainedB.length}`)
+const s4NewA = s4Cells1.filter((c) => c.shiftId === s4Shifts.A)
+ok('S4 所选岗位 A 白班每天恰好 1 格且不同日重叠',
+  s4NewA.length === s4Days &&
+  Array.from({ length: s4Days }, (_, i) => i + 1).every((d) => s4NewA.filter((c) => c.day === d).length === 1),
+  `newA=${s4NewA.length}`)
+ok('S4 同一人同日不会被排两个班',
+  s4StaffA.concat(s4StaffB).every((sid) => {
+    const row = (s4m1.rows || []).find((r) => String(r.staffId) === String(sid))
+    const keys = Object.keys(row?.cells || {})
+    return keys.length === new Set(keys).size
+  }))
+
+// S4-03 / S4-07 删除保护
+const s4DelPostA = await api('DELETE', `/schedule/posts/${s4PostA}`)
+ok('S4 岗位有人员/当月及以后排班时删除被拒 1009',
+  s4DelPostA.code === 1009 && /人员/.test(s4DelPostA.message || '') &&
+  /排班/.test(s4DelPostA.message || ''), `${s4DelPostA.code} ${s4DelPostA.message}`)
+const s4DelStaffBusy = await api('DELETE', `/schedule/staffs/${s4StaffB[0]}`)
+ok('S4 人员当月及以后仍有排班时删除被拒 1009',
+  s4DelStaffBusy.code === 1009 && /仍有排班/.test(s4DelStaffBusy.message || ''),
+  `${s4DelStaffBusy.code} ${s4DelStaffBusy.message}`)
+
+// S4-05 手工改格 / 替岗校验
+const s4SaveInactiveStaff = await api('PUT', '/schedule/schedules/cell', {
+  year: S4Y, month: S4M, day: 1, staffId: s4Inactive, shiftId: s4Shifts.A
+})
+ok('S4 停用人员手工排班被拒 1001',
+  s4SaveInactiveStaff.code === 1001 && /停用/.test(s4SaveInactiveStaff.message || ''),
+  `${s4SaveInactiveStaff.code} ${s4SaveInactiveStaff.message}`)
+const s4SaveGhost = await api('PUT', '/schedule/schedules/cell', {
+  year: S4Y, month: S4M, day: 1, staffId: 99999999, shiftId: s4Shifts.A
+})
+ok('S4 不存在/已删人员手工排班被拒',
+  s4SaveGhost.code !== 0 && /不存在|已删除/.test(s4SaveGhost.message || ''),
+  `${s4SaveGhost.code} ${s4SaveGhost.message}`)
+const s4SaveOffShift = await api('PUT', '/schedule/schedules/cell', {
+  year: S4Y, month: S4M, day: 1, staffId: s4StaffA[0], shiftId: s4Shifts.Off
+})
+ok('S4 停用班次手工排班被拒 1001',
+  s4SaveOffShift.code === 1001 && /停用/.test(s4SaveOffShift.message || ''),
+  `${s4SaveOffShift.code} ${s4SaveOffShift.message}`)
+const s4SubInactive = await api('POST', '/schedule/schedules/substitute', {
+  year: S4Y, month: S4M, day: 1, staffId: s4StaffB[0], substituteStaffId: s4Inactive, shiftId: s4Shifts.A
+})
+ok('S4 停用人员作为替岗人被拒 1001',
+  s4SubInactive.code === 1001 && /停用/.test(s4SubInactive.message || ''),
+  `${s4SubInactive.code} ${s4SubInactive.message}`)
+const s4SubGhost = await api('POST', '/schedule/schedules/substitute', {
+  year: S4Y, month: S4M, day: 1, staffId: 99999999, substituteStaffId: s4StaffB[1], shiftId: s4Shifts.A
+})
+ok('S4 不存在/已删被替人被拒',
+  s4SubGhost.code !== 0 && /不存在|已删除/.test(s4SubGhost.message || ''),
+  `${s4SubGhost.code} ${s4SubGhost.message}`)
+const s4FreeB = s4StaffB.find((sid) => !cellOf(s4m1, sid, 1))
+const s4SubNoSlot = await api('POST', '/schedule/schedules/substitute', {
+  year: S4Y, month: S4M, day: 1, staffId: s4FreeB, substituteStaffId: s4StaffA[0], shiftId: s4Shifts.B
+})
+ok('S4 目标格（岗位×班次×星期需求）不存在时替岗被拒 1001',
+  s4SubNoSlot.code === 1001 && /目标格不存在/.test(s4SubNoSlot.message || ''),
+  `${s4SubNoSlot.code} ${s4SubNoSlot.message}`)
+const s4OnA = s4StaffA.find((sid) => cellOf(s4m1, sid, 1))
+const s4OnAShift = cellOf(s4m1, s4OnA, 1).shiftId
+const s4FreeA = s4StaffA.find((sid) => !cellOf(s4m1, sid, 1))
+const s4BeforeSub = JSON.stringify(s4Cells(s4m1, s4StaffA))
+const s4Sub = await api('POST', '/schedule/schedules/substitute', {
+  year: S4Y, month: S4M, day: 1, staffId: s4OnA, substituteStaffId: s4FreeA, shiftId: s4OnAShift
+})
+const s4SubRet = jump(s4Sub)
+ok('S4 有效替岗成功并返回版本/格子 id',
+  s4Sub.code === 0 && s4SubRet?.versionId > 0 && s4SubRet?.cellId > 0,
+  `v${s4SubRet?.versionNo} cell=${s4SubRet?.cellId}`)
+const s4m2 = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+ok('S4 替岗后被替人格子替换为带替岗标记的格子',
+  !cellOf(s4m2, s4OnA, 1) && cellOf(s4m2, s4FreeA, 1)?.isSubstitute === 1 &&
+  String(cellOf(s4m2, s4FreeA, 1)?.substituteFor) === String(s4OnA),
+  JSON.stringify(cellOf(s4m2, s4FreeA, 1)))
+const s4RbSub = await api('POST', `/schedule/versions/${s4SubRet.versionId}/rollback`)
+const s4m3 = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+ok('S4 替岗可回滚到操作前',
+  s4RbSub.code === 0 && JSON.stringify(s4Cells(s4m3, s4StaffA)) === s4BeforeSub,
+  `restored=${jump(s4RbSub)?.restored}`)
+const s4CellBefore = JSON.stringify(s4Cells(s4m3, s4StaffA))
+const s4OrigShift = cellOf(s4m3, s4OnA, 1).shiftId
+const s4TargetShift = s4OrigShift === s4Shifts.A ? s4Shifts.B : s4Shifts.A
+const s4Change = await api('PUT', '/schedule/schedules/cell', {
+  year: S4Y, month: S4M, day: 1, staffId: s4OnA, shiftId: s4TargetShift
+})
+const s4ChangeRet = jump(s4Change)
+ok('S4 手工换班返回版本/格子 id',
+  s4Change.code === 0 && s4ChangeRet?.versionId > 0 && s4ChangeRet?.cellId > 0,
+  `v${s4ChangeRet?.versionNo} cell=${s4ChangeRet?.cellId}`)
+const s4m4 = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+ok('S4 手工换班已落库', cellOf(s4m4, s4OnA, 1)?.shiftId === s4TargetShift)
+const s4RbCell = await api('POST', `/schedule/versions/${s4ChangeRet.versionId}/rollback`)
+const s4m5 = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+ok('S4 手工改格可回滚到操作前',
+  s4RbCell.code === 0 && JSON.stringify(s4Cells(s4m5, s4StaffA)) === s4CellBefore,
+  `restored=${jump(s4RbCell)?.restored}`)
+
+// S4-07 删班次清需求、停用班次需求回显保留
+const s4DemShift = jump(await api('POST', '/schedule/shifts', {
+  name: `${tag}-S4清需求班`, shortName: '清需', startTime: '08:00', endTime: '16:00',
+  color: '#67c23a', requiredCount: 1, sortNo: 44, active: 1
+}))
+const s4DemPost = jump(await api('POST', '/schedule/posts', {
+  name: `${tag}-S4清需求岗`, requiredCount: 1, schedulable: 1, sortNo: 43, active: 1,
+  ruleType: 'MONTH_REST', monthRest: 0,
+  demands: s4Dem([[s4DemShift, s4All1]])
+}))
+const s4DelShift = await api('DELETE', `/schedule/shifts/${s4DemShift}`)
+ok('S4 删除班次同时清理 sch_demand（无排班占用）', s4DelShift.code === 0, s4DelShift.message)
+const s4DemPostAfter = (jump(await api('GET', '/schedule/posts')) || []).find((p) => p.id === s4DemPost)
+ok('S4 删班次后岗位需求汇总归零', !!s4DemPostAfter &&
+  (s4DemPostAfter.demandByWeekday || []).every((n) => n === 0),
+  JSON.stringify(s4DemPostAfter?.demandByWeekday))
+const s4DelDemPost = await api('DELETE', `/schedule/posts/${s4DemPost}`)
+ok('S4 删除临时空岗位成功', s4DelDemPost.code === 0, s4DelDemPost.message)
+
+const s4KeepShift = jump(await api('POST', '/schedule/shifts', {
+  name: `${tag}-S4保留需求班`, shortName: '保留', startTime: '08:00', endTime: '16:00',
+  color: '#8e6ee6', requiredCount: 1, sortNo: 45, active: 1
+}))
+const s4KeepCounts = [2, 2, 2, 2, 2, 1, 1]
+const s4KeepPost = jump(await api('POST', '/schedule/posts', {
+  name: `${tag}-S4保留需求岗`, requiredCount: 2, schedulable: 1, sortNo: 44, active: 1,
+  ruleType: 'MONTH_REST', monthRest: 0,
+  demands: s4Dem([[s4KeepShift, s4KeepCounts]])
+}))
+await api('PUT', `/schedule/shifts/${s4KeepShift}`, {
+  name: `${tag}-S4保留需求班`, shortName: '保留', startTime: '08:00', endTime: '16:00',
+  color: '#8e6ee6', requiredCount: 1, sortNo: 45, active: 0
+})
+const s4KeepVo = (jump(await api('GET', '/schedule/posts')) || []).find((p) => p.id === s4KeepPost)
+const s4KeepRow = (s4KeepVo?.demands || []).find((r) => String(r.shiftId) === String(s4KeepShift))
+ok('S4 编辑弹窗回显停用班次需求（active=0 且数值保留）',
+  s4KeepRow?.active === 0 && JSON.stringify(s4KeepRow?.counts) === JSON.stringify(s4KeepCounts) &&
+  (s4KeepVo?.demandByWeekday || []).every((n) => n === 0),
+  JSON.stringify(s4KeepRow))
+const s4KeepAllDemands = (s4KeepVo?.demands || []).flatMap((r) => (r.counts || []).map((c, i) => ({
+  shiftId: r.shiftId, weekday: i + 1, requiredCount: Number(c || 0)
+})))
+const s4KeepSave = await api('PUT', `/schedule/posts/${s4KeepPost}`, {
+  name: `${tag}-S4保留需求岗`, requiredCount: 2, schedulable: 1, sortNo: 44, active: 1,
+  ruleType: 'MONTH_REST', monthRest: 0, demands: s4KeepAllDemands
+})
+ok('S4 保存岗位需求不丢停用班次需求', s4KeepSave.code === 0, s4KeepSave.message)
+await api('PUT', `/schedule/shifts/${s4KeepShift}`, {
+  name: `${tag}-S4保留需求班`, shortName: '保留', startTime: '08:00', endTime: '16:00',
+  color: '#8e6ee6', requiredCount: 1, sortNo: 45, active: 1
+})
+const s4KeepVo2 = (jump(await api('GET', '/schedule/posts')) || []).find((p) => p.id === s4KeepPost)
+ok('S4 重新启用班次后原需求恢复', JSON.stringify(s4KeepVo2?.demandByWeekday) === JSON.stringify(s4KeepCounts),
+  JSON.stringify(s4KeepVo2?.demandByWeekday))
+const s4DelKeepPost = await api('DELETE', `/schedule/posts/${s4KeepPost}`)
+const s4DelKeepShift = await api('DELETE', `/schedule/shifts/${s4KeepShift}`)
+ok('S4 保留需求临时岗位/班次清理成功',
+  s4DelKeepPost.code === 0 && s4DelKeepShift.code === 0,
+  `${s4DelKeepPost.message}/${s4DelKeepShift.message}`)
+
+// S4-08 cycleRest=0 / cycleWork=0 校验
+const s4BadCycle = await api('POST', '/schedule/posts', {
+  name: `${tag}-S4非法周期`, requiredCount: 1, schedulable: 1, active: 1,
+  ruleType: 'CYCLE', cycleWork: 2, cycleRest: 0, demands: []
+})
+ok('S4 cycleRest=0 保存被拒 1001',
+  s4BadCycle.code === 1001 && /休息天数/.test(s4BadCycle.message || ''),
+  `${s4BadCycle.code} ${s4BadCycle.message}`)
+const s4BadCycleWork = await api('POST', '/schedule/posts', {
+  name: `${tag}-S4非法周期2`, requiredCount: 1, schedulable: 1, active: 1,
+  ruleType: 'CYCLE', cycleWork: 0, cycleRest: 1, demands: []
+})
+ok('S4 cycleWork=0 保存被拒 1001',
+  s4BadCycleWork.code === 1001 && /工作天数/.test(s4BadCycleWork.message || ''),
+  `${s4BadCycleWork.code} ${s4BadCycleWork.message}`)
+
+// S4-04 调岗同步：历史月份不变，当前及以后月份同步
+const s4T1 = jump(await api('POST', '/schedule/posts', {
+  name: `${tag}-S4调岗A`, requiredCount: 1, schedulable: 1, sortNo: 46, active: 1,
+  ruleType: 'MONTH_REST', monthRest: 0, demands: []
+}))
+const s4T2 = jump(await api('POST', '/schedule/posts', {
+  name: `${tag}-S4调岗B`, requiredCount: 1, schedulable: 1, sortNo: 47, active: 1,
+  ruleType: 'MONTH_REST', monthRest: 0, demands: []
+}))
+const s4Move = jump(await api('POST', '/schedule/staffs', {
+  name: `${tag}S4调岗员`, postId: s4T1, skills: 'S4', leaveDates: '', sortNo: 1, active: 1
+}))
+const s4HistSave = await api('PUT', '/schedule/schedules/cell', {
+  year: s4HistY, month: s4HistM, day: 1, staffId: s4Move, shiftId: s4Shifts.A
+})
+const s4FutSave = await api('PUT', '/schedule/schedules/cell', {
+  year: s4FutY, month: s4FutM, day: 1, staffId: s4Move, shiftId: s4Shifts.A
+})
+ok('S4 调岗场景建立（历史月与未来月各 1 格）',
+  s4HistSave.code === 0 && s4FutSave.code === 0,
+  `${s4HistSave.code}/${s4FutSave.code}`)
+const s4MoveUpdate = await api('PUT', `/schedule/staffs/${s4Move}`, {
+  name: `${tag}S4调岗员`, postId: s4T2, skills: 'S4', leaveDates: '', sortNo: 1, active: 1
+})
+ok('S4 人员调岗成功', s4MoveUpdate.code === 0, s4MoveUpdate.message)
+const s4FutMx = jump(await api('GET', `/schedule/schedules?year=${s4FutY}&month=${s4FutM}`))
+const s4FutRow = (s4FutMx.rows || []).find((r) => String(r.staffId) === String(s4Move))
+const s4FutT1 = (s4FutMx.posts || []).find((p) => String(p.postId) === String(s4T1))
+const s4FutT2 = (s4FutMx.posts || []).find((p) => String(p.postId) === String(s4T2))
+ok('S4 调岗同步当前及以后月份排班岗位',
+  String(s4FutRow?.postId) === String(s4T2) &&
+  (s4FutT2?.gotByDay?.[1] || 0) === 1 && (s4FutT1?.gotByDay?.[1] || 0) === 0,
+  `post=${s4FutRow?.postId} T1got=${s4FutT1?.gotByDay?.[1]} T2got=${s4FutT2?.gotByDay?.[1]}`)
+const s4HistMx = jump(await api('GET', `/schedule/schedules?year=${s4HistY}&month=${s4HistM}`))
+const s4HistT1 = (s4HistMx.posts || []).find((p) => String(p.postId) === String(s4T1))
+const s4HistT2 = (s4HistMx.posts || []).find((p) => String(p.postId) === String(s4T2))
+ok('S4 历史月份岗位归属保持不变',
+  (s4HistT1?.gotByDay?.[1] || 0) === 1 && (s4HistT2?.gotByDay?.[1] || 0) === 0,
+  `T1got=${s4HistT1?.gotByDay?.[1]} T2got=${s4HistT2?.gotByDay?.[1]}`)
+const s4DelMoveBusy = await api('DELETE', `/schedule/staffs/${s4Move}`)
+ok('S4 调岗后未来月有排班仍拒删 1009',
+  s4DelMoveBusy.code === 1009 && /仍有排班/.test(s4DelMoveBusy.message || ''),
+  `${s4DelMoveBusy.code} ${s4DelMoveBusy.message}`)
+
+// S4-06 并发确认版本号 + S4-01 清空前快照 / 回滚恢复
+const s4Conc = await Promise.all([1, 2, 3].map(() =>
+  api('POST', `/schedule/schedules/confirm?year=${S4Y}&month=${S4M}`)))
+const s4ConcNos = s4Conc.map((r) => jump(r)?.versionNo).filter((n) => n > 0).sort((a, b) => a - b)
+ok('S4 并发确认 3 次全部成功且版本号唯一连续',
+  s4Conc.every((r) => r.code === 0) && s4ConcNos.length === 3 &&
+  s4ConcNos[1] === s4ConcNos[0] + 1 && s4ConcNos[2] === s4ConcNos[1] + 1,
+  `${s4Conc.map((r) => r.code).join(',')} → ${s4ConcNos.join(',')}`)
+const s4mBeforeReset = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+const s4BeforeResetCells = s4AllCells(s4mBeforeReset, s4StaffA.concat(s4StaffB))
+const s4Reset = await api('DELETE', `/schedule/schedules?year=${S4Y}&month=${S4M}`)
+const s4ResetRet = jump(s4Reset)
+ok('S4 清空成功并返回 CLEAR 版本',
+  s4Reset.code === 0 && Number(s4ResetRet?.deleted) === s4BeforeResetCells.length && Number(s4ResetRet?.versionId) > 0,
+  `deleted=${s4ResetRet?.deleted} v=${s4ResetRet?.versionId}`)
+const s4AfterResetMx = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+ok('S4 清空后当月无排班格', (s4AfterResetMx.stats?.cellCount || 0) === 0)
+const s4VerList = jump(await api('GET', `/schedule/versions?year=${S4Y}&month=${S4M}`))
+ok('S4 清空版本 action=CLEAR/cellCount 等于删除前格数且列表不含大字段',
+  s4VerList[0]?.action === 'CLEAR' && Number(s4VerList[0]?.cellCount) === s4BeforeResetCells.length &&
+  s4VerList.every((v) => !Object.keys(v).some((k) => /snapshot/i.test(k))),
+  `${s4VerList[0]?.action}/${s4VerList[0]?.cellCount} vs ${s4BeforeResetCells.length}`)
+const s4RbClear = await api('POST', `/schedule/versions/${s4ResetRet.versionId}/rollback`)
+const s4RestoredMx = jump(await api('GET', `/schedule/schedules?year=${S4Y}&month=${S4M}`))
+const s4RestoredCells = s4AllCells(s4RestoredMx, s4StaffA.concat(s4StaffB))
+ok('S4 清空版本回滚逐格恢复（人员/日期/班次一致）',
+  s4RbClear.code === 0 && Number(jump(s4RbClear)?.restored) === s4BeforeResetCells.length &&
+  JSON.stringify(s4RestoredCells) === JSON.stringify(s4BeforeResetCells),
+  `restored=${jump(s4RbClear)?.restored}/${s4BeforeResetCells.length}`)
+const s4Reset2 = await api('DELETE', `/schedule/schedules?year=${S4Y}&month=${S4M}`)
+ok('S4 回滚验证后再次清空', s4Reset2.code === 0 && jump(s4Reset2)?.deleted > 0, jump(s4Reset2)?.message)
+
+// S4-09 审计 targetId 补齐
+const s4AuditResp = await api('GET', '/system/audit-logs?module=schedule&page=1&size=500')
+const s4AuditRows = (s4AuditResp.data?.list) || []
+const s4HasAudit = (action, targetId) => s4AuditRows.some((a) =>
+  a.action === action && Number(a.targetId) === Number(targetId))
+ok('S4 排班写接口审计 targetId 补齐（generate/update/substitute/reset/confirm/export）',
+  s4HasAudit('generate', s4ScopeRet?.versionId) &&
+  s4HasAudit('update', s4ChangeRet?.cellId) &&
+  s4HasAudit('substitute', s4SubRet?.cellId) &&
+  s4HasAudit('reset', s4ResetRet?.versionId) &&
+  s4HasAudit('confirm', jump(s4Conc[0])?.versionId) &&
+  s4HasAudit('export', YEAR * 100 + MONTH),
+  `auditRows=${s4AuditRows.length} code=${s4AuditResp.code}`)
+
+// S4 隔离场景清理
+for (const [y, m] of [[s4FutY, s4FutM], [s4HistY, s4HistM]]) {
+  await api('DELETE', `/schedule/schedules?year=${y}&month=${m}`)
+}
+const s4CleanStaff = await Promise.all([...s4StaffA, ...s4StaffB, s4Inactive]
+  .map((id) => api('DELETE', `/schedule/staffs/${id}`)))
+ok('S4 隔离人员清理成功（排班已清空）', s4CleanStaff.every((r) => r.code === 0),
+  s4CleanStaff.map((r) => `${r.code}`).join(','))
+const s4CleanMove = await api('DELETE', `/schedule/staffs/${s4Move}`)
+ok('S4 调岗人员清空排班后可删除', s4CleanMove.code === 0, s4CleanMove.message)
+const s4CleanPosts = await Promise.all([s4PostA, s4PostB, s4T1, s4T2]
+  .map((id) => api('DELETE', `/schedule/posts/${id}`)))
+ok('S4 隔离岗位清理成功', s4CleanPosts.every((r) => r.code === 0),
+  s4CleanPosts.map((r) => `${r.code}`).join(','))
+const s4CleanShifts = await Promise.all([s4Shifts.A, s4Shifts.B, s4Shifts.Off]
+  .map((id) => api('DELETE', `/schedule/shifts/${id}`)))
+ok('S4 隔离班次清理成功', s4CleanShifts.every((r) => r.code === 0),
+  s4CleanShifts.map((r) => `${r.code}`).join(','))
 
 // ---------------------------------------------------------------- 汇总
 const failed = results.filter((r) => !r.pass)

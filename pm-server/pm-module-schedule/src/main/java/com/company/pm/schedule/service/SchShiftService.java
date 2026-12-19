@@ -8,6 +8,7 @@ import com.company.pm.schedule.dto.request.ShiftSaveRequest;
 import com.company.pm.schedule.dto.vo.ShiftVo;
 import com.company.pm.schedule.entity.SchSchedule;
 import com.company.pm.schedule.entity.SchShift;
+import com.company.pm.schedule.mapper.SchDemandMapper;
 import com.company.pm.schedule.mapper.SchScheduleMapper;
 import com.company.pm.schedule.mapper.SchShiftMapper;
 import org.springframework.stereotype.Service;
@@ -23,10 +24,13 @@ public class SchShiftService {
 
     private final SchShiftMapper shiftMapper;
     private final SchScheduleMapper scheduleMapper;
+    private final SchDemandMapper demandMapper;
 
-    public SchShiftService(SchShiftMapper shiftMapper, SchScheduleMapper scheduleMapper) {
+    public SchShiftService(SchShiftMapper shiftMapper, SchScheduleMapper scheduleMapper,
+                           SchDemandMapper demandMapper) {
         this.shiftMapper = shiftMapper;
         this.scheduleMapper = scheduleMapper;
+        this.demandMapper = demandMapper;
     }
 
     public List<SchShift> listActive() {
@@ -95,6 +99,7 @@ public class SchShiftService {
         AuditContext.setTargetId(id);
         apply(s, req);
         shiftMapper.updateById(s);
+        AuditContext.setAfter(JsonUtils.toJsonQuietly(toVo(s), 2000));
     }
 
     @Transactional
@@ -105,6 +110,8 @@ public class SchShiftService {
             throw BizException.conflict("该班次已被 " + used + " 个排班格使用，请先调整排班或停用该班次");
         }
         AuditContext.setTargetId(id);
+        // 同步清掉该班次在各岗位上的需求行，避免 sch_demand 留下孤儿
+        demandMapper.deleteByShift(id);
         shiftMapper.deletePhysical(id);
     }
 

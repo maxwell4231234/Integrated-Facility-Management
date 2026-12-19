@@ -13,7 +13,7 @@
         <el-tab-pane label="岗位" name="post">
           <div class="tab-bar">
             <span class="tab-tip">需求人数在岗位弹窗里按「班次 × 周一~周日」逐个填；请假与缺口由月度排班页处理</span>
-            <el-button type="primary" :icon="Plus" @click="openPost()">新增岗位</el-button>
+            <el-button v-if="canPostWrite" type="primary" :icon="Plus" @click="openPost()">新增岗位</el-button>
           </div>
           <el-table :data="posts" v-loading="loadingPost" size="small" empty-text="还没有岗位，先新增一个">
             <el-table-column prop="name" label="岗位" width="110" />
@@ -61,8 +61,8 @@
             </el-table-column>
             <el-table-column label="操作" width="104" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openPost(row)">编辑</el-button>
-                <el-button link type="danger" @click="removePost(row)">删除</el-button>
+                <el-button v-if="canPostWrite" link type="primary" @click="openPost(row)">编辑</el-button>
+                <el-button v-if="canPostDelete" link type="danger" @click="removePost(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -82,7 +82,7 @@
               </el-select>
               <el-button :icon="Search" @click="loadStaff">查询</el-button>
             </div>
-            <el-button type="primary" :icon="Plus" @click="openStaff()">新增人员</el-button>
+            <el-button v-if="canStaffWrite" type="primary" :icon="Plus" @click="openStaff()">新增人员</el-button>
           </div>
           <el-table :data="staffs" v-loading="loadingStaff" size="small" empty-text="还没有人员">
             <el-table-column prop="name" label="姓名" width="96" />
@@ -108,8 +108,8 @@
             </el-table-column>
             <el-table-column label="操作" width="104" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openStaff(row)">编辑</el-button>
-                <el-button link type="danger" @click="removeStaff(row)">删除</el-button>
+                <el-button v-if="canStaffWrite" link type="primary" @click="openStaff(row)">编辑</el-button>
+                <el-button v-if="canStaffDelete" link type="danger" @click="removeStaff(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -119,7 +119,7 @@
         <el-tab-pane label="班次" name="shift">
           <div class="tab-bar">
             <span class="tab-tip">班次只定义时间段与颜色；「需要几人」在岗位的需求表里按天单独配</span>
-            <el-button type="primary" :icon="Plus" @click="openShift()">新增班次</el-button>
+            <el-button v-if="canShiftWrite" type="primary" :icon="Plus" @click="openShift()">新增班次</el-button>
           </div>
           <el-table :data="shifts" v-loading="loadingShift" size="small" empty-text="还没有班次">
             <el-table-column label="班次" min-width="120">
@@ -146,8 +146,8 @@
             <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
             <el-table-column label="操作" width="104" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openShift(row)">编辑</el-button>
-                <el-button link type="danger" @click="removeShift(row)">删除</el-button>
+                <el-button v-if="canShiftWrite" link type="primary" @click="openShift(row)">编辑</el-button>
+                <el-button v-if="canShiftDelete" link type="danger" @click="removeShift(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -214,9 +214,10 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in demandRows" :key="row.shiftId">
+            <tr v-for="row in demandRows" :key="row.shiftId" :class="{ 'row-off': row.active === 0 }">
               <td class="col-shift">
                 <i class="dot" :style="{ background: row.color }" />{{ row.shiftName }}
+                <el-tag v-if="row.active === 0" size="small" type="info">停用</el-tag>
               </td>
               <td v-for="(c, i) in row.counts" :key="i">
                 <el-input-number v-model="row.counts[i]" :min="0" :max="99" :controls="false" size="small" class="cell-num" />
@@ -224,7 +225,7 @@
               <td class="col-total">{{ row.counts.reduce((a, b) => a + (b || 0), 0) }}</td>
             </tr>
             <tr v-if="!demandRows.length">
-              <td :colspan="9" class="empty-row">还没有启用班次，请先到「班次」页签新增</td>
+              <td :colspan="9" class="empty-row">还没有班次，请先到「班次」页签新增</td>
             </tr>
           </tbody>
         </table>
@@ -267,6 +268,7 @@
           <el-select v-model="staffForm.postId" placeholder="请选择岗位" style="width: 100%">
             <el-option v-for="p in posts" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
+          <div class="hint-block">调岗将同步当前月及以后月份的排班岗位；历史月份排班保持不变</div>
         </el-form-item>
         <el-form-item label="电话">
           <el-input v-model="staffForm.phone" maxlength="32" />
@@ -355,11 +357,21 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Back, Plus, Search } from '@element-plus/icons-vue'
+import { useUserStore } from '@/store/user'
 import {
   labels as fetchLabels, meta, postCreate, postDelete, postList, postUpdate,
   shiftCreate, shiftDelete, shiftList, shiftUpdate,
   staffCreate, staffDelete, staffList, staffUpdate
 } from '@/api/schedule'
+
+const userStore = useUserStore()
+// 与后端各子模块注解对齐：岗位/人员/班次分别校验 write/delete 权限
+const canPostWrite = computed(() => userStore.hasPerm('schedule.posts', 'write'))
+const canPostDelete = computed(() => userStore.hasPerm('schedule.posts', 'delete'))
+const canStaffWrite = computed(() => userStore.hasPerm('schedule.staffs', 'write'))
+const canStaffDelete = computed(() => userStore.hasPerm('schedule.staffs', 'delete'))
+const canShiftWrite = computed(() => userStore.hasPerm('schedule.shifts', 'write'))
+const canShiftDelete = computed(() => userStore.hasPerm('schedule.shifts', 'delete'))
 
 const tab = ref('post')
 const saving = ref(false)
@@ -433,6 +445,7 @@ const formPreview = computed(() => {
     const wd = new Date(currentYear, currentMonth - 1, d).getDay()
     const iso = wd === 0 ? 7 : wd
     for (const row of demandRows.value) {
+      if (row.active === 0) continue
       need += Number(row.counts[iso - 1] || 0)
     }
   }
@@ -471,19 +484,18 @@ function openPost(row) {
   })
   restWeekdayList.value = (row?.restWeekdays || '6,7').split(',').map(Number).filter((x) => x >= 1 && x <= 7)
 
-  // 需求表：每个启用班次一行，已有配置回填，没有就用班次默认人数铺满
-  const existRows = new Map((row?.demands || []).map((d) => [d.shiftId, d.counts]))
-  demandRows.value = shifts.value
-    .filter((s) => s.active === 1)
-    .map((s) => {
-      const saved = existRows.get(s.id)
-      return {
-        shiftId: s.id,
-        shiftName: s.name,
-        color: s.color,
-        counts: saved ? [...saved] : Array(7).fill(s.requiredCount || 1)
-      }
-    })
+  // 需求表：全部班次都回显一行（含停用班次已保存的需求），避免保存时把停用班次需求清掉
+  const existRows = new Map((row?.demands || []).map((d) => [String(d.shiftId), d.counts]))
+  demandRows.value = shifts.value.map((s) => {
+    const saved = existRows.get(String(s.id))
+    return {
+      shiftId: s.id,
+      shiftName: s.name,
+      color: s.color,
+      active: s.active ?? 1,
+      counts: saved ? [...saved] : Array(7).fill(s.active === 0 ? 0 : (s.requiredCount || 1))
+    }
+  })
   postVisible.value = true
 }
 
@@ -583,7 +595,7 @@ async function saveStaff() {
 }
 
 async function removeStaff(row) {
-  await ElMessageBox.confirm(`确定删除人员「${row.name}」吗？已排的班次记录会一并失效。`, '删除人员', { type: 'warning' })
+  await ElMessageBox.confirm(`确定删除人员「${row.name}」吗？若当前月及以后仍有排班，需先替换/清空排班后才能删除。`, '删除人员', { type: 'warning' })
   await staffDelete(row.id)
   ElMessage.success('已删除')
   await loadStaff()
@@ -812,6 +824,10 @@ onMounted(async () => {
   color: #606266;
   font-weight: 500;
   height: 30px;
+}
+
+.demand-table tr.row-off td {
+  opacity: 0.55;
 }
 
 .demand-table .col-shift {

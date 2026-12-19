@@ -53,6 +53,8 @@ public class PostVo {
         private String shortName;
         private String color;
         private String timeLabel;
+        /** 班次是否启用：停用班次的需求仍回显保留，避免编辑保存时被清掉 */
+        private Integer active;
         /** 7 项，索引 0=周一 … 6=周日 */
         private List<Integer> counts = new ArrayList<>();
         private Integer total;

@@ -1,5 +1,7 @@
 package com.company.pm.schedule.constant;
 
+import com.company.pm.common.exception.BizException;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -70,7 +72,8 @@ public final class SchConstants {
         switch (t) {
             case RULE_CYCLE: {
                 int w = cycleWork == null || cycleWork < 1 ? 5 : cycleWork;
-                int r = cycleRest == null || cycleRest < 1 ? 2 : cycleRest;
+                // 与 restQuotaDays / ruleWorkOn 统一：负数按默认 2，0 就是休 0 天（不再悄悄改成 2 天）
+                int r = cycleRest == null || cycleRest < 0 ? 2 : cycleRest;
                 return "上 " + w + " 休 " + r;
             }
             case RULE_WEEKEND: {
@@ -234,6 +237,7 @@ public final class SchConstants {
     public static final String ACTION_SAVE = "SAVE";
     public static final String ACTION_CONFIRM = "CONFIRM";
     public static final String ACTION_ROLLBACK = "ROLLBACK";
+    public static final String ACTION_CLEAR = "CLEAR";
 
     public static final Map<String, String> ACTION_LABELS = new LinkedHashMap<>();
 
@@ -241,6 +245,7 @@ public final class SchConstants {
         ACTION_LABELS.put(ACTION_SAVE, "保存");
         ACTION_LABELS.put(ACTION_CONFIRM, "确认");
         ACTION_LABELS.put(ACTION_ROLLBACK, "回滚");
+        ACTION_LABELS.put(ACTION_CLEAR, "清空");
     }
 
     public static final Map<String, String> SOURCE_LABELS = new LinkedHashMap<>();
@@ -289,15 +294,41 @@ public final class SchConstants {
         return false;
     }
 
-    /** 当月天数 */
-    public static int daysInMonth(int year, int month) {
-        return java.time.YearMonth.of(year, month).lengthOfMonth();
+    public static final int MIN_YEAR = 1900;
+    public static final int MAX_YEAR = 2999;
+
+    /** 接口入口统一取年份：未传默认当年，显式非法（0、负数、超出合理范围）一律 1001，不再静默回落 */
+    public static int requireYear(Integer year) {
+        int y = year == null ? java.time.LocalDate.now().getYear() : year;
+        if (y < MIN_YEAR || y > MAX_YEAR) {
+            throw BizException.param("年份不合法：" + y + "（应在 " + MIN_YEAR + "-" + MAX_YEAR + " 之间）");
+        }
+        return y;
     }
 
-    public static int clampMonth(Integer month) {
-        if (month == null || month < 1) {
-            return java.time.LocalDate.now().getMonthValue();
+    /** 接口入口统一取月份：未传默认当月，显式非法（0、13 等）一律 1001，不再静默钳制 */
+    public static int requireMonth(Integer month) {
+        int m = month == null ? java.time.LocalDate.now().getMonthValue() : month;
+        if (m < 1 || m > 12) {
+            throw BizException.param("月份不合法：" + m + "（应为 1-12）");
         }
-        return Math.min(month, 12);
+        return m;
+    }
+
+    /** @deprecated 请使用 {@link #requireMonth(Integer)}；保留旧名兼容，显式非法值不再静默回落/钳制 */
+    @Deprecated
+    public static int clampMonth(Integer month) {
+        return requireMonth(month);
+    }
+
+    /** 当月天数：先校验年月，避免非法入参抛 DateTimeException 变成 500 */
+    public static int daysInMonth(int year, int month) {
+        if (year < MIN_YEAR || year > MAX_YEAR) {
+            throw BizException.param("年份不合法：" + year + "（应在 " + MIN_YEAR + "-" + MAX_YEAR + " 之间）");
+        }
+        if (month < 1 || month > 12) {
+            throw BizException.param("月份不合法：" + month + "（应为 1-12）");
+        }
+        return java.time.YearMonth.of(year, month).lengthOfMonth();
     }
 }

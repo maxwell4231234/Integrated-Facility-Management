@@ -1,6 +1,7 @@
 package com.company.pm.schedule.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.security.UserContext;
 import com.company.pm.common.util.JsonUtils;
@@ -20,6 +21,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,7 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -49,6 +51,9 @@ public class SchVersionService {
     private final SchShiftMapper shiftMapper;
     private final UserService userService;
 
+    /** 单实例部署下按「年-月」串行生成版本号，配合库表唯一键重试兜底并发冲突 */
+    private final ConcurrentHashMap<String, Object> monthLocks = new ConcurrentHashMap<>();
+
     public SchVersionService(SchVersionMapper versionMapper, SchScheduleMapper scheduleMapper,
                              SchStaffMapper staffMapper, SchShiftMapper shiftMapper,
                              UserService userService) {
@@ -62,7 +67,13 @@ public class SchVersionService {
     // ---------------------------------------------------------------- 查询
 
     public List<VersionVo> list(int year, int month) {
+        year = SchConstants.requireYear(year);
+        month = SchConstants.requireMonth(month);
+        // 列表只要摘要，不加载 snapshot_json 大字段
         List<SchVersion> versions = versionMapper.selectList(new LambdaQueryWrapper<SchVersion>()
+                .select(SchVersion::getId, SchVersion::getYear, SchVersion::getMonth,
+                        SchVersion::getVersionNo, SchVersion::getAction, SchVersion::getCellCount,
+                        SchVersion::getChangeSummary, SchVersion::getCreatedBy, SchVersion::getCreatedAt)
                 .eq(SchVersion::getYear, year).eq(SchVersion::getMonth, month)
                 .orderByDesc(SchVersion::getVersionNo));
         Set<Long> userIds = versions.stream().map(SchVersion::getCreatedBy)
@@ -100,14 +111,40 @@ public class SchVersionService {
 
     // ---------------------------------------------------------------- 生成快照
 
-    /** 把当月明细拍成快照存一条版本，返回新版本。 */
+    /** 把当月明细拍成快照存一条版本，返回新版本。并发同月插入撞唯一键时重试，仍失败返回 1009。 */
     @Transactional
     public SchVersion snapshot(int year, int month, String action, String summary) {
+        year = SchConstants.requireYear(year);
+        month = SchConstants.requireMonth(month);
         List<SchSchedule> rows = scheduleMapper.selectList(new LambdaQueryWrapper<SchSchedule>()
                 .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month)
                 .orderByAsc(SchSchedule::getDay).orderByAsc(SchSchedule::getStaffId));
-        Map<Long, String> staffNames = staffNameMap();
-        Map<Long, String> shiftNames = shiftNameMap();
+        // 只按快照里出现的 id 批量取姓名，不整表加载人员/班次
+        Set<Long> staffIds = new HashSet<>();
+        Set<Long> shiftIds = new HashSet<>();
+        for (SchSchedule r : rows) {
+            if (r.getStaffId() != null) {
+                staffIds.add(r.getStaffId());
+            }
+            if (r.getShiftId() != null) {
+                shiftIds.add(r.getShiftId());
+            }
+            if (r.getSubstituteFor() != null) {
+                staffIds.add(r.getSubstituteFor());
+            }
+        }
+        Map<Long, String> staffNames = new HashMap<>();
+        if (!staffIds.isEmpty()) {
+            for (SchStaff s : staffMapper.selectBatchIds(staffIds)) {
+                staffNames.put(s.getId(), s.getName());
+            }
+        }
+        Map<Long, String> shiftNames = new HashMap<>();
+        if (!shiftIds.isEmpty()) {
+            for (SchShift s : shiftMapper.selectBatchIds(shiftIds)) {
+                shiftNames.put(s.getId(), s.getName());
+            }
+        }
 
         List<Map<String, Object>> cells = new ArrayList<>();
         for (SchSchedule r : rows) {
@@ -132,14 +169,35 @@ public class SchVersionService {
         SchVersion v = new SchVersion();
         v.setYear(year);
         v.setMonth(month);
-        v.setVersionNo(versionMapper.nextVersionNo(year, month));
         v.setAction(action);
         v.setCellCount(cells.size());
         v.setChangeSummary(summary == null || summary.isBlank()
                 ? SchConstants.actionLabel(action) + "（" + cells.size() + " 个班次）" : summary);
         v.setSnapshotJson(JsonUtils.toJson(cells));
-        versionMapper.insert(v);
-        return v;
+
+        Object lock = monthLocks.computeIfAbsent(year + "-" + month, k -> new Object());
+        synchronized (lock) {
+            for (int attempt = 0; attempt < 6; attempt++) {
+                try {
+                    v.setId(null);
+                    v.setVersionNo(versionMapper.nextVersionNo(year, month));
+                    versionMapper.insert(v);
+                    return v;
+                } catch (DuplicateKeyException e) {
+                    if (attempt == 5) {
+                        log.warn("排班版本号并发冲突次数过多 {}-{}：{}", year, month, e.getMessage());
+                        throw BizException.conflict("版本号生成冲突，请刷新后重试");
+                    }
+                    try {
+                        Thread.sleep(40L * (attempt + 1));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw BizException.conflict("版本号生成冲突，请刷新后重试");
+                    }
+                }
+            }
+        }
+        throw BizException.conflict("版本号生成冲突，请刷新后重试");
     }
 
     // ---------------------------------------------------------------- 对比
@@ -223,6 +281,8 @@ public class SchVersionService {
     /** 确认当月排班：拍一条 CONFIRM 快照，表示这版已发布给班组执行。 */
     @Transactional
     public Map<String, Object> confirm(int year, int month) {
+        year = SchConstants.requireYear(year);
+        month = SchConstants.requireMonth(month);
         Long count = scheduleMapper.selectCount(new LambdaQueryWrapper<SchSchedule>()
                 .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month));
         if (count == null || count == 0) {
@@ -231,6 +291,7 @@ public class SchVersionService {
         String summary = "确认 " + year + " 年 " + month + " 月排班（" + count + " 个班次），操作人："
                 + currentUserName();
         SchVersion v = snapshot(year, month, SchConstants.ACTION_CONFIRM, summary);
+        AuditContext.setTargetId(v.getId());
         Map<String, Object> ret = new HashMap<>();
         ret.put("versionId", v.getId());
         ret.put("versionNo", v.getVersionNo());
@@ -248,19 +309,53 @@ public class SchVersionService {
         int year = target.getYear();
         int month = target.getMonth();
         List<Map<String, Object>> cells = parseList(target.getSnapshotJson());
+        AuditContext.setTargetId(target.getId());
 
-        Map<Long, SchStaff> staffs = staffMapper.selectList(null).stream()
-                .collect(Collectors.toMap(SchStaff::getId, Function.identity(), (a, b) -> a));
+        // 按快照里的人员/班次 id 批量查，避免逐格 selectById 的 N+1
+        Set<Long> staffIds = new HashSet<>();
+        Set<Long> shiftIds = new HashSet<>();
+        for (Map<String, Object> c : cells) {
+            try {
+                if (c.get("staffId") != null) {
+                    staffIds.add(Long.valueOf(String.valueOf(c.get("staffId"))));
+                }
+                if (c.get("shiftId") != null) {
+                    shiftIds.add(Long.valueOf(String.valueOf(c.get("shiftId"))));
+                }
+            } catch (NumberFormatException ignored) {
+                // 脏快照按失效格跳过
+            }
+        }
+        Map<Long, SchStaff> staffs = new HashMap<>();
+        if (!staffIds.isEmpty()) {
+            for (SchStaff s : staffMapper.selectBatchIds(staffIds)) {
+                staffs.put(s.getId(), s);
+            }
+        }
+        Set<Long> aliveShiftIds = new HashSet<>();
+        if (!shiftIds.isEmpty()) {
+            for (SchShift s : shiftMapper.selectBatchIds(shiftIds)) {
+                aliveShiftIds.add(s.getId());
+            }
+        }
 
         scheduleMapper.deleteByMonth(year, month);
         int restored = 0;
         int skipped = 0;
         for (Map<String, Object> c : cells) {
-            Long staffId = Long.valueOf(String.valueOf(c.get("staffId")));
-            Long shiftId = Long.valueOf(String.valueOf(c.get("shiftId")));
-            Integer day = Integer.valueOf(String.valueOf(c.get("day")));
+            Long staffId;
+            Long shiftId;
+            Integer day;
+            try {
+                staffId = Long.valueOf(String.valueOf(c.get("staffId")));
+                shiftId = Long.valueOf(String.valueOf(c.get("shiftId")));
+                day = Integer.valueOf(String.valueOf(c.get("day")));
+            } catch (NumberFormatException e) {
+                skipped++;
+                continue;
+            }
             SchStaff staff = staffs.get(staffId);
-            if (staff == null || shiftMapper.selectById(shiftId) == null) {
+            if (staff == null || !aliveShiftIds.contains(shiftId)) {
                 skipped++;
                 continue;
             }
@@ -310,22 +405,6 @@ public class SchVersionService {
     }
 
     // ---------------------------------------------------------------- 内部
-
-    private Map<Long, String> staffNameMap() {
-        Map<Long, String> map = new HashMap<>();
-        for (SchStaff s : staffMapper.selectList(null)) {
-            map.put(s.getId(), s.getName());
-        }
-        return map;
-    }
-
-    private Map<Long, String> shiftNameMap() {
-        Map<Long, String> map = new HashMap<>();
-        for (SchShift s : shiftMapper.selectList(null)) {
-            map.put(s.getId(), s.getName());
-        }
-        return map;
-    }
 
     /** 当前操作人姓名，写进变更摘要 */
     public String currentUserName() {

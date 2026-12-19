@@ -1,23 +1,27 @@
 package com.company.pm.schedule.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.schedule.dto.request.StaffSaveRequest;
 import com.company.pm.schedule.dto.vo.StaffVo;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.schedule.entity.SchPost;
+import com.company.pm.schedule.entity.SchSchedule;
 import com.company.pm.schedule.entity.SchStaff;
 import com.company.pm.schedule.mapper.SchPostMapper;
+import com.company.pm.schedule.mapper.SchScheduleMapper;
 import com.company.pm.schedule.mapper.SchStaffMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** 排班人员。请假日期存成逗号分隔文本，排班时据此跳过。 */
 @Service
@@ -25,10 +29,13 @@ public class SchStaffService {
 
     private final SchStaffMapper staffMapper;
     private final SchPostMapper postMapper;
+    private final SchScheduleMapper scheduleMapper;
 
-    public SchStaffService(SchStaffMapper staffMapper, SchPostMapper postMapper) {
+    public SchStaffService(SchStaffMapper staffMapper, SchPostMapper postMapper,
+                           SchScheduleMapper scheduleMapper) {
         this.staffMapper = staffMapper;
         this.postMapper = postMapper;
+        this.scheduleMapper = scheduleMapper;
     }
 
     public List<StaffVo> list(Long postId, String keyword, Integer active) {
@@ -104,15 +111,32 @@ public class SchStaffService {
     public void update(Long id, StaffSaveRequest req) {
         SchStaff s = getEntity(id);
         checkPost(req.getPostId());
+        Long oldPostId = s.getPostId();
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(s)).get(0), 2000));
         AuditContext.setTargetId(id);
         apply(s, req);
         staffMapper.updateById(s);
+        // 调岗：同步当前月及以后月份排布的岗位归属，历史月份保持不变
+        if (!Objects.equals(oldPostId, s.getPostId()) && s.getPostId() != null) {
+            LocalDate now = LocalDate.now();
+            scheduleMapper.updatePostFromMonth(s.getId(), s.getPostId(), now.getYear(), now.getMonthValue());
+        }
+        AuditContext.setAfter(JsonUtils.toJsonQuietly(toVos(List.of(s)).get(0), 2000));
     }
 
     @Transactional
     public void delete(Long id) {
         getEntity(id);
+        LocalDate now = LocalDate.now();
+        int curYear = now.getYear();
+        int curMonth = now.getMonthValue();
+        Long scheduleCount = scheduleMapper.selectCount(new LambdaQueryWrapper<SchSchedule>()
+                .eq(SchSchedule::getStaffId, id)
+                .and(w -> w.gt(SchSchedule::getYear, curYear)
+                        .or(x -> x.eq(SchSchedule::getYear, curYear).ge(SchSchedule::getMonth, curMonth))));
+        if (scheduleCount != null && scheduleCount > 0) {
+            throw BizException.conflict("该人员仍有排班，请先替换/清空排班");
+        }
         AuditContext.setTargetId(id);
         staffMapper.deleteById(id);
     }

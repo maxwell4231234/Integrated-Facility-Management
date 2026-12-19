@@ -2,6 +2,7 @@ package com.company.pm.schedule.service;
 
 import com.alibaba.excel.EasyExcel;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
@@ -19,6 +20,7 @@ import com.company.pm.schedule.entity.SchPost;
 import com.company.pm.schedule.entity.SchSchedule;
 import com.company.pm.schedule.entity.SchShift;
 import com.company.pm.schedule.entity.SchStaff;
+import com.company.pm.schedule.entity.SchVersion;
 import com.company.pm.schedule.excel.ScheduleExportRow;
 import com.company.pm.schedule.mapper.SchDemandMapper;
 import com.company.pm.schedule.mapper.SchPostMapper;
@@ -88,8 +90,8 @@ public class SchScheduleService {
     // ---------------------------------------------------------------- 月度排班表
 
     public MatrixVo matrix(Integer yearParam, Integer monthParam) {
-        int year = yearParam == null ? LocalDate.now().getYear() : yearParam;
-        int month = SchConstants.clampMonth(monthParam);
+        int year = SchConstants.requireYear(yearParam);
+        int month = SchConstants.requireMonth(monthParam);
         int dayCount = SchConstants.daysInMonth(year, month);
 
         MatrixVo vo = new MatrixVo();
@@ -117,9 +119,11 @@ public class SchScheduleService {
                     d.getRequiredCount() == null ? 0 : d.getRequiredCount());
         }
 
-        // 人员行：在职优先，按岗位排序号
+        // 人员行：只取在职且未删除人员（@TableLogic 自动过滤 deleted=0），按岗位排序号
         List<SchStaff> staffs = staffMapper.selectList(new LambdaQueryWrapper<SchStaff>()
-                .orderByDesc(SchStaff::getActive).orderByAsc(SchStaff::getSortNo).orderByAsc(SchStaff::getId));
+                .eq(SchStaff::getActive, 1)
+                .orderByAsc(SchStaff::getSortNo).orderByAsc(SchStaff::getId));
+        Set<Long> activeStaffIds = staffs.stream().map(SchStaff::getId).collect(Collectors.toSet());
         Map<Long, MatrixVo.RowVo> rowMap = new LinkedHashMap<>();
         Map<Long, List<SchStaff>> staffByPost = new HashMap<>();
         for (SchStaff s : staffs) {
@@ -187,10 +191,16 @@ public class SchScheduleService {
         }
         vo.setPosts(postRows);
 
-        // 明细
-        List<SchSchedule> cells = scheduleMapper.selectList(new LambdaQueryWrapper<SchSchedule>()
+        // 明细：只统计在职未删人员的格子，停用/已删人员的旧格不计入在岗、缺口与总数
+        List<SchSchedule> monthCells = scheduleMapper.selectList(new LambdaQueryWrapper<SchSchedule>()
                 .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month)
                 .orderByAsc(SchSchedule::getDay));
+        List<SchSchedule> cells = new ArrayList<>();
+        for (SchSchedule c : monthCells) {
+            if (activeStaffIds.contains(c.getStaffId())) {
+                cells.add(c);
+            }
+        }
         Map<String, Integer> perShiftDay = new HashMap<>();
         Map<Long, Integer> substituteNamesNeeded = new HashMap<>();
         for (SchSchedule c : cells) {
@@ -390,8 +400,8 @@ public class SchScheduleService {
 
     @Transactional
     public Map<String, Object> generate(GenerateRequest req) {
-        int year = req.getYear() == null ? LocalDate.now().getYear() : req.getYear();
-        int month = SchConstants.clampMonth(req.getMonth());
+        int year = SchConstants.requireYear(req.getYear());
+        int month = SchConstants.requireMonth(req.getMonth());
         int dayCount = SchConstants.daysInMonth(year, month);
         int maxContinuous = req.getMaxContinuous() == null
                 ? SchConstants.DEFAULT_MAX_CONTINUOUS : Math.max(0, req.getMaxContinuous());
@@ -440,13 +450,18 @@ public class SchScheduleService {
                     ? shifts.stream().map(SchShift::getId).collect(Collectors.toList()) : used);
         }
 
+        List<Long> scopedPostIds = posts.stream().map(SchPost::getId).collect(Collectors.toList());
+        List<Long> scopedShiftIds = shifts.stream().map(SchShift::getId).collect(Collectors.toList());
+        // 覆盖判断与删除都限定在本次所选「岗位 × 班次」范围，范围外的排班格原样保留
         Long existing = scheduleMapper.selectCount(new LambdaQueryWrapper<SchSchedule>()
-                .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month));
+                .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month)
+                .in(SchSchedule::getPostId, scopedPostIds)
+                .in(SchSchedule::getShiftId, scopedShiftIds));
         if (existing != null && existing > 0 && !Boolean.TRUE.equals(req.getOverwrite())) {
-            throw BizException.conflict(year + " 年 " + month + " 月已有 " + existing
-                    + " 个排班格，重排会覆盖，请勾选「覆盖重排」");
+            throw BizException.conflict(year + " 年 " + month + " 月所选岗位/班次已有 " + existing
+                    + " 个排班格，重排会覆盖这些格子，请勾选「覆盖重排」");
         }
-        scheduleMapper.deleteByMonth(year, month);
+        int replaced = scheduleMapper.deleteScope(year, month, scopedPostIds, scopedShiftIds);
 
         // 人员池（按岗位分组，组内按排序号）
         List<SchStaff> allStaff = staffMapper.selectList(new LambdaQueryWrapper<SchStaff>()
@@ -466,6 +481,19 @@ public class SchScheduleService {
                 indexInPost.put(pool.get(i).getId(), i);
                 scopedStaffIds.add(pool.get(i).getId());
             }
+        }
+
+        // 范围外保留的排班格（同岗位未选班次等）计入当天占用与休息/连续出勤口径，避免同人同日被排两岗
+        List<SchSchedule> retainedCells = scheduleMapper.selectList(new LambdaQueryWrapper<SchSchedule>()
+                .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month));
+        Map<Integer, List<SchSchedule>> retainedByDay = new HashMap<>();
+        Map<Long, List<SchSchedule>> retainedByStaff = new HashMap<>();
+        for (SchSchedule c : retainedCells) {
+            if (!scopedStaffIds.contains(c.getStaffId())) {
+                continue;
+            }
+            retainedByDay.computeIfAbsent(c.getDay(), k -> new ArrayList<>()).add(c);
+            retainedByStaff.computeIfAbsent(c.getStaffId(), k -> new ArrayList<>()).add(c);
         }
 
         // ---------------------------------------------------------------- 上月尾部：跨月延续
@@ -555,6 +583,19 @@ public class SchScheduleService {
             lastShiftOfStaff.put(sid, carryLastShift.get(sid));
             lastWorkRelDay.put(sid, carryLastWorkRelDay.getOrDefault(sid, Integer.MIN_VALUE));
         }
+        for (Long sid : scopedStaffIds) {
+            List<SchSchedule> kept = retainedByStaff.getOrDefault(sid, List.of());
+            if (kept.isEmpty()) {
+                continue;
+            }
+            Set<Integer> worked = workedDays.computeIfAbsent(sid, k -> new HashSet<>());
+            Set<Integer> rel = workedRel.computeIfAbsent(sid, k -> new HashSet<>());
+            for (SchSchedule c : kept) {
+                worked.add(c.getDay());
+                rel.add(c.getDay());
+                assigned.merge(sid, 1, Integer::sum);
+            }
+        }
         // 每个人本月请假的日期集合
         Map<Long, Set<Integer>> leaveSet = new HashMap<>();
         for (List<SchStaff> pool : poolByPost.values()) {
@@ -581,6 +622,13 @@ public class SchScheduleService {
             LocalDate date = LocalDate.of(year, month, day);
             int wd = weekdayOf(year, month, day);
             Set<Long> usedToday = new HashSet<>();
+            for (SchSchedule rc : retainedByDay.getOrDefault(day, List.of())) {
+                Long rsid = rc.getStaffId();
+                usedToday.add(rsid);
+                lastDay.put(rsid, day);
+                lastShiftOfStaff.put(rsid, rc.getShiftId());
+                lastWorkRelDay.put(rsid, day);
+            }
             for (SchPost p : posts) {
                 List<SchStaff> pool = poolByPost.getOrDefault(p.getId(), List.of());
                 if (pool.isEmpty()) {
@@ -620,7 +668,8 @@ public class SchScheduleService {
                         int quota = restQuota.getOrDefault(s.getId(), 0);
                         if (quota > 0) {
                             int leaveBefore = (int) myLeave.stream().filter(x -> x < today).count();
-                            int rested = (day - 1) - worked.size() - leaveBefore;
+                            int workedBefore = (int) worked.stream().filter(x -> x < today).count();
+                            int rested = (day - 1) - workedBefore - leaveBefore;
                             if (quota - rested > dayCount - day) {
                                 continue;
                             }
@@ -768,10 +817,14 @@ public class SchScheduleService {
             summary += String.format("；倒班 %d 次（人均 %.2f）", switchCount,
                     scopedStaffIds.isEmpty() ? 0 : switchCount * 1.0 / scopedStaffIds.size());
         }
-        versionService.snapshot(year, month, SchConstants.ACTION_SAVE, summary);
+        SchVersion version = versionService.snapshot(year, month, SchConstants.ACTION_SAVE, summary);
+        AuditContext.setTargetId(version.getId());
 
         Map<String, Object> ret = new LinkedHashMap<>();
         ret.put("created", created);
+        ret.put("replaced", replaced);
+        ret.put("versionId", version.getId());
+        ret.put("versionNo", version.getVersionNo());
         ret.put("needPersonDays", needTotal);
         ret.put("staffCount", allStaff.stream()
                 .filter(s -> posts.stream().anyMatch(p -> p.getId().equals(s.getPostId())))
@@ -880,18 +933,24 @@ public class SchScheduleService {
 
     // ---------------------------------------------------------------- 手工调整
 
-    /** 换班 / 置休。返回 message 与可选的 warning（连续上班超限只提醒，不拦）。 */
+    /** 换班 / 置休。返回 message 与可选的 warning（连续上班超限只提醒，不拦）；改前拍版本快照可回滚。 */
     @Transactional
     public Map<String, Object> saveCell(CellSaveRequest req) {
-        int year = req.getYear();
-        int month = req.getMonth();
+        int year = SchConstants.requireYear(req.getYear());
+        int month = SchConstants.requireMonth(req.getMonth());
         int dayCount = SchConstants.daysInMonth(year, month);
-        if (req.getDay() > dayCount) {
+        if (req.getDay() == null || req.getDay() < 1 || req.getDay() > dayCount) {
             throw BizException.param(month + " 月只有 " + dayCount + " 天");
         }
         SchStaff staff = staffMapper.selectById(req.getStaffId());
         if (staff == null) {
             throw BizException.notFound("人员不存在或已删除");
+        }
+        if (staff.getActive() == null || staff.getActive() != 1) {
+            throw BizException.param("该人员已停用，不能排班");
+        }
+        if (staff.getPostId() == null || postMapper.selectById(staff.getPostId()) == null) {
+            throw BizException.param("人员所属岗位不存在或已删除，请先维护岗位");
         }
         SchSchedule existing = scheduleMapper.selectOne(new LambdaQueryWrapper<SchSchedule>()
                 .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month)
@@ -904,27 +963,44 @@ public class SchScheduleService {
                 ret.put("message", "这一天本来就没排班");
                 return ret;
             }
+            String summary = "手工置休前快照：" + staff.getName() + " " + month + "-" + req.getDay()
+                    + "（操作人：" + versionService.currentUserName() + "）";
+            SchVersion version = versionService.snapshot(year, month, SchConstants.ACTION_SAVE, summary);
             scheduleMapper.deleteCell(year, month, req.getDay(), req.getStaffId());
-            AuditContext.setTargetId(req.getStaffId());
+            AuditContext.setTargetId(existing.getId());
+            ret.put("versionId", version.getId());
+            ret.put("versionNo", version.getVersionNo());
+            ret.put("cellId", existing.getId());
             ret.put("message", staff.getName() + " " + month + "-" + req.getDay() + " 已置休");
             return ret;
         }
 
         SchShift shift = shiftService.getEntity(req.getShiftId());
+        if (shift.getActive() == null || shift.getActive() != 1) {
+            throw BizException.param("班次「" + shift.getName() + "」已停用，不能排班");
+        }
         if (SchConstants.isOnLeave(staff.getLeaveDates(), year, month, req.getDay())) {
             throw BizException.conflict(staff.getName() + " 在 " + month + "-" + req.getDay()
                     + " 已登记请假，不能排班；如需排班请先修改人员请假日期");
         }
+        if (existing != null && existing.getShiftId().equals(req.getShiftId())) {
+            ret.put("message", "没有变化");
+            return ret;
+        }
+        String summary = "手工" + (existing == null ? "排班" : "换班") + "前快照：" + staff.getName()
+                + " " + month + "-" + req.getDay() + " " + shift.getName()
+                + "（操作人：" + versionService.currentUserName() + "）";
+        SchVersion version = versionService.snapshot(year, month, SchConstants.ACTION_SAVE, summary);
+        Long cellId;
         if (existing != null) {
-            if (existing.getShiftId().equals(req.getShiftId())) {
-                ret.put("message", "没有变化");
-                return ret;
-            }
-            existing.setShiftId(req.getShiftId());
-            existing.setSource(SchConstants.SOURCE_MANUAL);
-            existing.setIsSubstitute(0);
-            existing.setSubstituteFor(null);
-            scheduleMapper.updateById(existing);
+            // 用显式 UpdateWrapper 清掉 substitute_for（updateById 默认忽略 null）
+            scheduleMapper.update(null, new LambdaUpdateWrapper<SchSchedule>()
+                    .eq(SchSchedule::getId, existing.getId())
+                    .set(SchSchedule::getShiftId, req.getShiftId())
+                    .set(SchSchedule::getSource, SchConstants.SOURCE_MANUAL)
+                    .set(SchSchedule::getIsSubstitute, 0)
+                    .set(SchSchedule::getSubstituteFor, null));
+            cellId = existing.getId();
         } else {
             SchSchedule row = new SchSchedule();
             row.setYear(year);
@@ -937,8 +1013,12 @@ public class SchScheduleService {
             row.setSource(SchConstants.SOURCE_MANUAL);
             row.setIsSubstitute(0);
             scheduleMapper.insert(row);
+            cellId = row.getId();
         }
-        AuditContext.setTargetId(req.getStaffId());
+        AuditContext.setTargetId(cellId);
+        ret.put("versionId", version.getId());
+        ret.put("versionNo", version.getVersionNo());
+        ret.put("cellId", cellId);
         ret.put("message", staff.getName() + " " + month + "-" + req.getDay() + " 已排 " + shift.getName());
 
         int continuous = continuousDays(year, month, req.getDay(), req.getStaffId());
@@ -953,22 +1033,29 @@ public class SchScheduleService {
     /**
      * 替岗：被替人当天的班由另一个人顶。
      * 被替人本来有格子就删掉（人不在岗了），替岗人的格子记 substituteFor + isSubstitute=1。
+     * 目标格（岗位 × 班次 × 星期需求）必须存在，班次必须与被替人格子一致；改前拍版本快照。
      */
     @Transactional
     public Map<String, Object> substitute(SubstituteRequest req) {
-        int year = req.getYear();
-        int month = req.getMonth();
+        int year = SchConstants.requireYear(req.getYear());
+        int month = SchConstants.requireMonth(req.getMonth());
         int dayCount = SchConstants.daysInMonth(year, month);
-        if (req.getDay() > dayCount) {
+        if (req.getDay() == null || req.getDay() < 1 || req.getDay() > dayCount) {
             throw BizException.param(month + " 月只有 " + dayCount + " 天");
         }
         SchStaff target = staffMapper.selectById(req.getStaffId());
         if (target == null) {
             throw BizException.notFound("被替岗的人员不存在或已删除");
         }
+        if (target.getActive() == null || target.getActive() != 1) {
+            throw BizException.param("被替岗人员已停用，不能安排替岗");
+        }
         SchStaff sub = staffMapper.selectById(req.getSubstituteStaffId());
         if (sub == null) {
             throw BizException.notFound("替岗人员不存在或已删除");
+        }
+        if (sub.getActive() == null || sub.getActive() != 1) {
+            throw BizException.param("替岗人员已停用，不能安排替岗");
         }
         if (sub.getId().equals(target.getId())) {
             throw BizException.param("被替人和替岗人不能是同一个人");
@@ -987,25 +1074,61 @@ public class SchScheduleService {
                 .last("LIMIT 1"));
 
         Long shiftId = req.getShiftId();
-        if (shiftId == null && targetCell != null) {
+        if (targetCell != null) {
+            if (shiftId != null && !shiftId.equals(targetCell.getShiftId())) {
+                SchShift targetShift = shiftMapper.selectById(targetCell.getShiftId());
+                throw BizException.param("被替人当天排的是「" + (targetShift == null ? "-" : targetShift.getName())
+                        + "」，替岗班次必须与目标格一致");
+            }
             shiftId = targetCell.getShiftId();
         }
         if (shiftId == null) {
             throw BizException.param("请选择替的是哪个班次");
         }
         SchShift shift = shiftService.getEntity(shiftId);
+        if (shift.getActive() == null || shift.getActive() != 1) {
+            throw BizException.param("班次「" + shift.getName() + "」已停用，不能安排替岗");
+        }
+
+        Long coveredPostId = targetCell != null && targetCell.getPostId() != null
+                ? targetCell.getPostId()
+                : (target.getPostId() == null ? sub.getPostId() : target.getPostId());
+        if (coveredPostId == null) {
+            throw BizException.param("被替人和替岗人都没有所属岗位，不能安排替岗");
+        }
+        if (postMapper.selectById(coveredPostId) == null) {
+            throw BizException.param("被替岗位不存在或已删除，不能安排替岗");
+        }
+        int weekday = weekdayOf(year, month, req.getDay());
+        Long demandCount = demandMapper.selectCount(new LambdaQueryWrapper<SchDemand>()
+                .eq(SchDemand::getPostId, coveredPostId)
+                .eq(SchDemand::getShiftId, shiftId)
+                .eq(SchDemand::getWeekday, weekday));
+        if (demandCount == null || demandCount == 0) {
+            throw BizException.param("该岗位当天没有「" + shift.getName() + "」的需求，目标格不存在，不能安排替岗");
+        }
 
         if (subCell != null && !shiftId.equals(subCell.getShiftId())) {
             throw BizException.conflict(sub.getName() + " 当天已排了「" + shiftService.getEntity(subCell.getShiftId()).getName()
                     + "」，一天只能上一个班；请先把他的班调整掉");
         }
+        if (subCell != null && subCell.getIsSubstitute() != null && subCell.getIsSubstitute() == 1) {
+            Long prev = subCell.getSubstituteFor();
+            SchStaff prevStaff = prev == null ? null : staffMapper.selectById(prev);
+            throw BizException.conflict(sub.getName() + " 当天已在替岗"
+                    + (prevStaff == null ? "" : "（替 " + prevStaff.getName() + "）")
+                    + "，不能重复替岗；如需调整请先置休");
+        }
 
-        // 替岗行归属「被顶的那个岗位」，而不是替岗人自己的岗位。
-        // 跨岗位替岗时若记成自己的岗位，缺口/待替岗会永远算不平（人来了却不算在缺人的岗位上）。
-        Long coveredPostId = target.getPostId() == null ? sub.getPostId() : target.getPostId();
+        String summary = "替岗前快照：" + sub.getName() + " 替 " + target.getName() + " "
+                + month + "-" + req.getDay() + " " + shift.getName()
+                + "（操作人：" + versionService.currentUserName() + "）";
+        SchVersion version = versionService.snapshot(year, month, SchConstants.ACTION_SAVE, summary);
+
         if (targetCell != null) {
             scheduleMapper.deleteCell(year, month, req.getDay(), target.getId());
         }
+        Long cellId;
         if (subCell == null) {
             SchSchedule row = new SchSchedule();
             row.setYear(year);
@@ -1019,27 +1142,32 @@ public class SchScheduleService {
             row.setSubstituteFor(target.getId());
             row.setIsSubstitute(1);
             scheduleMapper.insert(row);
+            cellId = row.getId();
         } else {
             subCell.setPostId(coveredPostId);
             subCell.setSource(SchConstants.SOURCE_MANUAL);
             subCell.setSubstituteFor(target.getId());
             subCell.setIsSubstitute(1);
             scheduleMapper.updateById(subCell);
+            cellId = subCell.getId();
         }
 
-        AuditContext.setTargetId(sub.getId());
+        AuditContext.setTargetId(cellId);
         Map<String, Object> ret = new LinkedHashMap<>();
         String message = sub.getName() + " 替 " + target.getName() + " 上 " + month + "-" + req.getDay() + " " + shift.getName();
         ret.put("message", message);
         ret.put("postId", coveredPostId);
         ret.put("crossPost", !Objects.equals(target.getPostId(), sub.getPostId()));
+        ret.put("versionId", version.getId());
+        ret.put("versionNo", version.getVersionNo());
+        ret.put("cellId", cellId);
 
         int continuous = continuousDays(year, month, req.getDay(), sub.getId());
         if (continuous >= 7) {
             ret.put("warning", sub.getName() + " 已连续上班 " + continuous + " 天，请确认是否需要补休");
         }
         // 回带当天该岗位的缺口，方便前端直接提示「还缺几个人」
-        ret.put("gap", dayGap(year, month, req.getDay(), target.getPostId()));
+        ret.put("gap", dayGap(year, month, req.getDay(), coveredPostId));
         return ret;
     }
 
@@ -1055,11 +1183,15 @@ public class SchScheduleService {
                 demand.put(d.getShiftId() + ":" + d.getWeekday(), d.getRequiredCount() == null ? 0 : d.getRequiredCount());
             }
         }
+        Set<Long> activeStaffIds = staffMapper.selectList(new LambdaQueryWrapper<SchStaff>()
+                .eq(SchStaff::getActive, 1)).stream().map(SchStaff::getId).collect(Collectors.toSet());
         Map<Long, Integer> got = new HashMap<>();
         for (SchSchedule c : scheduleMapper.selectList(new LambdaQueryWrapper<SchSchedule>()
                 .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month)
                 .eq(SchSchedule::getDay, day).eq(SchSchedule::getPostId, postId))) {
-            got.merge(c.getShiftId(), 1, Integer::sum);
+            if (activeStaffIds.contains(c.getStaffId())) {
+                got.merge(c.getShiftId(), 1, Integer::sum);
+            }
         }
         int gap = 0;
         for (Map.Entry<String, Integer> e : demand.entrySet()) {
@@ -1095,22 +1227,26 @@ public class SchScheduleService {
 
     // ---------------------------------------------------------------- 清空
 
-    /** 清空当月排班：整月格全删，然后记一个版本说明这次清空，历史仍可回滚回来。 */
+    /** 清空当月排班：先拍下删除前的完整排班快照（CLEAR），再整月删除，历史仍可回滚回来。 */
     @Transactional
     public Map<String, Object> resetMonth(Integer yearParam, Integer monthParam) {
-        int year = yearParam == null ? LocalDate.now().getYear() : yearParam;
-        int month = SchConstants.clampMonth(monthParam);
+        int year = SchConstants.requireYear(yearParam);
+        int month = SchConstants.requireMonth(monthParam);
         Long count = scheduleMapper.selectCount(new LambdaQueryWrapper<SchSchedule>()
                 .eq(SchSchedule::getYear, year).eq(SchSchedule::getMonth, month));
         if (count == null || count == 0) {
             throw BizException.param(year + " 年 " + month + " 月还没有排班，不需要清空");
         }
-        scheduleMapper.deleteByMonth(year, month);
         String summary = "清空 " + year + " 年 " + month + " 月排班（删除 " + count + " 个班次），操作人："
                 + versionService.currentUserName();
-        versionService.snapshot(year, month, SchConstants.ACTION_SAVE, summary);
+        // 先快照（含全部格子）再删，失败同事务回滚
+        SchVersion version = versionService.snapshot(year, month, SchConstants.ACTION_CLEAR, summary);
+        scheduleMapper.deleteByMonth(year, month);
+        AuditContext.setTargetId(version.getId());
         Map<String, Object> ret = new LinkedHashMap<>();
         ret.put("deleted", count);
+        ret.put("versionId", version.getId());
+        ret.put("versionNo", version.getVersionNo());
         ret.put("message", summary);
         return ret;
     }
@@ -1118,8 +1254,9 @@ public class SchScheduleService {
     // ---------------------------------------------------------------- 导出 / 归档
 
     public void export(Integer yearParam, Integer monthParam, HttpServletResponse response) {
-        int year = yearParam == null ? LocalDate.now().getYear() : yearParam;
-        int month = SchConstants.clampMonth(monthParam);
+        int year = SchConstants.requireYear(yearParam);
+        int month = SchConstants.requireMonth(monthParam);
+        AuditContext.setTargetId((long) year * 100 + month);
         MatrixVo matrix = matrix(year, month);
         List<ScheduleExportRow> rows = buildRows(matrix);
         String fileName = year + "年" + month + "月排班表";
@@ -1132,8 +1269,9 @@ public class SchScheduleService {
     }
 
     public void archiveMonth(Integer yearParam, Integer monthParam, String trigger) {
-        int year = yearParam == null ? LocalDate.now().getYear() : yearParam;
-        int month = SchConstants.clampMonth(monthParam);
+        int year = SchConstants.requireYear(yearParam);
+        int month = SchConstants.requireMonth(monthParam);
+        AuditContext.setTargetId((long) year * 100 + month);
         archive(year, month, buildRows(matrix(year, month)), trigger);
     }
 

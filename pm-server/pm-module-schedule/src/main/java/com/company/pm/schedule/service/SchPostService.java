@@ -11,10 +11,12 @@ import com.company.pm.schedule.dto.vo.PostVo;
 import com.company.pm.schedule.dto.vo.ShiftVo;
 import com.company.pm.schedule.entity.SchDemand;
 import com.company.pm.schedule.entity.SchPost;
+import com.company.pm.schedule.entity.SchSchedule;
 import com.company.pm.schedule.entity.SchShift;
 import com.company.pm.schedule.entity.SchStaff;
 import com.company.pm.schedule.mapper.SchDemandMapper;
 import com.company.pm.schedule.mapper.SchPostMapper;
+import com.company.pm.schedule.mapper.SchScheduleMapper;
 import com.company.pm.schedule.mapper.SchShiftMapper;
 import com.company.pm.schedule.mapper.SchStaffMapper;
 import org.springframework.stereotype.Service;
@@ -41,13 +43,16 @@ public class SchPostService {
     private final SchStaffMapper staffMapper;
     private final SchShiftMapper shiftMapper;
     private final SchDemandMapper demandMapper;
+    private final SchScheduleMapper scheduleMapper;
 
     public SchPostService(SchPostMapper postMapper, SchStaffMapper staffMapper,
-                          SchShiftMapper shiftMapper, SchDemandMapper demandMapper) {
+                          SchShiftMapper shiftMapper, SchDemandMapper demandMapper,
+                          SchScheduleMapper scheduleMapper) {
         this.postMapper = postMapper;
         this.staffMapper = staffMapper;
         this.shiftMapper = shiftMapper;
         this.demandMapper = demandMapper;
+        this.scheduleMapper = scheduleMapper;
     }
 
     // ---------------------------------------------------------------- 查询
@@ -135,24 +140,25 @@ public class SchPostService {
                 p.getMonthRest(), p.getRestWeekdays(), year, month);
         vo.setMonthRestDays(restQuota);
 
-        // 需求：每个启用班次一行，7 天（索引 0 = 周一）
+        // 需求：全部班次都回显一行（含停用班次的历史需求），但汇总人天只算启用班次
         int[] perWeekdayNeed = new int[8];
         for (SchShift s : shifts) {
-            if (s.getActive() != null && s.getActive() == 0) {
-                continue;
-            }
             Map<Integer, Integer> counts = demands.getOrDefault(s.getId(), Map.of());
+            boolean activeShift = s.getActive() == null || s.getActive() == 1;
             PostVo.DemandRowVo row = new PostVo.DemandRowVo();
             row.setShiftId(s.getId());
             row.setShiftName(s.getName());
             row.setShortName(s.getShortName());
             row.setColor(s.getColor());
             row.setTimeLabel(ShiftVo.label(s.getStartTime(), s.getEndTime(), s.getCrossDay()));
+            row.setActive(s.getActive() == null ? 1 : s.getActive());
             int total = 0;
             for (int wd = 1; wd <= 7; wd++) {
                 int c = counts.getOrDefault(wd, 0);
                 row.getCounts().add(c);
-                perWeekdayNeed[wd] += c;
+                if (activeShift) {
+                    perWeekdayNeed[wd] += c;
+                }
                 total += c;
             }
             row.setTotal(total);
@@ -212,14 +218,34 @@ public class SchPostService {
         if (req.getDemands() != null) {
             saveDemands(id, req.getDemands());
         }
+        AuditContext.setAfter(JsonUtils.toJsonQuietly(toVo(p), 2500));
     }
 
     @Transactional
     public void delete(Long id) {
         getEntity(id);
         Long used = staffMapper.selectCount(new LambdaQueryWrapper<SchStaff>().eq(SchStaff::getPostId, id));
-        if (used != null && used > 0) {
-            throw BizException.conflict("该岗位下还有 " + used + " 名人员，请先调整人员岗位或停用该岗位");
+        LocalDate now = LocalDate.now();
+        int curYear = now.getYear();
+        int curMonth = now.getMonthValue();
+        Long scheduled = scheduleMapper.selectCount(new LambdaQueryWrapper<SchSchedule>()
+                .eq(SchSchedule::getPostId, id)
+                .and(w -> w.gt(SchSchedule::getYear, curYear)
+                        .or(x -> x.eq(SchSchedule::getYear, curYear).ge(SchSchedule::getMonth, curMonth))));
+        boolean hasStaff = used != null && used > 0;
+        boolean hasSchedule = scheduled != null && scheduled > 0;
+        if (hasStaff || hasSchedule) {
+            StringBuilder msg = new StringBuilder();
+            if (hasStaff) {
+                msg.append("该岗位下还有 ").append(used).append(" 名人员，请先调整人员岗位或停用该岗位");
+            }
+            if (hasSchedule) {
+                if (msg.length() > 0) {
+                    msg.append("；");
+                }
+                msg.append("该岗位当月及以后还有 ").append(scheduled).append(" 条排班记录，请先清空或调整排班");
+            }
+            throw BizException.conflict(msg.toString());
         }
         AuditContext.setTargetId(id);
         demandMapper.deleteByPost(id);
@@ -272,8 +298,21 @@ public class SchPostService {
             throw BizException.param("未知的休息规则：" + ruleType);
         }
         p.setRuleType(ruleType);
-        p.setCycleWork(req.getCycleWork() == null ? 5 : Math.max(1, req.getCycleWork()));
-        p.setCycleRest(req.getCycleRest() == null ? 2 : Math.max(0, req.getCycleRest()));
+        if (SchConstants.RULE_CYCLE.equals(ruleType)) {
+            int work = req.getCycleWork() == null ? 5 : req.getCycleWork();
+            int rest = req.getCycleRest() == null ? 2 : req.getCycleRest();
+            if (work < 1 || work > 31) {
+                throw BizException.param("「上X休Y」的工作天数应在 1-31 天之间");
+            }
+            if (rest < 1 || rest > 31) {
+                throw BizException.param("「上X休Y」的休息天数应在 1-31 天之间（至少休 1 天）");
+            }
+            p.setCycleWork(work);
+            p.setCycleRest(rest);
+        } else {
+            p.setCycleWork(req.getCycleWork() == null ? 5 : Math.max(1, req.getCycleWork()));
+            p.setCycleRest(req.getCycleRest() == null ? 2 : Math.max(0, req.getCycleRest()));
+        }
         p.setMonthRest(req.getMonthRest() == null ? 4 : Math.min(31, Math.max(0, req.getMonthRest())));
         String restWeekdays = StringUtils.hasText(req.getRestWeekdays()) ? req.getRestWeekdays() : "6,7";
         List<Integer> parsed = SchConstants.parseWeekdays(restWeekdays);

@@ -10,6 +10,6 @@ import org.apache.ibatis.annotations.Select;
 public interface SchVersionMapper extends BaseMapper<SchVersion> {
 
     /** 月份内下一个版本号 */
-    @Select("SELECT COALESCE(MAX(version_no), 0) + 1 FROM sch_version WHERE year = #{year} AND month = #{month}")
+    @Select("SELECT COALESCE(MAX(version_no), 0) + 1 FROM sch_version WHERE deleted = 0 AND year = #{year} AND month = #{month}")
     int nextVersionNo(@Param("year") int year, @Param("month") int month);
 }

@@ -11,11 +11,11 @@
         class="month-picker"
         @change="reload"
       />
-      <el-button v-if="canWrite" type="primary" :icon="MagicStick" @click="openGenerate">自动排班</el-button>
+      <el-button v-if="canDelete" type="primary" :icon="MagicStick" @click="openGenerate">自动排班</el-button>
       <el-button v-if="canWrite" :icon="Select" :disabled="!stats.cellCount" @click="onConfirm">确认排班</el-button>
       <el-button v-if="canDelete" :icon="Delete" :disabled="!stats.cellCount" @click="onReset">清空本月</el-button>
-      <el-button :icon="Download" @click="onExport">导出排班表</el-button>
-      <el-button :icon="Clock" @click="openVersions">版本记录</el-button>
+      <el-button v-if="canExport" :icon="Download" @click="onExport">导出排班表</el-button>
+      <el-button v-if="canViewVersions" :icon="Clock" @click="openVersions">版本记录</el-button>
       <el-button :icon="Setting" @click="$router.push('/schedule/base')">基础资料</el-button>
       <div class="spacer" />
       <div class="stat-chips">
@@ -291,7 +291,7 @@
         </el-form-item>
         <el-form-item label="覆盖重排">
           <el-switch v-model="genForm.overwrite" />
-          <span class="hint">本月已有 {{ stats.cellCount || 0 }} 个排班格</span>
+          <span class="hint">本月已有 {{ stats.cellCount || 0 }} 个排班格；只替换本次所选「岗位 × 班次」，范围外保留</span>
         </el-form-item>
         <el-divider content-position="left">运行岗轮转优化</el-divider>
         <el-form-item label="班次均衡 / 少倒班">
@@ -345,7 +345,7 @@
         <el-table-column label="操作" width="104" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="onCompare(row)">对比</el-button>
-            <el-button v-if="canDelete" link type="warning" @click="onRollback(row)">回滚</el-button>
+            <el-button v-if="canRollback" link type="warning" @click="onRollback(row)">回滚</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -388,8 +388,13 @@ import {
 const userStore = useUserStore()
 const route = useRoute()
 const router = useRouter()
-const canWrite = computed(() => userStore.hasPerm('schedule', 'write'))
-const canDelete = computed(() => userStore.hasPerm('schedule', 'delete'))
+// 与后端注解对齐：自动排班/清空走 schedules.delete（另需管理密码），导出走 schedules.export，
+// 版本查看/回滚分别走 versions.view / versions.delete，换班/替岗/确认走 schedules.write
+const canWrite = computed(() => userStore.hasPerm('schedule.schedules', 'write'))
+const canDelete = computed(() => userStore.hasPerm('schedule.schedules', 'delete'))
+const canExport = computed(() => userStore.hasPerm('schedule.schedules', 'export'))
+const canViewVersions = computed(() => userStore.hasPerm('schedule.versions', 'view'))
+const canRollback = computed(() => userStore.hasPerm('schedule.versions', 'delete'))
 
 const now = new Date()
 const initial = (() => {
