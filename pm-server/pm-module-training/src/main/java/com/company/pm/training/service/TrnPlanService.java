@@ -85,7 +85,9 @@ public class TrnPlanService {
         return PageResult.of(toVos(p.getRecords(), year), p.getTotal(), p.getCurrent(), p.getSize());
     }
 
-    /** 导出用：不分页，上限 2000 条 */
+    /**
+     * 导出用：不分页，上限 2000 条（保留既有上限，超出时在 export 响应头给出 X-Export-Truncated/X-Export-Total 提示）。
+     */
     public List<TrnPlan> listAll(PlanQuery q, int year) {
         return planMapper.selectList(wrapper(q, year).last("LIMIT 2000"));
     }
@@ -256,25 +258,29 @@ public class TrnPlanService {
     // ---------------------------------------------------------------- 概览
 
     public DashboardVo dashboard(Integer year) {
-        int y = year == null ? LocalDate.now().getYear() : year;
+        int y = TrnConstants.requireYear(year);
         List<TrnPlan> plans = planMapper.selectList(new LambdaQueryWrapper<TrnPlan>().eq(TrnPlan::getYear, y));
         Map<Long, PlanStat> stats = statMap(y);
 
         DashboardVo vo = new DashboardVo();
         vo.setYear(y);
+        // 计划总数 = 该年度全部可见计划（含草稿/已发布/已关闭），与分页列表 total 同口径
         vo.setTotal(plans.size());
 
         int implemented = 0;
         int published = 0;
         int draft = 0;
         int closed = 0;
+        int rateBase = 0;
+        int rateDone = 0;
         double hours = 0;
         int attendee = 0;
         int[] monthTotal = new int[13];
         int[] monthDone = new int[13];
 
         for (TrnPlan p : plans) {
-            switch (p.getStatus() == null ? "" : p.getStatus()) {
+            String status = p.getStatus() == null ? "" : p.getStatus();
+            switch (status) {
                 case TrnConstants.STATUS_PUBLISHED -> published++;
                 case TrnConstants.STATUS_DRAFT -> draft++;
                 case TrnConstants.STATUS_CLOSED -> closed++;
@@ -285,6 +291,17 @@ public class TrnPlanService {
             boolean done = st != null && st.getCnt() != null && st.getCnt() > 0;
             if (done) {
                 implemented++;
+            }
+            // 完成率只统计已发布计划：分母 = 已发布计划数（草稿/已关闭不计入），
+            // 分子 = 其中已有实施记录的已发布计划数；参训人次同样只累计这批可见计划
+            if (TrnConstants.STATUS_PUBLISHED.equals(status)) {
+                rateBase++;
+                if (done) {
+                    rateDone++;
+                }
+            }
+            if (st != null && st.getAttendeeTotal() != null) {
+                attendee += st.getAttendeeTotal();
             }
             if (p.getHours() != null) {
                 hours += p.getHours().doubleValue();
@@ -298,11 +315,6 @@ public class TrnPlanService {
                 }
             }
         }
-        for (PlanStat st : stats.values()) {
-            if (st.getAttendeeTotal() != null) {
-                attendee += st.getAttendeeTotal();
-            }
-        }
 
         vo.setPublished(published);
         vo.setDraft(draft);
@@ -311,32 +323,51 @@ public class TrnPlanService {
         vo.setPending(plans.size() - implemented);
         vo.setTotalHours(Math.round(hours * 10) / 10.0);
         vo.setAttendeeTotal(attendee);
-        vo.setRateLabel(plans.isEmpty() ? "-" : Math.round(implemented * 100.0 / plans.size()) + "%");
+        vo.setRateDone(rateDone);
+        vo.setRateBase(rateBase);
+        vo.setRateLabel(rateBase == 0 ? "-" : Math.round(rateDone * 100.0 / rateBase) + "%");
 
         for (int m = 1; m <= 12; m++) {
             vo.getMonthly().add(new DashboardVo.MonthCount(m, monthTotal[m], monthDone[m]));
         }
 
-        // 本月应培训：已发布 + 计划在本月 + 尚无实施记录
+        // 本月应培训：仅当查询年度 = 当前年度时有意义；条件 = 已发布 + 计划含当前月 + 尚无实施记录
+        int curYear = LocalDate.now().getYear();
         int thisMonth = LocalDate.now().getMonthValue();
-        List<TrnPlan> due = plans.stream()
-                .filter(p -> TrnConstants.STATUS_PUBLISHED.equals(p.getStatus()))
-                .filter(p -> TrnConstants.planMonths(p.getMonths(), p.getCycle(), p.getPlanMonth())
-                        .contains(thisMonth))
-                .filter(p -> {
-                    PlanStat st = stats.get(p.getId());
-                    return st == null || st.getCnt() == null || st.getCnt() == 0;
-                })
-                .collect(Collectors.toList());
+        List<TrnPlan> due = new ArrayList<>();
+        if (y == curYear) {
+            due = plans.stream()
+                    .filter(p -> TrnConstants.STATUS_PUBLISHED.equals(p.getStatus()))
+                    .filter(p -> TrnConstants.planMonths(p.getMonths(), p.getCycle(), p.getPlanMonth())
+                            .contains(thisMonth))
+                    .filter(p -> {
+                        PlanStat st = stats.get(p.getId());
+                        return st == null || st.getCnt() == null || st.getCnt() == 0;
+                    })
+                    .collect(Collectors.toList());
+        }
         vo.setMonthDue(toVos(due, y));
         return vo;
     }
 
     // ---------------------------------------------------------------- 导出 / 模板
 
+    /**
+     * 导出：上限 2000 条（历史约定保留，不静默截断而不告知）。
+     * 当命中总数超过 2000 时，响应头返回 {@code X-Export-Truncated: true} 与
+     * {@code X-Export-Total: <实际总数>}，调用方可提示缩小年度/筛选范围后重导。
+     */
     public void export(PlanQuery q, HttpServletResponse response) {
         int year = q.getYear() == null ? LocalDate.now().getYear() : q.getYear();
-        List<PlanExportRow> rows = buildRows(listAll(q, year), year);
+        List<TrnPlan> list = listAll(q, year);
+        long total = planMapper.selectCount(wrapper(q, year));
+        if (total > list.size()) {
+            response.setHeader("X-Export-Truncated", "true");
+            response.setHeader("X-Export-Total", String.valueOf(total));
+            response.setHeader("Access-Control-Expose-Headers",
+                    "Content-Disposition, X-Export-Truncated, X-Export-Total");
+        }
+        List<PlanExportRow> rows = buildRows(list, year);
         ExcelHelper.write(response, year + "年度培训计划", "年度培训计划", PlanExportRow.class, rows);
         try {
             archive(year, rows, "export");

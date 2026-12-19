@@ -134,8 +134,9 @@
     <el-dialog v-model="importVisible" title="导入年度培训计划" width="660px" :close-on-click-modal="false">
       <div class="import-tip">
         按「月份 / 培训主题 / 培训形式 / 培训对象 / 讲师 / 培训内容 / 备注」识别列。
-        月份可以写多个月，比如「3、9」或「3月、9月」。
-        同年度同名计划视为同一条：不勾选覆盖则跳过。
+        月份必填且可写多个月，比如「3、9」或「3月、9月」；无法识别或超出 1-12 会记为行错误，不会默认按 1 月落库。
+        同年度同名计划视为同一条：不勾选覆盖则跳过；覆盖导入仅对「草稿」计划生效，已发布/已关闭计划会被拒绝并跳过；文件内重复主题只处理首行。
+        不合法的行会返回行号与原因，其余合法行正常入库。
       </div>
       <el-upload drag :auto-upload="false" :show-file-list="false" :on-change="onFileChange" accept=".xlsx,.xls">
         <el-icon class="up-icon"><UploadFilled /></el-icon>
@@ -241,9 +242,9 @@ const statCards = computed(() => [
   { key: 'implemented', label: '已实施', value: stats.value.implemented ?? 0, unit: '项', cls: 'ok',
     extra: `未实施 ${stats.value.pending ?? 0} 项` },
   { key: 'rate', label: '完成率', value: stats.value.rateLabel ?? '-', unit: '', cls: 'warn',
-    extra: `累计参训 ${stats.value.attendeeTotal ?? 0} 人次` },
+    extra: `已发布 ${stats.value.rateBase ?? 0} 项 · 累计参训 ${stats.value.attendeeTotal ?? 0} 人次` },
   { key: 'due', label: '本月应培训', value: (stats.value.monthDue || []).length, unit: '项', cls: 'danger',
-    extra: '已发布且尚未实施' }
+    extra: '仅当前年度 · 已发布且尚未实施' }
 ])
 
 // ---------------------------------------------------------------- 月份格

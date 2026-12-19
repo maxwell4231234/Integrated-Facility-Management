@@ -1,5 +1,8 @@
 package com.company.pm.training.constant;
 
+import com.company.pm.common.exception.BizException;
+
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -149,6 +152,18 @@ public final class TrnConstants {
             return FORM_ONSITE;
         }
         return FORM_CENTER;
+    }
+
+    /** 年度合法区间（与排班年份口径一致）；导入/统计显式校验，非法入参 1001 而非静默落库 */
+    public static final int MIN_YEAR = 1900;
+    public static final int MAX_YEAR = 2999;
+
+    public static int requireYear(Integer year) {
+        int y = year == null ? LocalDate.now().getYear() : year;
+        if (y < MIN_YEAR || y > MAX_YEAR) {
+            throw BizException.param("年度不合法：" + y + "（应在 " + MIN_YEAR + "-" + MAX_YEAR + " 之间）");
+        }
+        return y;
     }
 
     /** 计划月份：1-12，超范围钳制 */

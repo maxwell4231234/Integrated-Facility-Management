@@ -10,6 +10,8 @@
 // 前置：服务已启动。脚本在**隔离年度 2099** 内建计划（PM_TRN_YEAR 可覆盖），
 // 因此不依赖「库是空的」，可在已灌演示数据的库上重复执行，也不会碰到演示数据里的 2026 年计划。
 
+import { buildXlsx } from './smoke-xlsx.mjs'
+
 const BASE = process.env.PM_API || 'http://127.0.0.1:18080/api'
 const USER = process.env.PM_USER || 'admin'
 const PWD = process.env.PM_PWD || 'Admin@123'
@@ -33,6 +35,11 @@ async function api(method, path, body, raw) {
   if (raw) return { status: r.status, buf: Buffer.from(await r.arrayBuffer()) }
   return r.json().catch(() => ({}))
 }
+async function trnImportXlsx(buf, y, overwrite) {
+  const fd = new FormData()
+  fd.append('file', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'plans.xlsx')
+  return api('POST', `/training/plans/import?year=${y}&overwrite=${overwrite}`, fd)
+}
 
 // 用隔离年度，避免与演示数据（2026 年）撞车：编号、总数、概览这类绝对断言才可重复执行
 const year = Number(process.env.PM_TRN_YEAR || 2099)
@@ -46,8 +53,8 @@ ok('管理密码验证', mv.code === 0)
 
 // 清理隔离年度内的计划（含实施记录）：脚本末尾清、脚本开头也清一遍，
 // 否则上一轮中途失败（如上传被拒直接抛错）留下的计划会污染本轮的总数/筛选绝对断言。
-async function cleanYear() {
-  const leftover = (await api('GET', `/training/plans?year=${year}&page=1&size=100`)).data?.list || []
+async function cleanYear(targetYear = year) {
+  const leftover = (await api('GET', `/training/plans?year=${targetYear}&page=1&size=100`)).data?.list || []
   let n = 0
   for (const p0 of leftover) {
     const recs = (await api('GET', `/training/plans/${p0.id}/records`)).data || []
@@ -189,9 +196,11 @@ ok('未实施那条正是 plan2', String(notImpl.data.list[0].id) === String(pla
 
 // ---------- 概览 ----------
 const dash = await api('GET', `/training/dashboard?year=${year}`)
-ok('概览：总数 2 / 已实施 1 / 完成率 50%',
-  dash.data.total === 2 && dash.data.implemented === 1 && dash.data.rateLabel === '50%',
-  `total=${dash.data.total} impl=${dash.data.implemented} rate=${dash.data.rateLabel}`)
+ok('概览：总数 2 / 已实施 1 / 完成率按已发布口径 100%（1/1）',
+  dash.data.total === 2 && dash.data.implemented === 1
+  && num(dash.data.published) === 1 && num(dash.data.rateBase) === 1 && num(dash.data.rateDone) === 1
+  && dash.data.rateLabel === '100%',
+  `total=${dash.data.total} impl=${dash.data.implemented} base=${dash.data.rateBase} done=${dash.data.rateDone} rate=${dash.data.rateLabel}`)
 ok('概览：累计参训人次 1、累计课时 4.0',
   dash.data.attendeeTotal === 1 && dash.data.totalHours === 4, `ppl=${dash.data.attendeeTotal} h=${dash.data.totalHours}`)
 ok('概览：逐月 12 项且 3 月已实施 1', dash.data.monthly.length === 12 && dash.data.monthly[2].implemented === 1,
@@ -526,6 +535,159 @@ for (const rid of createdScopeRoles) {
 }
 const scopeLeft = await api('GET', `/training/plans?year=${scopeYear}&page=1&size=10`)
 ok('S5 隔离年度测试数据清理完成（残留 0）', num(scopeLeft.data?.total) === 0, `残留=${num(scopeLeft.data?.total)}`)
+
+// ---------- S6-02 培训导入严格校验与看板统计口径 ----------
+const impYear = Number(process.env.PM_TRN_IMP_YEAR || 2096)
+await cleanYear(impYear)
+const impTag = `S602-${String(Date.now()).slice(-6)}`
+const IHEAD = ['月份', '培训主题', '培训形式', '培训对象', '讲师', '培训内容', '备注']
+
+// 年度非法（<1900）→ 1001
+const badYear = await trnImportXlsx(buildXlsx([
+  IHEAD, ['3月', `${impTag}-年度非法`, '集中授课', '工程部', '李工', 'x', 'x']
+]), 1800, false)
+ok('S6-02 导入年度非法（1800）返回 1001',
+  badYear.code === 1001 && /年度不合法/.test(badYear.message || ''), `${badYear.code} ${badYear.message}`)
+
+// 混合行：合法 2 + 文件内重复主题 + 非法月份(13/0/abc/空) + 空主题 → 行级错误不整批回滚
+const mixBuf = buildXlsx([
+  IHEAD,
+  ['3月', `${impTag}-合法A`, '集中授课', '工程部', '李工', '内容A', '备注A'],
+  ['3月', `${impTag}-合法A`, '现场实操', '工程部', '李工', '重复主题', '重复'],
+  ['13月', `${impTag}-非法月13`, '集中授课', '工程部', '李工', 'x', 'x'],
+  ['0月', `${impTag}-非法月0`, '集中授课', '工程部', '李工', 'x', 'x'],
+  ['abc', `${impTag}-非法月abc`, '集中授课', '工程部', '李工', 'x', 'x'],
+  ['', `${impTag}-空月份`, '集中授课', '工程部', '李工', 'x', 'x'],
+  ['3、9月', '', '集中授课', '工程部', '李工', '空主题', 'x'],
+  ['十二月', `${impTag}-中文月`, '线上学习', '工程部', '王工', '内容B', '备注B']
+])
+const mixImp = await trnImportXlsx(mixBuf, impYear, false)
+ok('S6-02 混合行导入：2 行合法入库、6 行记行级错误跳过',
+  mixImp.code === 0 && num(mixImp.data.created) === 2 && num(mixImp.data.skipped) === 6
+  && (mixImp.data.errors || []).length === 6 && num(mixImp.data.total) === 8,
+  `created=${mixImp.data?.created} skipped=${mixImp.data?.skipped} errs=${mixImp.data?.errors?.length}`)
+const mixErrRows = (mixImp.data.errors || []).map((e) => num(e.row)).sort((a, b) => a - b)
+ok('S6-02 行级错误定位到 6 个非法行（3/4/5/6/7/8）',
+  JSON.stringify(mixErrRows) === JSON.stringify([3, 4, 5, 6, 7, 8]), `rows=${mixErrRows.join(',')}`)
+ok('S6-02 错误原因含文件内重复主题/非法月份/空月份/空主题',
+  (mixImp.data.errors || []).some((e) => /文件内主题重复（第 2 行已处理）/.test(e.message))
+  && (mixImp.data.errors || []).filter((e) => /月份无法识别或超出 1-12/.test(e.message)).length === 3
+  && (mixImp.data.errors || []).some((e) => /月份为空/.test(e.message))
+  && (mixImp.data.errors || []).some((e) => /主题为空/.test(e.message)),
+  (mixImp.data.errors || []).map((e) => e.message).slice(0, 2).join(' | '))
+
+const impList1 = (await api('GET', `/training/plans?year=${impYear}&keyword=${encodeURIComponent(impTag)}&page=1&size=100`)).data || {}
+const findImp = (topicPart) => (impList1.list || []).find((p) => p.topic === `${impTag}-${topicPart}`)
+const pA = findImp('合法A')
+const pCn = findImp('中文月')
+ok('S6-02 合法行落库：A 月份[3]/形式集中；中文月「十二月」→[12]/形式线上',
+  !!pA && (pA.months || []).join(',') === '3' && pA.form === 'CENTER' && pA.status === 'DRAFT'
+  && !!pCn && (pCn.months || []).join(',') === '12' && pCn.form === 'ONLINE',
+  `A=${pA?.months?.join(',')}/${pA?.form} CN=${pCn?.months?.join(',')}/${pCn?.form}`)
+ok('S6-02 非法月份/重复主题/空主题均未落库（非法月不默认变 1 月）',
+  !['非法月13', '非法月0', '非法月abc', '空月份'].some((n) => findImp(n)) && num(impList1.total) === 2,
+  `total=${impList1.total}`)
+
+// 覆盖导入仅 DRAFT：草稿可覆盖（编号保留），已发布计划拒绝并记错误
+const draftTopic = `${impTag}-草稿覆盖`
+const pubTopic = `${impTag}-已发布锁定`
+const dImp = await api('POST', '/training/plans', {
+  year: impYear, topic: draftTopic, content: 'old', planMonth: 1, months: [1], hours: 1, form: 'CENTER'
+})
+const dId = num(dImp.data)
+const dNoBefore = dImp.code === 0 ? (await api('GET', `/training/plans/${dId}`)).data?.planNo : ''
+const pPlan = await api('POST', '/training/plans', {
+  year: impYear, topic: pubTopic, content: 'old-pub', planMonth: 1, months: [1], hours: 1, form: 'CENTER'
+})
+const pId = num(pPlan.data)
+const pPlanPub = await api('POST', `/training/plans/${pId}/publish`)
+ok('S6-02 建立草稿/已发布计划用于覆盖口径验证',
+  dImp.code === 0 && pPlan.code === 0 && pPlanPub.code === 0, `${dId}/${pId}`)
+const ovrBuf = buildXlsx([
+  IHEAD,
+  ['5月', draftTopic, '现场实操', '工程部', '新讲师', 'new-draft', '新备注'],
+  ['5月', pubTopic, '现场实操', '工程部', '新讲师', 'new-pub', '新备注']
+])
+const ovrImp = await trnImportXlsx(ovrBuf, impYear, true)
+const dAfter = (await api('GET', `/training/plans/${dId}`)).data || {}
+const pAfter = (await api('GET', `/training/plans/${pId}`)).data || {}
+ok('S6-02 覆盖导入仅草稿成功、已发布计划记错误跳过',
+  ovrImp.code === 0 && num(ovrImp.data.updated) === 1 && num(ovrImp.data.skipped) === 1
+  && /已发布，不能覆盖导入/.test(ovrImp.data.errors?.[0]?.message || ''),
+  `updated=${ovrImp.data?.updated} skipped=${ovrImp.data?.skipped} ${ovrImp.data?.errors?.[0]?.message}`)
+ok('S6-02 草稿被覆盖（月份/内容/形式更新、编号不变），已发布计划原数据不变',
+  (dAfter.months || []).join(',') === '5' && dAfter.content === 'new-draft' && dAfter.form === 'ONSITE'
+  && dAfter.planNo === dNoBefore
+  && pAfter.content === 'old-pub' && (pAfter.months || []).join(',') === '1' && pAfter.status === 'PUBLISHED',
+  `draft=${dAfter.months?.join(',')}/${dAfter.content} no=${dAfter.planNo}/${dNoBefore} pub=${pAfter.months?.join(',')}/${pAfter.content}`)
+
+// 看板口径：total 含草稿/已发布，完成率分母=已发布；非当前年度 monthDue 为空
+const impList2 = (await api('GET', `/training/plans?year=${impYear}&page=1&size=100`)).data || {}
+const dashImp = (await api('GET', `/training/dashboard?year=${impYear}`)).data || {}
+ok('S6-02 看板口径：total 含草稿/已发布（与列表一致），完成率分母=已发布',
+  num(dashImp.total) === 4 && num(impList2.total) === 4
+  && num(dashImp.published) === 1 && num(dashImp.draft) === 3 && num(dashImp.implemented) === 0
+  && num(dashImp.pending) === 4 && num(dashImp.rateBase) === 1 && num(dashImp.rateDone) === 0
+  && dashImp.rateLabel === '0%',
+  `total=${dashImp.total}/${impList2.total} pub=${dashImp.published} draft=${dashImp.draft} rate=${dashImp.rateLabel} base=${dashImp.rateBase}`)
+ok('S6-02 非当前年度看板：monthDue 为空，monthly 按计划月份展开',
+  Array.isArray(dashImp.monthDue) && dashImp.monthDue.length === 0
+  && dashImp.monthly.length === 12
+  && num(dashImp.monthly[0].count) === 1 && num(dashImp.monthly[2].count) === 1
+  && num(dashImp.monthly[4].count) === 1 && num(dashImp.monthly[11].count) === 1,
+  `due=${dashImp.monthDue?.length} m1/m3/m5/m12=${dashImp.monthly?.[0]?.count}/${dashImp.monthly?.[2]?.count}/${dashImp.monthly?.[4]?.count}/${dashImp.monthly?.[11]?.count}`)
+
+// 给已发布计划登记实施记录（2 人）再看：完成率 100%(1/1)、参训人次 2 且与列表汇总一致
+const impRec = await api('POST', `/training/plans/${pId}/records`, {
+  actualDate: `${impYear}-01-15`,
+  attendees: [{ name: '张三', dept: '工程部', signed: true }, { name: '李四', dept: '工程部', signed: true }],
+  summary: 'S6-02 口径校验'
+})
+const dashImp2 = (await api('GET', `/training/dashboard?year=${impYear}`)).data || {}
+const impList3 = (await api('GET', `/training/plans?year=${impYear}&page=1&size=100`)).data || {}
+const listAttendee = (impList3.list || []).reduce((n, p) => n + num(p.attendeeTotal || 0), 0)
+ok('S6-02 已发布计划实施后：完成率 100%(1/1)、已实施 1、参训人次与列表汇总一致',
+  impRec.code === 0 && num(dashImp2.implemented) === 1 && num(dashImp2.rateBase) === 1
+  && num(dashImp2.rateDone) === 1 && dashImp2.rateLabel === '100%'
+  && num(dashImp2.attendeeTotal) === 2 && listAttendee === 2
+  && num(dashImp2.monthly[0].implemented) === 1,
+  `impl=${dashImp2.implemented} rate=${dashImp2.rateLabel} attendee=${dashImp2.attendeeTotal}/${listAttendee}`)
+
+// 当前年度：本月应培训按「年度+当前月」匹配（仅已发布、计划含当前月、未实施）
+const curYear = new Date().getFullYear()
+const curMonth = new Date().getMonth() + 1
+const otherMonth = curMonth === 12 ? 1 : curMonth + 1
+const curDueTopic = `${impTag}-本月应培训`
+const curOtherTopic = `${impTag}-非本月计划`
+const curDuePlan = await api('POST', '/training/plans', {
+  year: curYear, topic: curDueTopic, content: 'due', planMonth: curMonth, months: [curMonth], hours: 1, form: 'CENTER'
+})
+const curOtherPlan = await api('POST', '/training/plans', {
+  year: curYear, topic: curOtherTopic, content: 'other', planMonth: otherMonth, months: [otherMonth], hours: 1, form: 'CENTER'
+})
+const curDueId = num(curDuePlan.data)
+const curOtherId = num(curOtherPlan.data)
+await api('POST', `/training/plans/${curDueId}/publish`)
+await api('POST', `/training/plans/${curOtherId}/publish`)
+const curDash = (await api('GET', `/training/dashboard?year=${curYear}`)).data || {}
+const dueTopics = (curDash.monthDue || []).map((p) => p.topic)
+ok('S6-02 当前年度 monthDue 命中「本月+已发布+未实施」，不误报非本月计划',
+  curDuePlan.code === 0 && curOtherPlan.code === 0
+  && dueTopics.includes(curDueTopic) && !dueTopics.includes(curOtherTopic),
+  `dueCount=${dueTopics.length} hit=${dueTopics.includes(curDueTopic)} otherHit=${dueTopics.includes(curOtherTopic)}`)
+// 当前年度临时计划清理（无实施记录：撤回草稿后删除）
+for (const id of [curDueId, curOtherId]) {
+  await api('POST', `/training/plans/${id}/unpublish`)
+  await api('DELETE', `/training/plans/${id}`)
+}
+const curAfterClean = (await api('GET', `/training/plans?year=${curYear}&keyword=${encodeURIComponent(impTag)}&page=1&size=10`)).data || {}
+ok('S6-02 当前年度临时计划清理完成', num(curAfterClean.total) === 0, `left=${num(curAfterClean.total)}`)
+
+// 清理导入测试隔离年度
+const cleanedImpYear = await cleanYear(impYear)
+ok('S6-02 导入隔离年度清理完成（残留 0）',
+  cleanedImpYear >= 4 && num((await api('GET', `/training/plans?year=${impYear}&page=1&size=10`)).data?.total) === 0,
+  `cleaned=${cleanedImpYear}`)
 
 // ---------- 审计 ----------
 // ---------- 清理：把隔离年度内的计划（含实施记录）全部删掉，保证脚本可重复执行 ----------
