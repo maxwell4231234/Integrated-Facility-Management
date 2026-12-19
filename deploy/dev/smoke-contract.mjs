@@ -1,4 +1,4 @@
-// 合同管理模块接口回归脚本（88 项断言）
+// 合同管理模块接口回归脚本（143 项断言）
 //
 // 用法（Node 18+，无需安装依赖）：
 //   node deploy/dev/smoke-contract.mjs
@@ -542,6 +542,36 @@ if (oneArc) {
   ok('归档文件可下载且为 xlsx', arcDl.status === 200 && arcDl.buf[0] === 0x50, `${arcDl.buf.length}B`)
 }
 
+// S7-03 归档 objectId / versionNo：按合同 id 精确归属、版本从 1 连续递增、失败请求不落归档
+const arcOf = async (oid) => {
+  const r = await api('GET', `/system/archives?module=contract&objectType=ctr_contract&objectId=${oid}&page=1&size=100`)
+  return (r.data?.list || []).slice().sort((a, b) => num(a.id) - num(b.id))
+}
+const arc1 = await arcOf(id1)
+ok('S7 归档 objectId=合同 id（id1）且 versionNo 从 1 连续递增 1~5',
+  arc1.length === 5 && arc1.every((a) => String(a.objectId) === String(id1))
+  && arc1.map((a) => num(a.versionNo)).join(',') === '1,2,3,4,5',
+  `count=${arc1.length} versions=${arc1.map((a) => a.versionNo).join(',')}`)
+ok('S7 id1 归档触发序列 create→relate×4 且文件名含合同号（失败/附件操作不额外归档）',
+  arc1.map((a) => a.triggerType).join(',') === 'create,relate,relate,relate,relate'
+  && arc1.every((a) => (a.fileName || '').startsWith('合同管理_') && String(a.fileName).includes(v1.contractNo)),
+  arc1.map((a) => a.triggerType).join(','))
+const arc4 = await arcOf(id4)
+ok('S7 id4 归档 create→terminate 版本 1,2（终止归档递增）',
+  arc4.length === 2 && arc4.every((a) => String(a.objectId) === String(id4))
+  && arc4.map((a) => `${a.triggerType}:${a.versionNo}`).join(',') === 'create:1,terminate:2',
+  arc4.map((a) => `${a.triggerType}:${a.versionNo}`).join(','))
+const arc7 = await arcOf(id7)
+ok('S7 id7 归档 create→update→relate→update 版本 1~4（互斥冲突请求不落归档）',
+  arc7.length === 4 && arc7.every((a) => String(a.objectId) === String(id7))
+  && arc7.map((a) => `${a.triggerType}:${a.versionNo}`).join(',') === 'create:1,update:2,relate:3,update:4',
+  arc7.map((a) => `${a.triggerType}:${a.versionNo}`).join(','))
+const arcExp = arcs.filter((a) => a.triggerType === 'export' && num(a.objectId) === 0)
+ok('S7 导出归档 objectId=0 且带 versionNo（不与单合同归档混号）',
+  arcExp.length >= 1 && arcExp.every((a) => num(a.objectId) === 0 && num(a.versionNo) >= 1)
+  && arcExp.every((a) => a.module === 'contract' && a.objectType === 'ctr_contract'),
+  arcExp.map((a) => `v${a.versionNo}`).join(','))
+
 // ---------- 概览一致性 ----------
 const dash = await api('GET', '/contract/dashboard')
 const testRows = (await api('GET', `/contract/contracts?page=1&size=100&keyword=${encodeURIComponent(TAG)}`)).data.list
@@ -771,6 +801,31 @@ const s6FdRo = new FormData()
 s6FdRo.append('file', new Blob([PNG], { type: 'image/png' }), 'ro.png')
 const s6RoUp = await apiAs('POST', `/contract/contracts/${s6RoCid}/file`, s6FdRo, s6RoToken)
 ok('S6 只读用户上传扫描件被拒 1006', s6RoUp.code === 1006, `${s6RoUp.code} ${s6RoUp.message || ''}`)
+
+// ---------- S7-03 扫描件预览分支（非直出类型 415 / Office 转 PDF 或 204） ----------
+const s7PvCr = await api('POST', '/contract/contracts', {
+  name: `${TAG} S7-预览分支合同-${stamp}`, partyB: '预览测试供应商', type: 'SERVICE',
+  effectiveStart: d(-1), effectiveEnd: d(30), amount: 300, payMethod: 'ONCE'
+})
+const s7PvCid = num(s7PvCr.data)
+if (s7PvCr.code === 0) createdIds.push(s7PvCid)
+const TIFF = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0, 0, 0, 0, 0, 0, 0])
+const s7TifFd = new FormData()
+s7TifFd.append('file', new Blob([TIFF]), '扫描件.tif')
+const s7UpTif = await api('POST', `/contract/contracts/${s7PvCid}/file`, s7TifFd)
+ok('S7 允许上传 tif 扫描件（扫描件白名单内）', s7PvCr.code === 0 && s7UpTif.code === 0,
+  `${s7PvCr.code}/${s7UpTif.code} ${s7UpTif.message || ''}`)
+const s7TifPrev = await raw('GET', `/contract/contracts/${s7PvCid}/file/preview`)
+ok('S7 非图片/PDF/Office 扩展名（tif）预览返回 415（前端提示人工查看）',
+  s7TifPrev.status === 415, `status=${s7TifPrev.status}`)
+const s7DocxFd = new FormData()
+s7DocxFd.append('file', new Blob([Buffer.from([0x50, 0x4B, 0x03, 0x04])]), '合同正文.docx')
+const s7UpDocx = await api('POST', `/contract/contracts/${s7PvCid}/file`, s7DocxFd)
+const s7OfficePrev = await raw('GET', `/contract/contracts/${s7PvCid}/file/preview`)
+ok('S7 Office 扫描件预览转 PDF（200 application/pdf）或转换不可用返回 204',
+  s7UpDocx.code === 0 && (s7OfficePrev.status === 204
+    || (s7OfficePrev.status === 200 && (s7OfficePrev.headers.get('content-type') || '').includes('application/pdf'))),
+  `up=${s7UpDocx.code} status=${s7OfficePrev.status} ct=${s7OfficePrev.headers.get('content-type')}`)
 
 // ---------- 删除（软删） ----------
 const del = await api('DELETE', `/contract/contracts/${id1}`)

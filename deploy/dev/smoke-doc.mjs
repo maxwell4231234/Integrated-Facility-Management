@@ -221,6 +221,21 @@ async function main() {
   const noName = await api('POST', '/doc/files', { name: '', category: 'GUIDE' })
   ok('名称为空被拒（1001）', noName.code === 1001, `${noName.code}`)
 
+  // S7-03 待发布态可编辑（同时产出 update 成功审计）
+  const cJ = await api('POST', '/doc/files', {
+    fileNo: `ZY-SMK-${stamp}-J`, name: `[SMK] 审计编辑J-${stamp}`, category: 'EMERGENCY'
+  })
+  const J = num(cJ.data)
+  if (cJ.code === 0) created.push(J)
+  const updJ = await api('PUT', `/doc/files/${J}`, {
+    fileNo: `ZY-SMK-${stamp}-J`, name: `[SMK] 审计编辑J-改-${stamp}`, category: 'EMERGENCY', applyPost: '值班员'
+  })
+  const detJ = await api('GET', `/doc/files/${J}`)
+  ok('S7 待发布（DRAFT）文件可编辑，名称/适用岗位更新生效',
+    cJ.code === 0 && updJ.code === 0 && detJ.data?.name === `[SMK] 审计编辑J-改-${stamp}`
+    && detJ.data?.applyPost === '值班员',
+    `${cJ.code}/${updJ.code} ${detJ.data?.name}`)
+
   // ---------------------------------------------------------------- 无版本时不能发布
   const pubNoVer = await api('POST', `/doc/files/${A}/publish`, {})
   ok('无版本时发布被拒（1001）', pubNoVer.code === 1001, `${pubNoVer.code} ${pubNoVer.message}`)
@@ -585,6 +600,68 @@ async function main() {
 
   const delB = await api('DELETE', `/doc/files/${B}`)
   ok('删除作废文件成功', delB.code === 0)
+
+  // ---------------------------------------------------------------- S7-03 审计（动作覆盖 / targetId / before·after 快照）
+  const auditRes = await api('GET', '/system/audit-logs?module=doc&page=1&size=1000')
+  const auditRows = auditRes.data?.list || []
+  ok('S7 审计查询可用（module=doc）', auditRes.code === 0 && auditRows.length > 0,
+    `total=${auditRes.data?.total}`)
+  const acts = new Set(auditRows.map((r) => r.action))
+  const needActs = ['create', 'update', 'delete', 'version_upload', 'publish', 'obsolete', 'export']
+  const missActs = needActs.filter((a) => !acts.has(a))
+  ok('S7 审计动作覆盖 新建/编辑/删除/版本上传/发布/作废/导出', missActs.length === 0,
+    `missing=${missActs.join(',')} have=${[...acts].sort().join(',')}`)
+
+  const aCreate = auditRows.find((r) => r.action === 'create' && r.targetType === 'doc_file' && num(r.targetId) === A)
+  ok('S7 新建审计 targetId=文件 id 且 after 含编号/状态/版本号',
+    !!aCreate && aCreate.afterJson.includes(NO_A) && /"status":"DRAFT"/.test(aCreate.afterJson)
+    && /"versionNo":0/.test(aCreate.afterJson), (aCreate?.afterJson || '').slice(0, 160))
+
+  const jUpdate = auditRows.find((r) => r.action === 'update' && num(r.targetId) === J)
+  ok('S7 编辑审计 targetId=文件 id，before 旧名称→after 新名称',
+    !!jUpdate && jUpdate.targetType === 'doc_file'
+    && (jUpdate.beforeJson || '').includes(`审计编辑J-${stamp}`)
+    && !(jUpdate.beforeJson || '').includes(`审计编辑J-改-${stamp}`)
+    && (jUpdate.afterJson || '').includes(`审计编辑J-改-${stamp}`),
+    `${(jUpdate?.beforeJson || '').slice(0, 90)} → ${(jUpdate?.afterJson || '').slice(0, 90)}`)
+
+  const v3Audit = auditRows.find((r) => r.action === 'version_upload' && num(r.targetId) === A
+    && /"versionNo":3/.test(r.afterJson || ''))
+  ok('S7 上传版本审计 targetType=doc_version、targetId=文件 id，before 旧版本号→after 含版本号/文件名/大小/编号',
+    !!v3Audit && v3Audit.targetType === 'doc_version'
+    && /"versionNo":2/.test(v3Audit.beforeJson || '')
+    && v3Audit.afterJson.includes(NO_A)
+    && v3Audit.afterJson.includes('"versionFileName":"巡检指导书-V3.pdf"')
+    && new RegExp(`"versionFileSize":${PDF.length}\\b`).test(v3Audit.afterJson),
+    `${v3Audit?.targetType}/${v3Audit?.targetId} ${(v3Audit?.afterJson || '').slice(0, 140)}`)
+
+  const pubAudit = auditRows.find((r) => r.action === 'publish' && num(r.targetId) === A
+    && /"status":"ACTIVE"/.test(r.afterJson || '') && /"publishDate":"2026-11-20"/.test(r.afterJson || ''))
+  ok('S7 发布审计 targetId=文件 id，before 待发布→after 已发布含发布/生效日期与版本号',
+    !!pubAudit && pubAudit.targetType === 'doc_file'
+    && /"status":"DRAFT"/.test(pubAudit.beforeJson || '')
+    && /"effectiveDate":"2026-11-20"/.test(pubAudit.afterJson || '')
+    && /"versionNo":3/.test(pubAudit.afterJson || ''),
+    (pubAudit?.afterJson || '').slice(0, 160))
+
+  const obAudit = auditRows.find((r) => r.action === 'obsolete' && num(r.targetId) === B)
+  ok('S7 作废审计 targetId=文件 id，before 待发布含编号/名称→after 已作废',
+    !!obAudit && (obAudit.beforeJson || '').includes(`作业文件回归B-${stamp}`)
+    && /"fileNo":"ZY-\d{4}-\d{3}"/.test(obAudit.beforeJson || '')
+    && /"status":"DRAFT"/.test(obAudit.beforeJson || '')
+    && /"status":"OBSOLETE"/.test(obAudit.afterJson || ''),
+    (obAudit?.afterJson || '').slice(0, 140))
+
+  const delAudit = auditRows.find((r) => r.action === 'delete' && num(r.targetId) === A)
+  ok('S7 删除审计 targetId=文件 id，before 快照保留编号与名称',
+    !!delAudit && delAudit.targetType === 'doc_file'
+    && (delAudit.beforeJson || '').includes(NO_A)
+    && (delAudit.beforeJson || '').includes('作业文件回归A'),
+    (delAudit?.beforeJson || '').slice(0, 140))
+
+  const expAudit = auditRows.find((r) => r.action === 'export')
+  ok('S7 导出审计存在（module=doc，action=export）', !!expAudit && expAudit.module === 'doc',
+    `${expAudit?.action}/${expAudit?.targetType}`)
 }
 
 function cleanup() {
