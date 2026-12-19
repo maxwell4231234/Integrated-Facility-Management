@@ -1,4 +1,4 @@
-// 工程施工模块接口回归脚本（约 85 项断言）
+// 工程施工模块接口回归脚本（约 163 项断言）
 //
 // 用法（Node 18+，无需安装依赖）：
 //   node deploy/dev/smoke-project.mjs
@@ -802,6 +802,40 @@ try {
   ok('删除后的编号仍不可复用（软删占位，1009）', reuse.code === 1009, `code=${reuse.code}`)
   const docGone = await api('GET', `/project/projects/${A}/docs`)
   ok('删除工程后其资料接口返回不存在', docGone.code === 1008, `code=${docGone.code}`)
+
+  // ------------------------------------------------------------ S7-02 审计 targetId 与快照
+  const auditList = (await api('GET', '/system/audit-logs?module=project&page=1&size=1000')).data?.list || []
+  const auditActs = new Set(auditList.map((x) => x.action))
+  const needActs = ['create', 'update', 'progress', 'progress_adjust', 'doc_upload', 'doc_delete', 'accept', 'export', 'delete']
+  const missActs = needActs.filter((x) => !auditActs.has(x))
+  ok('S7 审计动作覆盖工程创建/编辑/上报/调整/资料上传删除/验收/导出/删除',
+    missActs.length === 0, missActs.join(',') || '全部命中')
+  // 取一份「资料 id ≠ 工程 id」的归档，避免两个自增序列首值相同造成误判
+  const docTargets = [
+    { d: dScheme, fileName: '施工方案.docx' },
+    { d: dHidden, fileName: '隐蔽验收.png' },
+    { d: dDone, fileName: '竣工资料.docx' }
+  ]
+  const distinctDoc = docTargets.find((x) => num(x.d.data.id) !== A) || docTargets[0]
+  const did = num(distinctDoc.d.data.id)
+  const upAudit = auditList.find((x) => x.action === 'doc_upload'
+    && x.targetType === 'prj_archive' && num(x.targetId) === did)
+  const docIdInAfter = num((upAudit?.afterJson || '').match(/"docId":(\d+)/)?.[1])
+  ok('S7 资料上传审计 targetId=资料 id 而非工程 id，after 含 docId/category/fileName/fileSize',
+    !!upAudit && num(upAudit.targetId) === did && did !== A && docIdInAfter === did
+    && (upAudit.afterJson || '').includes(`"fileName":"${distinctDoc.fileName}"`)
+    && /"category":/.test(upAudit.afterJson || '')
+    && /"fileSize":/.test(upAudit.afterJson || '')
+    && new RegExp(`"projectId":${A}[,}]`).test(upAudit.afterJson || ''),
+    `target=${upAudit?.targetId} doc=${did} proj=${A} after=${(upAudit?.afterJson || '').slice(0, 140)}`)
+  const boqId = num(dBoq.data.id)
+  const delAudit = auditList.find((x) => x.action === 'doc_delete'
+    && x.targetType === 'prj_archive' && num(x.targetId) === boqId)
+  ok('S7 资料删除审计 targetId=资料 id 且 before/after 含文件名与删除标记',
+    !!delAudit && /工程量清单\.docx/.test(delAudit.beforeJson || '')
+    && /"deleted":true/.test(delAudit.afterJson || '')
+    && num((delAudit.afterJson || '').match(/"docId":(\d+)/)?.[1]) === boqId,
+    `target=${delAudit?.targetId} before=${(delAudit?.beforeJson || '')} after=${(delAudit?.afterJson || '')}`)
 } catch (err) {
   console.error('\n脚本异常：', err?.stack || err)
   ok('脚本运行未抛异常', false, String(err?.message || err))
