@@ -92,6 +92,15 @@ public class ProjectController {
         return R.ok();
     }
 
+    /** 验收：已完工 → 已验收（终态）。单独出口，前端无需回传整张表单 */
+    @PostMapping("/{id}/accept")
+    @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "write")
+    @AuditLog(module = PrjConstants.MODULE, action = "accept", target = "prj_project")
+    public R<Void> accept(@PathVariable Long id) {
+        projectService.accept(id);
+        return R.ok();
+    }
+
     @DeleteMapping("/{id}")
     @RequireManagePassword
     @RequirePermission(module = PrjConstants.SUB_PROJECTS, action = "delete")

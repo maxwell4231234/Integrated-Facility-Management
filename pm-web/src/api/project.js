@@ -8,6 +8,8 @@ export const get = (id) => request.get(`/project/projects/${id}`)
 export const create = (data) => request.post('/project/projects', data)
 export const update = (id, data) => request.put(`/project/projects/${id}`, data)
 export const remove = (id) => request.delete(`/project/projects/${id}`)
+/** 验收：已完工 → 已验收（终态），无需回传整张表单 */
+export const accept = (id) => request.post(`/project/projects/${id}/accept`)
 
 export const exportLedger = (params) => download('/project/projects/export', params, '工程台账.xlsx')
 

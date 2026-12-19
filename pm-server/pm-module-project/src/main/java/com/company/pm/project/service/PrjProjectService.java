@@ -27,6 +27,7 @@ import com.company.pm.project.dto.request.ProjectSaveRequest;
 import com.company.pm.project.dto.vo.DashboardVo;
 import com.company.pm.project.dto.vo.DocVo;
 import com.company.pm.project.dto.vo.ProgressVo;
+import com.company.pm.project.dto.vo.ProjectDashStat;
 import com.company.pm.project.dto.vo.ProjectVo;
 import com.company.pm.project.entity.PrjArchive;
 import com.company.pm.project.entity.PrjProgress;
@@ -178,6 +179,9 @@ public class PrjProjectService {
         validate(req);
         PrjProject p = new PrjProject();
         apply(p, req);
+        if (p.getAmount() == null) {
+            p.setAmount(BigDecimal.ZERO);
+        }
         p.setProjectNo(no);
         int progress = req.getProgress() == null ? 0 : req.getProgress();
         // 进度已 100% 时不能还停在施工前状态（规划/招标/准备）；施工中则自动落「已完工」
@@ -231,7 +235,12 @@ public class PrjProjectService {
             }
             assertTransition(p.getStatus(), wanted, "manual");
         }
+        // 金额也走脱敏：无金额权限的用户拿到的 amount 为 null，PUT 未传 amount 时保留原值而非清零
+        BigDecimal oldAmount = p.getAmount();
         apply(p, req);
+        if (req.getAmount() == null) {
+            p.setAmount(oldAmount == null ? BigDecimal.ZERO : oldAmount);
+        }
         p.setProjectNo(no);
         if (StringUtils.hasText(wanted)) {
             // 手工标记已完工 / 已验收：进度必须同步到 100%，否则台账会出现「已验收 20%」的矛盾数据
@@ -269,6 +278,35 @@ public class PrjProjectService {
         p.setLastReportDate(date);
     }
 
+    /**
+     * 验收：已完工（DONE）→ 已验收（ACCEPTED）。
+     * 独立入口避免让前端为了改一个状态回传整张表单（无金额权限的用户拿不到明文 amount，回传会丢金额）。
+     * 验收后为终态：状态与进度都不能再回退。
+     */
+    @Transactional
+    public void accept(Long id) {
+        PrjProject p = getEntity(id);
+        AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(p)).get(0), 4000));
+        AuditContext.setTargetId(id);
+        if (PrjConstants.STATUS_ACCEPTED.equals(p.getStatus())) {
+            throw BizException.param("工程已验收，无需重复验收");
+        }
+        if (!PrjConstants.STATUS_DONE.equals(p.getStatus())) {
+            throw BizException.param("只有已完工的工程才能验收，当前状态为「"
+                    + PrjConstants.statusLabel(p.getStatus()) + "」");
+        }
+        assertTransition(p.getStatus(), PrjConstants.STATUS_ACCEPTED, "manual");
+        if (p.getProgress() == null || p.getProgress() < 100) {
+            closeByHand(p, id, PrjConstants.STATUS_ACCEPTED);
+        }
+        p.setStatus(PrjConstants.STATUS_ACCEPTED);
+        if (p.getActualEndDate() == null) {
+            p.setActualEndDate(LocalDate.now());
+        }
+        RowGuard.updated(projectMapper.updateById(p), "工程已被他人修改，请刷新后重试");
+        archiveQuietly(id, "accept");
+    }
+
     @Transactional
     public void delete(Long id) {
         PrjProject p = getEntity(id);
@@ -289,6 +327,7 @@ public class PrjProjectService {
     @Transactional
     public Map<String, Object> reportProgress(Long id, ProgressReportRequest req) {
         PrjProject p = getEntity(id);
+        validateReportDate(req.getReportDate(), p.getStartDate(), "上报日期");
         int cur = p.getProgress() == null ? 0 : p.getProgress();
         int next = req.getProgress();
         if (next < cur) {
@@ -340,6 +379,7 @@ public class PrjProjectService {
         AuditContext.setTargetId(id);
 
         LocalDate date = req.getReportDate() == null ? LocalDate.now() : req.getReportDate();
+        validateReportDate(date, p.getStartDate(), "调整日期");
         PrjProgress r = new PrjProgress();
         r.setProjectId(id);
         r.setReportDate(date);
@@ -427,6 +467,20 @@ public class PrjProjectService {
         }
         if (p.getStartDate() == null && progress > 0) {
             p.setStartDate(reportDate);
+        }
+    }
+
+    /**
+     * 上报/调整日期校验（S6-03）：不允许未来日期，也不允许早于开工日（未填开工日不限制）。
+     * 补录历史进度允许（只限制上限今天），同一天补录旧日期不改变 lastReportDate 的最大值口径。
+     */
+    private void validateReportDate(LocalDate date, LocalDate startDate, String label) {
+        LocalDate today = LocalDate.now();
+        if (date.isAfter(today)) {
+            throw BizException.param(label + "不能晚于今天（" + today.format(DAY) + "）");
+        }
+        if (startDate != null && date.isBefore(startDate)) {
+            throw BizException.param(label + "不能早于开工日期（" + startDate.format(DAY) + "）");
         }
     }
 
@@ -599,78 +653,64 @@ public class PrjProjectService {
 
     // ---------------------------------------------------------------- 概览
 
+    /**
+     * 概览（S6-03）：全部走 SQL 聚合，SQL 次数固定（统计 1 + 资料缺口 1 + 类型分组 1 +
+     * 逾期/停滞清单各 1 + 清单批量补资料类别/上报次数各 2），不随工程数量增长。
+     * 口径：total 含全部状态；open = 非 DONE/ACCEPTED；avgProgress 只算未结项工程；
+     * overdueList / staleList 各 Top20，其余字段口径与 PrjConstants 一致。
+     */
     public DashboardVo dashboard() {
         LocalDate today = LocalDate.now();
-        List<PrjProject> all = projectMapper.selectList(new LambdaQueryWrapper<>());
-        DashboardVo vo = new DashboardVo();
-        vo.setTotal(all.size());
-
-        long planning = 0, bidding = 0, preparing = 0, doing = 0, done = 0, accepted = 0,
-                overdue = 0, stale = 0, docGap = 0;
-        int progressSum = 0, openCount = 0;
-        BigDecimal amountTotal = BigDecimal.ZERO, amountOpen = BigDecimal.ZERO;
-        Map<String, DashboardVo.TypeStat> typeMap = new LinkedHashMap<>();
-        Map<Long, Set<String>> catMap = docCategoriesOf(all.stream().map(PrjProject::getId).collect(Collectors.toList()));
-
-        for (PrjProject p : all) {
-            BigDecimal amt = p.getAmount() == null ? BigDecimal.ZERO : p.getAmount();
-            amountTotal = amountTotal.add(amt);
-            switch (p.getStatus() == null ? "" : p.getStatus()) {
-                case PrjConstants.STATUS_PLANNING -> planning++;
-                case PrjConstants.STATUS_BIDDING -> bidding++;
-                case PrjConstants.STATUS_PREPARING -> preparing++;
-                case PrjConstants.STATUS_DONE -> done++;
-                case PrjConstants.STATUS_ACCEPTED -> accepted++;
-                default -> doing++;
-            }
-            boolean isDone = PrjConstants.isClosed(p.getStatus());
-            if (!isDone) {
-                openCount++;
-                progressSum += p.getProgress() == null ? 0 : p.getProgress();
-                amountOpen = amountOpen.add(amt);
-                if (PrjConstants.overdue(p.getStatus(), p.getPlanEndDate(), today)) {
-                    overdue++;
-                }
-                if (PrjConstants.stale(p.getStatus(), p.getLastReportDate(), p.getStartDate(),
-                        p.getCreatedAt() == null ? null : p.getCreatedAt().toLocalDate(), today)) {
-                    stale++;
-                }
-            }
-            // 资料完整性对所有工程都算（已完工的缺竣工资料同样是缺口），口径与列表「资料不全」筛选一致
-            Set<String> present = catMap.getOrDefault(p.getId(), Set.of());
-            if (PrjConstants.REQUIRED_CATEGORIES.stream().anyMatch(c -> !present.contains(c))) {
-                docGap++;
-            }
-            DashboardVo.TypeStat ts = typeMap.computeIfAbsent(p.getType() == null ? "" : p.getType(),
-                    k -> new DashboardVo.TypeStat(k, PrjConstants.typeLabel(k), 0, BigDecimal.ZERO));
-            ts.setCount(ts.getCount() + 1);
-            ts.setAmount(ts.getAmount().add(amt));
+        LocalDate staleBefore = today.minusDays(PrjConstants.STALE_DAYS);
+        ProjectDashStat s = projectMapper.selectDashStat(today, staleBefore);
+        if (s == null) {
+            s = new ProjectDashStat();
         }
 
-        vo.setPlanning(planning);
-        vo.setBidding(bidding);
-        vo.setPreparing(preparing);
-        vo.setDoing(doing);
-        vo.setDone(done);
-        vo.setAccepted(accepted);
-        vo.setOverdue(overdue);
-        vo.setStale(stale);
-        vo.setDocGap(docGap);
-        vo.setAmountTotal(amountTotal);
-        vo.setAmountOpen(amountOpen);
-        vo.setAvgProgress(openCount == 0 ? 0 : Math.round((float) progressSum / openCount));
-        vo.setByType(new ArrayList<>(typeMap.values()));
+        DashboardVo vo = new DashboardVo();
+        vo.setTotal(nvl(s.getTotal()));
+        vo.setPlanning(nvl(s.getPlanning()));
+        vo.setBidding(nvl(s.getBidding()));
+        vo.setPreparing(nvl(s.getPreparing()));
+        vo.setDoing(nvl(s.getDoing()));
+        vo.setDone(nvl(s.getDone()));
+        vo.setAccepted(nvl(s.getAccepted()));
+        vo.setOverdue(nvl(s.getOverdue()));
+        vo.setStale(nvl(s.getStale()));
+        vo.setDocGap(projectMapper.countDocGap(PrjConstants.REQUIRED_CATEGORIES,
+                PrjConstants.REQUIRED_CATEGORIES.size()));
+        vo.setAmountTotal(s.getAmountTotal() == null ? BigDecimal.ZERO : s.getAmountTotal());
+        vo.setAmountOpen(s.getAmountOpen() == null ? BigDecimal.ZERO : s.getAmountOpen());
 
-        List<ProjectVo> vos = toVos(all, catMap);
-        vo.setOverdueList(vos.stream()
-                .filter(v -> Boolean.TRUE.equals(v.getOverdue()))
-                .sorted(Comparator.comparing(ProjectVo::getOverdueDays).reversed())
-                .limit(20).collect(Collectors.toList()));
-        vo.setStaleList(vos.stream()
-                .filter(v -> Boolean.TRUE.equals(v.getStale()))
-                .sorted(Comparator.comparing(v -> v.getDaysSinceReport() == null ? Integer.MAX_VALUE : -v.getDaysSinceReport()))
-                .limit(20).collect(Collectors.toList()));
+        long openCount = nvl(s.getOpenCount());
+        long progressSum = nvl(s.getProgressSum());
+        vo.setAvgProgress(openCount == 0 ? 0 : Math.round((float) progressSum / openCount));
+
+        List<DashboardVo.TypeStat> types = new ArrayList<>(projectMapper.selectTypeStats());
+        for (DashboardVo.TypeStat ts : types) {
+            String code = ts.getType() == null ? "" : ts.getType();
+            ts.setType(code);
+            ts.setTypeLabel(PrjConstants.typeLabel(code));
+            if (ts.getAmount() == null) {
+                ts.setAmount(BigDecimal.ZERO);
+            }
+        }
+        // 固定按 PrjConstants.TYPES 的顺序展示，未知类型排最后
+        List<String> order = new ArrayList<>(PrjConstants.TYPES.keySet());
+        types.sort(Comparator.comparingInt((DashboardVo.TypeStat ts) -> {
+            int idx = order.indexOf(ts.getType());
+            return idx < 0 ? Integer.MAX_VALUE : idx;
+        }).thenComparing(DashboardVo.TypeStat::getType));
+        vo.setByType(types);
+
+        // 清单单独 limit 查询，只对 Top20 做 VO 转换（批量补资料类别/上报次数，仍为固定 SQL）
+        vo.setOverdueList(toVos(projectMapper.selectOverdueTop(today)));
+        vo.setStaleList(toVos(projectMapper.selectStaleTop(staleBefore)));
         return vo;
+    }
+
+    private static long nvl(Long v) {
+        return v == null ? 0L : v;
     }
 
     // ---------------------------------------------------------------- 导出 / 归档
@@ -798,7 +838,9 @@ public class PrjProjectService {
         p.setContractor(req.getContractor());
         p.setOwner(req.getOwner());
         p.setOwnerPhone(req.getOwnerPhone());
-        p.setAmount(req.getAmount() == null ? BigDecimal.ZERO : req.getAmount());
+        if (req.getAmount() != null) {
+            p.setAmount(req.getAmount());
+        }
         p.setStartDate(req.getStartDate());
         p.setPlanEndDate(req.getPlanEndDate());
         p.setRemark(req.getRemark());

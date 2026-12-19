@@ -38,7 +38,10 @@ public class DashboardVo {
     @Masked(module = "project", type = MaskType.AMOUNT)
     private BigDecimal amountOpen = BigDecimal.ZERO;
 
-    /** 平均进度（未完工项目口径），0-100 整数 */
+    /**
+     * 平均进度：未完工口径（status 非 DONE/ACCEPTED，含规划/招标/准备/施工中），
+     * 四舍五入取整；无未完工工程时为 0。与 amountOpen 同为「未结项」口径。
+     */
     private int avgProgress;
 
     /** 按类型统计 */
@@ -55,6 +58,10 @@ public class DashboardVo {
         private long count;
         @Masked(module = "project", type = MaskType.AMOUNT)
         private BigDecimal amount = BigDecimal.ZERO;
+
+        /** MyBatis 聚合查询（selectTypeStats）实例化用 */
+        public TypeStat() {
+        }
 
         public TypeStat(String type, String typeLabel, long count, BigDecimal amount) {
             this.type = type;

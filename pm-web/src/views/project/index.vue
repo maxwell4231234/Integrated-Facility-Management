@@ -6,7 +6,7 @@
         <span class="sub">工程台账 → 进度上报与版本归档 → 施工资料完整性 → 逾期提醒</span>
       </div>
       <div class="head-right">
-        <el-button :icon="Download" @click="onExport">导出</el-button>
+        <el-button v-if="canExport" :icon="Download" @click="onExport">导出</el-button>
         <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm()">新增工程</el-button>
       </div>
     </div>
@@ -21,7 +21,7 @@
       <div class="stat-card ok">
         <div class="stat-label">施工中</div>
         <div class="stat-value">{{ dash.doing }}<span class="unit">个</span></div>
-        <div class="stat-foot">在建金额 {{ moneyOr(dash.amountOpen) }} · 平均进度 {{ dash.avgProgress }}%</div>
+        <div class="stat-foot">在建金额 {{ moneyOr(dash.amountOpen) }} · 未完工平均进度 {{ dash.avgProgress }}%</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">已完工 / 已验收</div>
@@ -120,11 +120,17 @@
                class="sub-line" :class="{ orange: row.stale }">{{ row.daysSinceReport }} 天前</div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="252" fixed="right">
         <template #default="{ row }">
           <el-button v-if="canWrite" link type="primary" @click="openForm(row)">编辑</el-button>
           <el-button v-if="canWrite && !isClosedStatus(row.status)" link type="success"
                      @click="openProgress(row)">上报</el-button>
+          <el-button v-if="canWrite && row.status === 'DONE'" link type="success"
+                     @click="onAccept(row)">验收</el-button>
+          <el-button v-if="canWrite && isClosedStatus(row.status)" link type="warning"
+                     :disabled="row.status === 'ACCEPTED'"
+                     :title="row.status === 'ACCEPTED' ? '已验收为终态，不能回退进度' : '进度回退 / 修正（需管理密码）'"
+                     @click="openAdjust(row)">回退</el-button>
           <el-button link type="primary" @click="openHistory(row)">进度</el-button>
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button v-if="canDelete" link type="danger" @click="onDelete(row)">删除</el-button>
@@ -169,6 +175,7 @@
           </el-form-item>
           <el-form-item label="工程金额" prop="amount">
             <el-input-number v-model="form.amount" :min="0" :precision="2" :step="1000"
+                             :disabled="!canAmount" :placeholder="canAmount ? '' : '无金额权限，保持不变'"
                              controls-position="right" style="width: 100%" />
           </el-form-item>
         </div>
@@ -196,7 +203,8 @@
           提示：新建后进度为 0%，到「上报」里登记第一次进度；进度到 100% 自动结项并写实际完工日。
         </div>
         <div v-else-if="isClosedStatus(form.status)" class="tip-line">
-          已完工 / 已验收：保存后进度自动置为 100%；已完工可再升为「已验收」，已验收为终态不可降；如需退回施工请到「进度」做进度回退（需管理密码）。
+          已完工 / 已验收：保存后进度自动置为 100%；已完工可再升为「已验收」（列表也有「验收」快捷按钮），已验收为终态不可降；
+          已完工如需退回施工请用列表「回退」（需管理密码）。
         </div>
       </el-form>
       <template #footer>
@@ -243,7 +251,7 @@
       <el-alert type="info" :closable="false" show-icon
                 title="提交后会更新项目当前进度、最近上报日期，并生成一次版本归档（可在系统「版本归档」里回看）。" />
       <template #footer>
-        <el-button @click="adjustVisible = true">进度回退</el-button>
+        <el-button @click="openAdjust(cur)">进度回退</el-button>
         <el-button @click="progressVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="onReport">提交</el-button>
       </template>
@@ -254,6 +262,10 @@
       <el-alert type="warning" :closable="false" show-icon
                 title="回退会留痕（记 rollback 标记与原因），且需要管理密码。回退到 100% 以下时，已完工工程会退回「施工中」并清空实际完工日。" />
       <el-form label-width="86px" class="form" style="margin-top: 12px">
+        <el-form-item label="调整日期" required>
+          <el-date-picker v-model="adjustForm.reportDate" type="date" value-format="YYYY-MM-DD"
+                          style="width: 100%" />
+        </el-form-item>
         <el-form-item label="调整后进度" required>
           <el-input-number v-model="adjustForm.progress" :min="0" :max="100" :step="5"
                            controls-position="right" style="width: 100%" />
@@ -410,6 +422,8 @@ import { useUserStore } from '@/store/user'
 const userStore = useUserStore()
 const canWrite = computed(() => userStore.hasPerm('project', 'write'))
 const canDelete = computed(() => userStore.hasPerm('project', 'delete'))
+// 后端导出注解用 project.projects:export；hasPerm('project','export') 会反向聚合所有 project.* 的 export
+const canExport = computed(() => userStore.hasPerm('project.projects', 'export') || userStore.hasPerm('project', 'export'))
 // 金额无权限时后端返回 null，这里渲染 ***；电话由后端直接返回掩码，前端不用管
 const canAmount = computed(() => userStore.hasPerm('project', 'amount'))
 const moneyOr = (v) => (canAmount.value ? `¥${money(v)}` : '***')
@@ -542,6 +556,16 @@ function onReset() {
   load()
 }
 
+/** 确认框取消不抛未捕获 rejection：返回 true/false 由调用方决定 */
+async function confirmAction(message, title) {
+  try {
+    await ElMessageBox.confirm(message, title, { type: 'warning' })
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
 async function onExport() {
   const params = { ...query }
   if (planRange.value && planRange.value.length === 2) {
@@ -550,7 +574,9 @@ async function onExport() {
   }
   delete params.page
   delete params.size
-  await api.exportLedger(params)
+  try {
+    await api.exportLedger(params)
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 新增 / 编辑
@@ -586,7 +612,9 @@ function openForm(row) {
     Object.assign(form, {
       id: row.id, projectNo: row.projectNo, name: row.name, type: row.type,
       contractor: row.contractor, owner: row.owner, ownerPhone: row.ownerPhone,
-      amount: Number(row.amount || 0), startDate: row.startDate, planEndDate: row.planEndDate,
+      // 无金额权限时后端返回 null，保持 null 不参与保存，避免把金额清零
+      amount: canAmount.value && row.amount != null ? Number(row.amount) : null,
+      startDate: row.startDate, planEndDate: row.planEndDate,
       status: row.status, remark: row.remark
     })
     editStatus.value = row.status || ''
@@ -599,25 +627,41 @@ async function onSave() {
   if (!ok) return
   saving.value = true
   try {
-    const body = { ...form, amount: Number(form.amount || 0) }
+    const body = { ...form }
+    if (canAmount.value) body.amount = Number(form.amount || 0)
+    else delete body.amount
     if (!body.projectNo) delete body.projectNo
     if (form.id) await api.update(form.id, body)
     else await api.create(body)
     ElMessage.success('已保存')
     formVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
 }
 
+async function onAccept(row) {
+  if (!(await confirmAction(
+    `确认将工程「${row.name}」标记为已验收？已验收为终态，之后不能再改状态或回退进度。`,
+    '验收确认'))) return
+  try {
+    await api.accept(row.id)
+    ElMessage.success('已标记为已验收')
+    await Promise.all([load(), loadDash()])
+  } catch (e) { /* 请求拦截器已提示 */ }
+}
+
 async function onDelete(row) {
-  await ElMessageBox.confirm(
-    `确定删除工程「${row.name}」？进度记录与施工资料会一并删除，且不可恢复。`,
-    '删除确认', { type: 'warning' })
-  await api.remove(row.id)
-  ElMessage.success('已删除')
-  await Promise.all([load(), loadDash()])
+  if (!(await confirmAction(
+    `确定删除工程「${row.name}」？进度记录与施工资料会一并删除，且不可恢复。`, '删除确认'))) return
+  try {
+    await api.remove(row.id)
+    ElMessage.success('已删除')
+    await Promise.all([load(), loadDash()])
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 进度
@@ -631,6 +675,23 @@ function todayStr() {
   const d = new Date()
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** 上报 / 调整日期校验：不晚于今天、不早于开工日（与后端 validateReportDate 一致） */
+function checkReportDate(date, row, label = '上报日期') {
+  if (!date) {
+    ElMessage.warning(`请选择${label}`)
+    return false
+  }
+  if (date > todayStr()) {
+    ElMessage.warning(`${label}不能晚于今天（${todayStr()}）`)
+    return false
+  }
+  if (row?.startDate && date < row.startDate) {
+    ElMessage.warning(`${label}不能早于开工日期（${row.startDate}）`)
+    return false
+  }
+  return true
 }
 
 async function openProgress(row) {
@@ -647,12 +708,14 @@ async function openProgress(row) {
 async function onPhotoPick(e) {
   const files = Array.from(e.target.files || [])
   e.target.value = ''
-  for (const f of files) {
-    const ret = await api.uploadPhoto(cur.value.id, f)
-    const path = ret.path
-    progressForm.photoPaths.push(path)
-    photoSrc[path] = await api.photoUrl(cur.value.id, path)
-  }
+  try {
+    for (const f of files) {
+      const ret = await api.uploadPhoto(cur.value.id, f)
+      const path = ret.path
+      progressForm.photoPaths.push(path)
+      photoSrc[path] = await api.photoUrl(cur.value.id, path)
+    }
+  } catch (err) { /* 请求拦截器已提示 */ }
 }
 
 function removePhoto(i) {
@@ -663,7 +726,7 @@ function removePhoto(i) {
 }
 
 async function onReport() {
-  if (!progressForm.reportDate) return ElMessage.warning('请选择上报日期')
+  if (!checkReportDate(progressForm.reportDate, cur.value, '上报日期')) return
   saving.value = true
   try {
     const ret = await api.reportProgress(cur.value.id, {
@@ -675,25 +738,44 @@ async function onReport() {
     ElMessage.success(ret.message + (ret.archived ? `（已归档 v${ret.versionNo}）` : ''))
     progressVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
 }
 
 const adjustVisible = ref(false)
-const adjustForm = reactive({ progress: 0, reason: '' })
+const adjustForm = reactive({ progress: 0, reason: '', reportDate: '' })
+
+/** 打开进度回退弹窗：列表终态行（已完工）与上报弹窗的「进度回退」共用 */
+function openAdjust(row) {
+  if (!row) return
+  cur.value = row
+  Object.assign(adjustForm, {
+    progress: Number(row.progress || 0),
+    reason: '',
+    reportDate: todayStr()
+  })
+  adjustVisible.value = true
+}
 
 async function onAdjust() {
+  if (!checkReportDate(adjustForm.reportDate, cur.value, '调整日期')) return
   if (!adjustForm.reason.trim()) return ElMessage.warning('请填写回退原因')
   saving.value = true
   try {
     const ret = await api.adjustProgress(cur.value.id, {
-      progress: adjustForm.progress, reason: adjustForm.reason
+      progress: adjustForm.progress,
+      reason: adjustForm.reason,
+      reportDate: adjustForm.reportDate
     })
     ElMessage.success(ret.message)
     adjustVisible.value = false
     progressVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
@@ -706,18 +788,20 @@ const history = ref([])
 
 async function openHistory(row) {
   cur.value = row
-  history.value = await api.progressList(row.id)
-  // 预先取照片 blob
-  for (const h of history.value) {
-    for (const p of h.photos || []) {
-      if (!photoSrc[p]) {
-        try {
-          photoSrc[p] = await api.photoUrl(row.id, p)
-        } catch (e) { /* 文件可能已被清理 */ }
+  try {
+    history.value = await api.progressList(row.id)
+    // 预先取照片 blob
+    for (const h of history.value) {
+      for (const p of h.photos || []) {
+        if (!photoSrc[p]) {
+          try {
+            photoSrc[p] = await api.photoUrl(row.id, p)
+          } catch (e) { /* 文件可能已被清理 */ }
+        }
       }
     }
-  }
-  historyVisible.value = true
+    historyVisible.value = true
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 施工资料
@@ -737,8 +821,10 @@ const boqDocs = computed(() => docsOf(BOQ))
 
 async function openDocs(row) {
   cur.value = row
-  await refreshDocs()
-  docVisible.value = true
+  try {
+    await refreshDocs()
+    docVisible.value = true
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 async function refreshDocs() {
@@ -774,16 +860,20 @@ async function onDocPick(e, category) {
   const file = (e.target.files || [])[0]
   e.target.value = ''
   if (!file) return
-  await api.uploadDoc(cur.value.id, { category, file })
-  ElMessage.success('已上传')
-  await Promise.all([refreshDocs(), load(), loadDash()])
+  try {
+    await api.uploadDoc(cur.value.id, { category, file })
+    ElMessage.success('已上传')
+    await Promise.all([refreshDocs(), load(), loadDash()])
+  } catch (err) { /* 请求拦截器已提示 */ }
 }
 
 async function onDeleteDoc(d) {
-  await ElMessageBox.confirm(`确定删除「${d.fileName}」？`, '删除资料', { type: 'warning' })
-  await api.removeDoc(cur.value.id, d.id)
-  ElMessage.success('已删除')
-  await Promise.all([refreshDocs(), load(), loadDash()])
+  if (!(await confirmAction(`确定删除「${d.fileName}」？`, '删除资料'))) return
+  try {
+    await api.removeDoc(cur.value.id, d.id)
+    ElMessage.success('已删除')
+    await Promise.all([refreshDocs(), load(), loadDash()])
+  } catch (err) { /* 请求拦截器已提示 */ }
 }
 
 async function previewDoc(d) {
@@ -793,19 +883,23 @@ async function previewDoc(d) {
     ElMessage.warning('该格式暂不支持在线预览，请下载查看')
     return
   }
-  previewTitle.value = d.fileName
-  previewKind.value = isImg ? 'image' : 'pdf'
-  previewUrl.value = await api.docBlobUrl(cur.value.id, d.id, true)
-  previewVisible.value = true
+  try {
+    previewTitle.value = d.fileName
+    previewKind.value = isImg ? 'image' : 'pdf'
+    previewUrl.value = await api.docBlobUrl(cur.value.id, d.id, true)
+    previewVisible.value = true
+  } catch (err) { /* 请求拦截器已提示 */ }
 }
 
 async function downloadDoc(d) {
-  const url = await api.docBlobUrl(cur.value.id, d.id, false)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = d.fileName
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 3000)
+  try {
+    const url = await api.docBlobUrl(cur.value.id, d.id, false)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = d.fileName
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 3000)
+  } catch (err) { /* 请求拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 详情 / 预览

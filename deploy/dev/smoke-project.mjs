@@ -668,6 +668,114 @@ try {
   ok('已完工但缺资料也计入资料不全',
     Number(dash2.docGap) >= 1)
 
+  // ------------------------------------------------------------ S6-03 日期校验 / 验收入口 / 看板聚合
+  await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+  const futRep = await api('POST', `/project/projects/${C}/progress`, {
+    reportDate: d(1), progress: num(gC.progress), note: '[SMK] 未来日期上报'
+  })
+  ok('S6 未来日期上报被拒（1001）',
+    futRep.code === 1001 && /不能晚于今天/.test(futRep.message || ''), `${futRep.code} ${futRep.message}`)
+  const earlyRep = await api('POST', `/project/projects/${C}/progress`, {
+    reportDate: d(-6), progress: num(gC.progress), note: '[SMK] 早于开工日上报'
+  })
+  ok('S6 早于开工日上报被拒（1001）',
+    earlyRep.code === 1001 && /开工日期/.test(earlyRep.message || ''), `${earlyRep.code} ${earlyRep.message}`)
+  const futAdj = await api('POST', `/project/projects/${C}/progress/adjust`, {
+    progress: num(gC.progress), reason: '[SMK] 未来调整', reportDate: d(1)
+  })
+  ok('S6 未来日期调整被拒（1001）',
+    futAdj.code === 1001 && /调整日期/.test(futAdj.message || ''), `${futAdj.code} ${futAdj.message}`)
+  const earlyAdj = await api('POST', `/project/projects/${C}/progress/adjust`, {
+    progress: num(gC.progress), reason: '[SMK] 早于开工日调整', reportDate: d(-6)
+  })
+  ok('S6 早于开工日调整被拒（1001）',
+    earlyAdj.code === 1001 && /开工日期/.test(earlyAdj.message || ''), `${earlyAdj.code} ${earlyAdj.message}`)
+  const cNowAfterDate = (await api('GET', `/project/projects/${C}`)).data || {}
+  ok('S6 非法日期上报/调整不改变工程数据',
+    num(cNowAfterDate.progress) === num(gC.progress), `${cNowAfterDate.progress}`)
+
+  // 验收入口：只有 DONE 可验收；ACCEPTED 不可重复验收；非 DONE 拒绝
+  const dashPre = (await api('GET', '/project/dashboard')).data || {}
+  const cAccept = await api('POST', `/project/projects/${C}/accept`)
+  ok('S6 未完工工程验收被拒（1001）',
+    cAccept.code === 1001 && /只有已完工/.test(cAccept.message || ''), `${cAccept.code} ${cAccept.message}`)
+  const dCreate = await api('POST', '/project/projects', {
+    name: NAME_C + 'S6验收', type: 'REPAIR', contractor: '回归测试施工单位',
+    owner: '测试负责人', amount: 1234.5, startDate: d(-10), planEndDate: d(40), status: 'DOING'
+  })
+  const dId = dCreate.code === 0 ? num(dCreate.data) : 0
+  if (dId) created.push(dId)
+  ok('S6 验收用工程创建成功', dId > 0, `code=${dCreate.code} ${dCreate.message || ''}`)
+  const dashCreate = (await api('GET', '/project/dashboard')).data || {}
+  ok('S6 看板聚合：新增未完工工程 total/doing/amountOpen 同步 +1 与 +金额',
+    num(dashCreate.total) === num(dashPre.total) + 1
+    && num(dashCreate.doing) === num(dashPre.doing) + 1
+    && Math.abs(num(dashCreate.amountTotal) - num(dashPre.amountTotal) - 1234.5) < 0.01
+    && Math.abs(num(dashCreate.amountOpen) - num(dashPre.amountOpen) - 1234.5) < 0.01,
+    `total ${dashPre.total}→${dashCreate.total} doing ${dashPre.doing}→${dashCreate.doing} openAmt ${dashPre.amountOpen}→${dashCreate.amountOpen}`)
+  const d100 = await api('POST', `/project/projects/${dId}/progress`, {
+    reportDate: d(0), progress: 100, note: '[SMK] S6 验收 100%'
+  })
+  ok('S6 验收用工程上报 100% 进入已完工', d100.code === 0 && d100.data?.status === 'DONE',
+    `${d100.code}/${d100.data?.status}`)
+  const dashDone = (await api('GET', '/project/dashboard')).data || {}
+  ok('S6 看板聚合：结项后 done +1、amountOpen 回到结项前、金额仍计入总额',
+    num(dashDone.done) === num(dashPre.done) + 1
+    && Math.abs(num(dashDone.amountOpen) - num(dashPre.amountOpen)) < 0.01
+    && Math.abs(num(dashDone.amountTotal) - num(dashPre.amountTotal) - 1234.5) < 0.01,
+    `done ${dashPre.done}→${dashDone.done} openAmt ${dashPre.amountOpen}→${dashDone.amountOpen}`)
+  const dAcc = await api('POST', `/project/projects/${dId}/accept`)
+  ok('S6 DONE→ACCEPTED 验收接口成功', dAcc.code === 0, `${dAcc.code} ${dAcc.message || ''}`)
+  const dVo = (await api('GET', `/project/projects/${dId}`)).data || {}
+  ok('S6 验收后状态 ACCEPTED、进度 100%、实际完工日有值',
+    dVo.status === 'ACCEPTED' && num(dVo.progress) === 100 && !!dVo.actualEndDate,
+    `${dVo.status} ${dVo.progress}% ${dVo.actualEndDate}`)
+  const dAccAgain = await api('POST', `/project/projects/${dId}/accept`)
+  ok('S6 已验收工程重复验收被拒（1001）', dAccAgain.code === 1001, `${dAccAgain.code} ${dAccAgain.message}`)
+  const dashAcc = (await api('GET', '/project/dashboard')).data || {}
+  ok('S6 看板聚合：验收后 accepted +1、done 回到结项前',
+    num(dashAcc.accepted) === num(dashPre.accepted) + 1 && num(dashAcc.done) === num(dashPre.done),
+    `accepted ${dashPre.accepted}→${dashAcc.accepted} done ${dashPre.done}→${dashAcc.done}`)
+  const dArcs = (await api('GET', `/system/archives?module=project&objectType=prj_project&objectId=${dId}&page=1&size=50`)).data?.list || []
+  ok('S6 验收生成 accept 归档并递增版本号',
+    dArcs.some((a) => a.triggerType === 'accept'), dArcs.map((a) => a.triggerType).join(','))
+  const dPutNoAmt = await api('PUT', `/project/projects/${dId}`, {
+    name: NAME_C + 'S6验收', type: 'REPAIR', contractor: '回归测试施工单位',
+    owner: '测试负责人', startDate: d(-10), planEndDate: d(40), status: 'ACCEPTED',
+    remark: '[SMK] S6 不传金额'
+  })
+  const dVo2 = (await api('GET', `/project/projects/${dId}`)).data || {}
+  ok('S6 更新未传金额保留原值（供无金额权限用户脱敏提交）',
+    dPutNoAmt.code === 0 && Math.abs(num(dVo2.amount) - 1234.5) < 0.01,
+    `code=${dPutNoAmt.code} amount=${dVo2.amount}`)
+
+  // 看板聚合口径内部一致性：状态计数之和 = total、byType 计数/金额 = total/amountTotal、清单长度与 Top20
+  const dashNow = (await api('GET', '/project/dashboard')).data || {}
+  const statusSum = ['planning', 'bidding', 'preparing', 'doing', 'done', 'accepted']
+    .reduce((s, k) => s + num(dashNow[k]), 0)
+  ok('S6 看板聚合：各状态计数之和 = total', statusSum === num(dashNow.total),
+    `${statusSum} vs ${dashNow.total}`)
+  const types = dashNow.byType || []
+  const byTypeCnt = types.reduce((s, t) => s + num(t.count), 0)
+  const byTypeAmt = types.reduce((s, t) => s + num(t.amount), 0)
+  ok('S6 看板聚合：byType 计数之和 = total 且金额之和 = amountTotal',
+    byTypeCnt === num(dashNow.total) && Math.abs(byTypeAmt - num(dashNow.amountTotal)) < 0.01,
+    `cnt ${byTypeCnt}/${dashNow.total} amt ${byTypeAmt}/${dashNow.amountTotal}`)
+  const odList = dashNow.overdueList || []
+  const stList = dashNow.staleList || []
+  ok('S6 看板聚合：逾期/停滞清单为 Top20 且每项标记对应为 true',
+    odList.length === Math.min(20, num(dashNow.overdue))
+    && stList.length === Math.min(20, num(dashNow.stale))
+    && odList.every((x) => x.overdue === true)
+    && stList.every((x) => x.stale === true),
+    `overdue=${dashNow.overdue}/${odList.length} stale=${dashNow.stale}/${stList.length}`)
+  ok('S6 看板聚合：逾期清单按逾期天数降序',
+    odList.every((x, i) => i === 0 || num(odList[i - 1].overdueDays) >= num(x.overdueDays)),
+    odList.map((x) => x.overdueDays).join(','))
+  ok('S6 看板聚合：avgProgress 为 0-100 整数（未完工口径）',
+    Number.isInteger(dashNow.avgProgress) && dashNow.avgProgress >= 0 && dashNow.avgProgress <= 100,
+    dashNow.avgProgress)
+
   // ------------------------------------------------------------ 导出
   const exp = await raw('GET', `/project/projects/export?keyword=${kw}`)
   ok('导出台账返回 xlsx（PK 头）',
