@@ -23,6 +23,9 @@ let TOKEN = ''
 const results = []
 const createdIds = []
 let itemX = 0, itemY = 0, itemZ = 0
+const createdRoles = []
+const createdUsers = []
+const extraItems = []
 const num = (v) => Number(v)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function ok(name, cond, extra = '') {
@@ -50,6 +53,25 @@ async function api(method, path, body) {
   }
   const r = await fetch(BASE + path, { method, headers, body: payload })
   return r.json().catch(() => ({}))
+}
+async function apiAs(method, path, body, token) {
+  const headers = { Authorization: `Bearer ${token}` }
+  let payload
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
+  const r = await fetch(BASE + path, { method, headers, body: payload })
+  return r.json().catch(() => ({}))
+}
+async function loginAs(username, password) {
+  const r = await fetch(BASE + '/system/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password })
+  })
+  const j = await r.json().catch(() => ({}))
+  if (j.code !== 0) throw new Error(`临时用户登录失败 ${username}: ${j.code} ${j.message || ''}`)
+  return j.data.token
 }
 async function raw(method, path, body, auth = true) {
   const headers = {}
@@ -563,13 +585,106 @@ ok('终止同样受管理密码保护（1002）', noMpTerm.code === 1002, noMpTe
 const reVerify = await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
 ok('重新验证管理密码', reVerify.code === 0)
 
+// ---------- S5-03 合同互斥跨范围 + 并发关联 + itemId 存在性 ----------
+const s5Digits = `${Date.now() % 1000000}`
+const s5RoleId = num((await api('POST', '/system/roles', {
+  code: `SMKCT${s5Digits}`, name: `合同冒烟临时角色-${stamp}`, remark: TAG
+})).data)
+createdRoles.push(s5RoleId)
+const s5Perm = await api('PUT', `/system/roles/${s5RoleId}/perms`, {
+  perms: ['contract.contracts:view', 'contract.contracts:write'], dataScope: 'SELF'
+})
+ok('S5 临时 SELF 角色创建并授权成功（仅合同查看/写入）', s5RoleId > 0 && s5Perm.code === 0,
+  `role=${s5RoleId} ${s5Perm.code} ${s5Perm.message || ''}`)
+async function mkTempUser(suffix) {
+  const username = `smkct_${s5Digits}_${suffix}`
+  const realName = `合同冒烟临时用户${suffix}-${stamp}`
+  const r = await api('POST', '/system/users', {
+    username, realName, post: '验收', password: 'Test@123', status: 1, roleIds: [s5RoleId]
+  })
+  if (r.code !== 0) throw new Error('创建临时用户失败：' + r.message)
+  const id = num(r.data)
+  createdUsers.push({ id, username, realName, post: '验收' })
+  return { id, token: await loginAs(username, 'Test@123') }
+}
+const u1 = await mkTempUser('a')
+const u2 = await mkTempUser('b')
+
+const itemS5 = await mkItem('S5')
+extraItems.push(itemS5)
+const cName1 = `${TAG} S5-跨范围合同1-${stamp}`
+const cName2 = `${TAG} S5-跨范围合同2-${stamp}`
+const u1Create = await apiAs('POST', '/contract/contracts', {
+  name: cName1, partyB: '跨范围测试供应商', type: 'SERVICE',
+  effectiveStart: d(-10), effectiveEnd: d(10), amount: 1000, payMethod: 'YEAR',
+  itemIds: [itemS5]
+}, u1.token)
+const cidS5 = u1Create.code === 0 ? num(u1Create.data) : 0
+if (cidS5) createdIds.push(cidS5)
+const u1Detail = cidS5 ? await apiAs('GET', `/contract/contracts/${cidS5}`, undefined, u1.token) : {}
+const u1No = u1Detail?.data?.contractNo || ''
+ok('S5 SELF 用户1 创建并关联项目成功', u1Create.code === 0 && !!u1No,
+  `code=${u1Create.code} ${u1Create.message || ''} no=${u1No}`)
+
+const u2Create = await apiAs('POST', '/contract/contracts', {
+  name: cName2, partyB: '跨范围测试供应商', type: 'SERVICE',
+  effectiveStart: d(-5), effectiveEnd: d(15), amount: 1200, payMethod: 'YEAR',
+  itemIds: [itemS5]
+}, u2.token)
+ok('S5 SELF 用户2 同期关联同项目被 1009 且提示不含对方合同编号',
+  u2Create.code === 1009 && !!u1No && !String(u2Create.message || '').includes(u1No)
+  && /重叠/.test(u2Create.message || ''),
+  `code=${u2Create.code} msg=${u2Create.message || ''}`)
+const u2Left = await api('GET', `/contract/contracts?page=1&size=20&keyword=${encodeURIComponent(cName2)}`)
+ok('S5 被拒后用户2 的合同未落库', num(u2Left.data?.total) === 0, `total=${u2Left.data?.total}`)
+
+// 并发两个关联请求：只允许一个成功（另一个 1009），且项目只挂一份合同
+const itemS5b = await mkItem('S5B')
+extraItems.push(itemS5b)
+const mkPlain = async (suffix) => {
+  const r = await api('POST', '/contract/contracts', {
+    name: `${TAG} S5-并发关联${suffix}-${stamp}`, partyB: '并发测试供应商', type: 'SERVICE',
+    effectiveStart: d(-5), effectiveEnd: d(5), amount: 2000, payMethod: 'YEAR'
+  })
+  if (r.code !== 0) throw new Error('S5 并发前置建合同失败：' + r.message)
+  const id = num(r.data)
+  createdIds.push(id)
+  return id
+}
+const cRelA = await mkPlain('A')
+const cRelB = await mkPlain('B')
+const [relA, relB] = await Promise.all([
+  api('PUT', `/contract/contracts/${cRelA}/items`, { itemIds: [itemS5b] }),
+  api('PUT', `/contract/contracts/${cRelB}/items`, { itemIds: [itemS5b] })
+])
+const relCodes = [relA.code, relB.code].sort((x, y) => x - y)
+const relWin = relA.code === 0 ? cRelA : cRelB
+const relLose = relA.code === 0 ? cRelB : cRelA
+const relWinDetail = relWin ? (await api('GET', `/contract/contracts/${relWin}`)).data || {} : {}
+const relItem = (await api('GET', `/maintenance/items/${itemS5b}`)).data || {}
+const relLoseItems = (await api('GET', `/contract/contracts/${relLose}/items`)).data || []
+ok('S5 并发两个关联请求仅一个成功一个 1009，项目只挂胜出合同',
+  relCodes[0] === 0 && relCodes[1] === 1009 && relItem.contractNo === relWinDetail.contractNo
+  && relLoseItems.length === 0,
+  `codes=${relA.code}/${relB.code} itemNo=${relItem.contractNo || 'null'} loseItems=${relLoseItems.length}`)
+
+// 不存在的 itemId：1001 且不产生关联行
+const cGap = await mkPlain('Gap')
+const relBad = await api('PUT', `/contract/contracts/${cGap}/items`, { itemIds: [99999999] })
+const cGapItems = (await api('GET', `/contract/contracts/${cGap}/items`)).data || []
+ok('S5 关联不存在的 itemId 返回 1001 且无关联行',
+  relBad.code === 1001 && cGapItems.length === 0,
+  `code=${relBad.code} items=${cGapItems.length} msg=${relBad.message || ''}`)
+
 // ---------- 删除（软删） ----------
 const del = await api('DELETE', `/contract/contracts/${id1}`)
 ok('删除合同', del.code === 0)
 const gone = await api('GET', `/contract/contracts/${id1}`)
 ok('删除后查询返回 1008', gone.code === 1008, gone.message)
+const afterDelList = (await api('GET', `/contract/contracts?page=1&size=200&keyword=${encodeURIComponent(TAG)}`)).data?.list || []
 ok('删除后不出现在列表',
-  num((await api('GET', `/contract/contracts?page=1&size=100&keyword=${encodeURIComponent(TAG)}`)).data.total) === 6)
+  !afterDelList.some((r) => num(r.id) === num(id1)),
+  `total=${afterDelList.length}`)
 const itemAfterDel = (await api('GET', `/maintenance/items/${itemX}`)).data
 ok('删除合同后维保项目合同反写被清空', !itemAfterDel.contractNo, itemAfterDel.contractNo ?? 'null')
 
@@ -615,8 +730,18 @@ ok('排班模块字典仍正常', sch.code === 0)
   ok('清理后维保项目合同反写全部复原为 null',
     backs.every((v) => v === 'null'), `X/Y/Z = ${backs.join(' / ')}`)
 
-  for (const id of [itemX, itemY, itemZ]) {
+  const allItems = [...extraItems, itemX, itemY, itemZ]
+  for (const id of allItems) {
     if (id) await api('DELETE', `/maintenance/items/${id}`)
+  }
+  // 临时用户停用解绑 + 临时角色删除（系统无删用户接口）
+  for (const u of createdUsers) {
+    await api('PUT', `/system/users/${u.id}`, {
+      username: u.username, realName: u.realName, post: u.post || '', status: 0, roleIds: []
+    }).catch(() => {})
+  }
+  for (const rid of createdRoles) {
+    await api('DELETE', `/system/roles/${rid}`).catch(() => {})
   }
   const freed = await api('GET', `/maintenance/items?page=1&size=50&keyword=${encodeURIComponent(TAG)}`)
   ok('临时维保项目已删除（不留在维保项目库）',

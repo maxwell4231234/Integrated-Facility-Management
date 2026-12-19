@@ -2,6 +2,7 @@ package com.company.pm.schedule.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.audit.AuditContext;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.schedule.dto.request.ShiftSaveRequest;
@@ -98,7 +99,7 @@ public class SchShiftService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVo(s), 2000));
         AuditContext.setTargetId(id);
         apply(s, req);
-        shiftMapper.updateById(s);
+        RowGuard.updated(shiftMapper.updateById(s), "班次已被他人修改，请刷新后重试");
         AuditContext.setAfter(JsonUtils.toJsonQuietly(toVo(s), 2000));
     }
 

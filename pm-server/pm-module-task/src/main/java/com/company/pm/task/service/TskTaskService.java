@@ -9,6 +9,7 @@ import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.base.ModuleCode;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.excel.ExcelHelper;
 import com.company.pm.common.excel.IndexedRow;
@@ -182,7 +183,7 @@ public class TskTaskService {
             }
             t.setTaskNo(no);
         }
-        taskMapper.updateById(t);
+        RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "update");
     }
@@ -212,7 +213,7 @@ public class TskTaskService {
         if (t.getActualStart() == null) {
             t.setActualStart(LocalDateTime.now());
         }
-        taskMapper.updateById(t);
+        RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "start");
         return get(id);
@@ -265,7 +266,7 @@ public class TskTaskService {
                 t.setActualStart(t.getActualEnd());
             }
         }
-        taskMapper.updateById(t);
+        RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "progress");
         return get(id);
@@ -321,11 +322,17 @@ public class TskTaskService {
         if (setActualStart && startAt == null) {
             startAt = LocalDateTime.now();
         }
-        // updateById 默认忽略 null 字段，清空 actual_end 必须显式 set null
+        // updateById 默认忽略 null 字段，清空 actual_end 必须显式 set null；
+        // 这里走 UpdateWrapper，乐观锁条件与版本号自增手写（绕开了 updateById 的自动版本处理）
+        int curVersion = t.getVersion() == null ? 0 : t.getVersion();
         LambdaUpdateWrapper<TskTask> up = new LambdaUpdateWrapper<TskTask>()
                 .eq(TskTask::getId, id)
+                .eq(TskTask::getVersion, curVersion)
                 .set(TskTask::getProgress, p)
-                .set(TskTask::getStatus, newStatus);
+                .set(TskTask::getStatus, newStatus)
+                .set(TskTask::getVersion, curVersion + 1)
+                .set(TskTask::getUpdatedAt, LocalDateTime.now())
+                .set(TskTask::getUpdatedBy, UserContext.userId() == null ? 0L : UserContext.userId());
         if (clearActualEnd) {
             up.set(TskTask::getActualEnd, null);
         }
@@ -333,7 +340,8 @@ public class TskTaskService {
             up.set(TskTask::getActualStart, startAt);
             t.setActualStart(startAt);
         }
-        taskMapper.update(null, up);
+        t.setVersion(curVersion + 1);
+        RowGuard.updated(taskMapper.update(null, up), "任务已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "rollback");
         return get(id);
@@ -359,7 +367,7 @@ public class TskTaskService {
         if (t.getActualStart() == null) {
             t.setActualStart(t.getActualEnd());
         }
-        taskMapper.updateById(t);
+        RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
 
         TskProgress pr = new TskProgress();
         pr.setTaskId(id);
@@ -387,7 +395,7 @@ public class TskTaskService {
         AuditContext.setTargetId(id);
         t.setStatus(TskConstants.STATUS_CANCELLED);
         t.setRemark((StringUtils.hasText(t.getRemark()) ? t.getRemark() + " " : "") + "取消原因：" + reason.trim());
-        taskMapper.updateById(t);
+        RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(t));
         archiveTask(t, "cancel");
     }
@@ -532,7 +540,7 @@ public class TskTaskService {
                 taskMapper.insert(t);
                 result.setCreated(result.getCreated() + 1);
             } else {
-                taskMapper.updateById(t);
+                RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
                 result.setUpdated(result.getUpdated() + 1);
             }
         }

@@ -1077,6 +1077,39 @@ const s4CleanShifts = await Promise.all([s4Shifts.A, s4Shifts.B, s4Shifts.Off]
 ok('S4 隔离班次清理成功', s4CleanShifts.every((r) => r.code === 0),
   s4CleanShifts.map((r) => `${r.code}`).join(','))
 
+// ---------------------------------------------------------------- S5-01 乐观锁
+const s5Shift = jump(await api('POST', '/schedule/shifts', {
+  name: `${tag}-S5并发班`, shortName: '并发', startTime: '08:00', endTime: '16:00',
+  color: '#409eff', requiredCount: 1, sortNo: 46, active: 1
+}))
+let s5Pair = []
+let s5Round = 0
+for (let i = 0; i < 20 && s5Pair.length === 0; i++) {
+  const base = {
+    name: `${tag}-S5并发班`, shortName: '并发', startTime: '08:00', endTime: '16:00',
+    color: '#409eff', requiredCount: 1, sortNo: 46, active: 1
+  }
+  const bodyA = { ...base, remark: `s5-${i}-a` }
+  const bodyB = { ...base, remark: `s5-${i}-b` }
+  const rs = await Promise.all([
+    api('PUT', `/schedule/shifts/${s5Shift}`, bodyA),
+    api('PUT', `/schedule/shifts/${s5Shift}`, bodyB)
+  ])
+  s5Round = i + 1
+  const codes = rs.map((r) => r.code).sort((a, b) => a - b)
+  if (codes[0] === 0 && codes[1] === 1009) s5Pair = rs.map((r, idx) => ({ ...r, remark: idx === 0 ? bodyA.remark : bodyB.remark }))
+}
+const s5Win = s5Pair.find((r) => r.code === 0)
+const s5Lose = s5Pair.find((r) => r.code === 1009)
+const s5After = (jump(await api('GET', '/schedule/shifts')) || []).find((x) => String(x.id) === String(s5Shift))
+ok('S5-01 班次并发更新仅一次成功、另一次 1009',
+  !!s5Win && !!s5Lose && /已被他人修改/.test(s5Lose.message || ''),
+  `round=${s5Round} codes=${s5Pair.map((r) => r.code).join('/')} msg=${s5Lose?.message || ''}`)
+ok('S5-01 班次并发更新后库内为成功方提交值',
+  !!s5Win && s5After?.remark === s5Win.remark, `db=${s5After?.remark} win=${s5Win?.remark}`)
+const s5Del = await api('DELETE', `/schedule/shifts/${s5Shift}`)
+ok('S5 并发班次清理成功', s5Del.code === 0, s5Del.message)
+
 // ---------------------------------------------------------------- 汇总
 const failed = results.filter((r) => !r.pass)
 console.log(`\n==== ${results.length - failed.length}/${results.length} 通过 ====`)

@@ -2,6 +2,7 @@ package com.company.pm.task.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.audit.AuditContext;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.security.UserContext;
 import com.company.pm.common.storage.FileStorageService;
@@ -71,7 +72,7 @@ public class TskDeliverableService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVo(d), 4000));
         AuditContext.setTargetId(id);
         apply(d, req);
-        deliverableMapper.updateById(d);
+        RowGuard.updated(deliverableMapper.updateById(d), "交付物已被他人修改，请刷新后重试");
     }
 
     @Transactional
@@ -114,7 +115,7 @@ public class TskDeliverableService {
         d.setSubmittedAt(LocalDateTime.now());
         d.setAcceptBy(null);
         d.setAcceptAt(null);
-        deliverableMapper.updateById(d);
+        RowGuard.updated(deliverableMapper.updateById(d), "交付物已被他人修改，请刷新后重试");
         return toVo(d);
     }
 
@@ -130,7 +131,7 @@ public class TskDeliverableService {
         d.setStatus(TskConstants.DEL_ACCEPTED);
         d.setAcceptBy(UserContext.realName());
         d.setAcceptAt(LocalDateTime.now());
-        deliverableMapper.updateById(d);
+        RowGuard.updated(deliverableMapper.updateById(d), "交付物已被他人修改，请刷新后重试");
         return toVo(d);
     }
 
@@ -144,13 +145,20 @@ public class TskDeliverableService {
         }
         AuditContext.setTargetId(id);
         d.setStatus(TskConstants.DEL_REJECTED);
-        deliverableMapper.updateById(d);
+        RowGuard.updated(deliverableMapper.updateById(d), "交付物已被他人修改，请刷新后重试");
         return toVo(d);
     }
 
+    /**
+     * 交付物按所属任务做可见性校验（D-G）：tsk_task 受数据范围过滤，
+     * 看不到任务就一律按「交付物不存在」处理，下载/预览/写操作都不泄露。
+     */
     public TskDeliverable getEntity(Long id) {
         TskDeliverable d = deliverableMapper.selectById(id);
         if (d == null) {
+            throw BizException.notFound("交付物不存在或已删除");
+        }
+        if (d.getTaskId() == null || taskMapper.selectById(d.getTaskId()) == null) {
             throw BizException.notFound("交付物不存在或已删除");
         }
         return d;

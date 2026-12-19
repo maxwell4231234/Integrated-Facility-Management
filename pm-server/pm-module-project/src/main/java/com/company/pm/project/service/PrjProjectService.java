@@ -9,6 +9,7 @@ import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.base.ModuleCode;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.excel.ExcelHelper;
 import com.company.pm.common.mask.Mask;
@@ -43,6 +44,8 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -241,7 +244,7 @@ public class PrjProjectService {
                 p.setActualEndDate(LocalDate.now());
             }
         }
-        projectMapper.updateById(p);
+        RowGuard.updated(projectMapper.updateById(p), "工程已被他人修改，请刷新后重试");
         archiveQuietly(id, "update");
     }
 
@@ -295,20 +298,21 @@ public class PrjProjectService {
         AuditContext.setBefore("{\"progress\":" + cur + "}");
         AuditContext.setTargetId(id);
 
+        List<String> photos = validatePhotos(id, req.getPhotoPaths());
         PrjProgress r = new PrjProgress();
         r.setProjectId(id);
         r.setReportDate(req.getReportDate());
         r.setProgress(next);
         r.setNote(req.getNote());
-        r.setPhotoPaths(joinPaths(req.getPhotoPaths()));
+        r.setPhotoPaths(photos.isEmpty() ? null : String.join(",", photos));
         r.setSubmittedBy(StringUtils.hasText(req.getSubmittedBy()) ? req.getSubmittedBy() : p.getOwner());
         r.setRollbackFlag(0);
         progressMapper.insert(r);
 
         applyProgress(p, next, req.getReportDate(), false);
-        projectMapper.updateById(p);
+        RowGuard.updated(projectMapper.updateById(p), "工程已被他人修改，请刷新后重试");
 
-        int versionNo = (int) progressCount(id);
+        int versionNo = nextArchiveVersion(id);
         String archived = archiveQuietly(id, "progress", versionNo);
 
         Map<String, Object> ret = new LinkedHashMap<>();
@@ -347,15 +351,15 @@ public class PrjProjectService {
         progressMapper.insert(r);
 
         applyProgress(p, next, date, true);
-        projectMapper.updateById(p);
+        RowGuard.updated(projectMapper.updateById(p), "工程已被他人修改，请刷新后重试");
         // updateById 默认忽略 null 字段，回退清空实际完工日必须显式 set null
         if (p.getActualEndDate() == null) {
-            projectMapper.update(null, new LambdaUpdateWrapper<PrjProject>()
+            RowGuard.updated(projectMapper.update(null, new LambdaUpdateWrapper<PrjProject>()
                     .eq(PrjProject::getId, id)
-                    .set(PrjProject::getActualEndDate, null));
+                    .set(PrjProject::getActualEndDate, null)), "工程已被他人修改，请刷新后重试");
         }
 
-        int versionNo = (int) progressCount(id);
+        int versionNo = nextArchiveVersion(id);
         String archived = archiveQuietly(id, "adjust", versionNo);
 
         Map<String, Object> ret = new LinkedHashMap<>();
@@ -450,6 +454,53 @@ public class PrjProjectService {
     }
 
     // ---------------------------------------------------------------- 现场照片
+
+    /**
+     * 上报前校验现场照片归属（S5-07）：
+     * 最多 6 张、路径去重、必须落在本模块 photo 目录前缀下、扩展名属于图片白名单、
+     * 文件确实已上传、且该物理路径未被其他工程占用。
+     */
+    private List<String> validatePhotos(Long projectId, List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        Set<String> paths = new LinkedHashSet<>();
+        for (String s : raw) {
+            if (StringUtils.hasText(s)) {
+                paths.add(s.trim());
+            }
+        }
+        if (paths.isEmpty()) {
+            return List.of();
+        }
+        if (paths.size() > 6) {
+            throw BizException.param("现场照片最多 6 张，当前 " + paths.size() + " 张");
+        }
+        String prefix = PrjConstants.MODULE + "/photo/";
+        Set<String> allowedExt = Set.of("jpg", "jpeg", "png", "webp");
+        for (String path : paths) {
+            if (!path.startsWith(prefix) || path.contains("..") || path.contains("\\")) {
+                throw BizException.param("现场照片路径不合法：" + path);
+            }
+            String ext = FileStorageService.extOf(path);
+            if (!allowedExt.contains(ext)) {
+                throw BizException.param("现场照片格式不支持：" + (ext.isEmpty() ? "无扩展名" : ext));
+            }
+            Path file;
+            try {
+                file = storageService.resolve(path);
+            } catch (RuntimeException e) {
+                throw BizException.param("现场照片路径不合法：" + path);
+            }
+            if (!Files.exists(file)) {
+                throw BizException.param("现场照片文件不存在，请重新上传：" + path);
+            }
+            if (progressMapper.countPhotoUsedByOthers(projectId, path) > 0) {
+                throw BizException.param("该照片已被其他工程引用，不能重复使用");
+            }
+        }
+        return new ArrayList<>(paths);
+    }
 
     /** 上传现场照片：只落存储并返回相对路径，等上报时再随 photoPaths 落库（避免半成品数据） */
     public Map<String, Object> uploadPhoto(Long projectId, MultipartFile file) {
@@ -628,7 +679,8 @@ public class PrjProjectService {
         List<ProjectExportRow> rows = buildRows(listAll(q));
         ExcelHelper.write(response, "工程台账", "工程台账", ProjectExportRow.class, rows);
         try {
-            archive(rows, "export", 1, 0L);
+            archive(rows, "export", archiveService.nextVersionNo(
+                    ModuleCode.PROJECT.getCode(), "prj_project", 0L), 0L);
         } catch (Exception e) {
             log.warn("工程导出台账归档失败：{}", e.getMessage());
             recordArchiveFailure("export", 0L, e);
@@ -669,9 +721,13 @@ public class PrjProjectService {
         return rows;
     }
 
-    /** 单工程归档（create / update / progress / adjust / export） */
+    /** 单工程归档（create / update）：版本号按 (module, objectType, objectId) 递增（D-A） */
     private String archiveQuietly(Long projectId, String trigger) {
-        return archiveQuietly(projectId, trigger, 1);
+        return archiveQuietly(projectId, trigger, nextArchiveVersion(projectId));
+    }
+
+    private int nextArchiveVersion(Long projectId) {
+        return archiveService.nextVersionNo(ModuleCode.PROJECT.getCode(), "prj_project", projectId);
     }
 
     private String archiveQuietly(Long projectId, String trigger, int versionNo) {

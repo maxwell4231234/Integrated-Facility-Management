@@ -8,6 +8,7 @@ import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.base.ModuleCode;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.excel.ExcelHelper;
 import com.company.pm.common.security.UserContext;
@@ -154,7 +155,7 @@ public class TrnPlanService {
         AuditContext.setTargetId(id);
         int year = req.getYear() == null ? plan.getYear() : req.getYear();
         apply(plan, req, year, false);
-        planMapper.updateById(plan);
+        RowGuard.updated(planMapper.updateById(plan), "培训计划已被他人修改，请刷新后重试");
     }
 
     @Transactional
@@ -166,9 +167,9 @@ public class TrnPlanService {
         if (TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
             throw BizException.conflict("计划已发布，不能删除；请先撤回为草稿");
         }
-        Long records = recordMapper.selectCount(new LambdaQueryWrapper<TrnRecord>()
-                .eq(TrnRecord::getPlanId, id));
-        if (records != null && records > 0) {
+        // 全量统计（不受当前用户数据范围影响）：受限用户也不能绕过「有记录不能删」
+        long records = recordMapper.countByPlanAll(id);
+        if (records > 0) {
             throw BizException.conflict("该计划已有 " + records + " 条实施记录，不能删除；请先删除实施记录");
         }
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(plan), plan.getYear()).get(0), 4000));
@@ -205,7 +206,7 @@ public class TrnPlanService {
         plan.setStatus(TrnConstants.STATUS_PUBLISHED);
         plan.setPublishedAt(LocalDateTime.now());
         plan.setPublishedBy(UserContext.userId());
-        planMapper.updateById(plan);
+        RowGuard.updated(planMapper.updateById(plan), "培训计划已被他人修改，请刷新后重试");
 
         String archived = archiveYear(plan.getYear(), "publish");
         Map<String, Object> ret = new HashMap<>();
@@ -227,7 +228,7 @@ public class TrnPlanService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(plan), plan.getYear()).get(0), 4000));
         AuditContext.setTargetId(id);
         plan.setStatus(TrnConstants.STATUS_CLOSED);
-        planMapper.updateById(plan);
+        RowGuard.updated(planMapper.updateById(plan), "培训计划已被他人修改，请刷新后重试");
     }
 
     /** 撤回为草稿：已有实施记录的不允许撤回，否则历史记录会挂在草稿计划下 */
@@ -240,15 +241,16 @@ public class TrnPlanService {
         if (!TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
             throw BizException.conflict("只有已发布的计划才能撤回为草稿");
         }
-        Long records = recordMapper.selectCount(new LambdaQueryWrapper<TrnRecord>().eq(TrnRecord::getPlanId, id));
-        if (records != null && records > 0) {
+        long records = recordMapper.countByPlanAll(id);
+        if (records > 0) {
             throw BizException.conflict("该计划已有实施记录，不能撤回草稿");
         }
         AuditContext.setTargetId(id);
         plan.setStatus(TrnConstants.STATUS_DRAFT);
         plan.setPublishedAt(null);
         plan.setPublishedBy(null);
-        planMapper.updateById(plan);
+        // publishedAt/publishedBy 字段策略为 ALWAYS，updateById 会把 NULL 显式写回库
+        RowGuard.updated(planMapper.updateById(plan), "培训计划已被他人修改，请刷新后重试");
     }
 
     // ---------------------------------------------------------------- 概览

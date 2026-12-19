@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 
 @Mapper
@@ -33,4 +34,15 @@ public interface CtrContractMapper extends BaseMapper<CtrContract> {
      */
     @Select("SELECT COUNT(1) FROM ctr_contract WHERE contract_no = #{no} AND id != #{excludeId}")
     long countByNo(@Param("no") String no, @Param("excludeId") long excludeId);
+
+    /**
+     * 合同互斥校验/反写专用：按 id 取合同但**忽略数据范围**（方法名 IgnoreScope 触发 DataScopeHandler 放行）。
+     * 只看判定需要的列；冲突提示不向用户暴露他部门合同的编号。
+     */
+    @Select("<script>"
+            + "SELECT id, contract_no, status, effective_start, effective_end FROM ctr_contract "
+            + "WHERE deleted = 0 AND id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + "</script>")
+    List<CtrContract> selectByIdsIgnoreScope(@Param("ids") Collection<Long> ids);
 }

@@ -16,6 +16,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -37,6 +38,10 @@ public class FileStorageService {
 
     private final AppProperties props;
     private volatile Boolean sofficeAvailable;
+    /** 并发转换上限：soffice 很吃内存，最多同时 2 个，其余排队/放弃，避免拖垮整机 */
+    private final Semaphore convertSlots = new Semaphore(2);
+    private static final int CONVERT_WAIT_SECONDS = 30;
+    private static final int CONVERT_TIMEOUT_SECONDS = 120;
 
     public FileStorageService(AppProperties props) {
         this.props = props;
@@ -115,17 +120,33 @@ public class FileStorageService {
             return cached;
         }
         Path tmp = null;
+        boolean acquired = false;
+        Process p = null;
         try {
+            acquired = convertSlots.tryAcquire(CONVERT_WAIT_SECONDS, TimeUnit.SECONDS);
+            if (!acquired) {
+                log.warn("PDF 预览转换排队超时（{}s），先返回暂不支持预览", CONVERT_WAIT_SECONDS);
+                return null;
+            }
+            // 拿到槽位后再看一眼缓存：等锁期间别人可能已经转好了
+            if (Files.exists(cached)) {
+                return cached;
+            }
             Files.createDirectories(cacheDir);
             // 临时目录必须建在缓存目录下（同一文件系统）。建到 /tmp 时与缓存目录跨挂载点，
             // Files.move 会退化成跨设备搬运，在部分环境直接抛「不允许的操作」，预览静默失败。
             tmp = Files.createTempDirectory(cacheDir, "tmp-");
-            Process p = new ProcessBuilder(props.getSoffice(), "--headless", "--norestore",
+            p = new ProcessBuilder(props.getSoffice(), "--headless", "--norestore",
                     "--convert-to", "pdf", "--outdir", tmp.toString(), src.toString())
                     .redirectErrorStream(true).start();
-            boolean done = p.waitFor(120, TimeUnit.SECONDS);
-            if (!done || p.exitValue() != 0) {
-                log.warn("LibreOffice 转 PDF 失败，exit={}", done ? p.exitValue() : -1);
+            boolean done = p.waitFor(CONVERT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (!done) {
+                log.warn("LibreOffice 转 PDF 超时（{}s），强制结束子进程", CONVERT_TIMEOUT_SECONDS);
+                destroyForcibly(p);
+                return null;
+            }
+            if (p.exitValue() != 0) {
+                log.warn("LibreOffice 转 PDF 失败，exit={}", p.exitValue());
                 return null;
             }
             String base = src.getFileName().toString();
@@ -142,10 +163,28 @@ public class FileStorageService {
             }
             return cached;
         } catch (Exception e) {
+            if (p != null && p.isAlive()) {
+                destroyForcibly(p);
+            }
             log.warn("转 PDF 异常：{}", e.getMessage());
             return null;
         } finally {
+            if (acquired) {
+                convertSlots.release();
+            }
             deleteQuietly(tmp);
+        }
+    }
+
+    /** 强杀子进程（超时/异常路径），不等待其自然退出 */
+    private void destroyForcibly(Process p) {
+        try {
+            p.destroyForcibly();
+            p.waitFor(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+            // 进程已退出
         }
     }
 
@@ -171,10 +210,18 @@ public class FileStorageService {
         if (sofficeAvailable == null) {
             synchronized (this) {
                 if (sofficeAvailable == null) {
+                    Process p = null;
                     try {
-                        Process p = new ProcessBuilder(props.getSoffice(), "--version").start();
-                        sofficeAvailable = p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0;
+                        p = new ProcessBuilder(props.getSoffice(), "--version").start();
+                        boolean done = p.waitFor(10, TimeUnit.SECONDS);
+                        if (!done) {
+                            destroyForcibly(p);
+                        }
+                        sofficeAvailable = done && p.exitValue() == 0;
                     } catch (Exception e) {
+                        if (p != null && p.isAlive()) {
+                            destroyForcibly(p);
+                        }
                         sofficeAvailable = false;
                     }
                     if (!sofficeAvailable) {

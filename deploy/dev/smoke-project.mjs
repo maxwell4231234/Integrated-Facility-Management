@@ -363,7 +363,7 @@ try {
     reportDate: d(-6), progress: 20, note: '基层处理完成'
   })
   ok('首次上报进度成功', r1.code === 0, r1.message)
-  ok('上报返回归档版本号 v1', num(r1.data?.versionNo) === 1, `v${r1.data?.versionNo}`)
+  ok('上报返回归档版本号（正整数）', num(r1.data?.versionNo) >= 1, `v${r1.data?.versionNo}`)
   ok('上报返回归档文件名', !!r1.data?.archived, r1.data?.archived)
   const gA4 = (await api('GET', `/project/projects/${A}`)).data || {}
   ok('进度回写到工程（20%）', num(gA4.progress) === 20)
@@ -390,10 +390,55 @@ try {
     photoForm(Buffer.concat([PNG, Buffer.from('foreign')])))
   foreignPhoto = foreignUp.data?.path || ''
 
+  // ---------- S5-08 连续 update 三次归档版本号递增 ----------
+  const bNow = (await api('GET', `/project/projects/${B}`)).data || {}
+  const bArcsBefore = ((await api('GET', `/system/archives?module=project&objectType=prj_project&objectId=${B}&page=1&size=100`)).data?.list || [])
+  const bVerBefore = bArcsBefore.map((a) => num(a.versionNo)).sort((x, y) => x - y)
+  for (let i = 1; i <= 3; i++) {
+    await api('PUT', `/project/projects/${B}`, {
+      name: bNow.name, type: bNow.type, contractor: bNow.contractor, owner: bNow.owner,
+      amount: num(bNow.amount), startDate: bNow.startDate, planEndDate: bNow.planEndDate,
+      remark: `[SMK] S5 归档版本-${i}`
+    })
+  }
+  const bArcsAfter = ((await api('GET', `/system/archives?module=project&objectType=prj_project&objectId=${B}&page=1&size=100`)).data?.list || [])
+  const bVerAfter = bArcsAfter.map((a) => num(a.versionNo)).sort((x, y) => x - y)
+  ok('S5 连续 update 三次各生成归档且版本号递增连续不重复',
+    bVerAfter.length === bVerBefore.length + 3
+    && new Set(bVerAfter).size === bVerAfter.length
+    && bVerAfter.every((v, i) => i === 0 || v === bVerAfter[i - 1] + 1),
+    `${bVerBefore.join(',')} → ${bVerAfter.join(',')}`)
+
   const r3 = await api('POST', `/project/projects/${A}/progress`, {
     reportDate: d(-3), progress: 60, note: '卷材铺贴完成 60%', photoPaths: [photoPath]
   })
   ok('带现场照片上报成功', r3.code === 0, `v${r3.data?.versionNo}`)
+
+  // ---------- S5-07 现场照片归属校验 ----------
+  const cProgBefore = (await api('GET', `/project/projects/${C}/progress`)).data || []
+  const badPhotoCases = [
+    ['跨工程占用', [photoPath]],
+    ['非图片扩展名', ['project/photo/202601/aa/00000000000000000000000000000000.txt']],
+    ['前缀不合法', ['other/photo/x.png']],
+    ['路径穿越', ['project/photo/../../x.png']],
+    ['文件不存在', ['project/photo/202601/aa/ffffffffffffffffffffffffffffffff.png']],
+    ['超过6张', Array.from({ length: 7 }, (_, i) => `project/photo/202601/aa/${'0'.repeat(31)}${i}.png`)]
+  ]
+  const badPhotoDetail = []
+  let badPhotoAll = true
+  for (const [label, paths] of badPhotoCases) {
+    const r = await api('POST', `/project/projects/${C}/progress`, {
+      reportDate: d(0), progress: 0, note: `[SMK] 非法照片-${label}`, photoPaths: paths
+    })
+    badPhotoDetail.push(`${label}=${r.code}`)
+    if (r.code !== 1001) badPhotoAll = false
+  }
+  ok('S5 非法现场照片全部 1001（跨工程/非图片/前缀/穿越/不存在/超6张）',
+    badPhotoAll, badPhotoDetail.join(' '))
+  const cProgAfter = (await api('GET', `/project/projects/${C}/progress`)).data || []
+  ok('S5 非法照片被拒后工程 C 进度记录不新增',
+    cProgAfter.length === cProgBefore.length, `${cProgBefore.length}→${cProgAfter.length}`)
+
   const r4 = await api('POST', `/project/projects/${A}/progress`, {
     reportDate: d(-1), progress: 100, note: '全部完成，验收合格'
   })
@@ -427,9 +472,11 @@ try {
   const arcList1 = arcs1.data?.list || []
   const progArcs = arcList1.filter((a) => a.triggerType === 'progress')
   ok('每次进度上报都生成归档（4 份）', progArcs.length === 4, `${progArcs.length} 份`)
-  ok('归档版本号连续 1..4',
-    progArcs.map((a) => num(a.versionNo)).sort((x, y) => x - y).join(',') === '1,2,3,4',
-    progArcs.map((a) => a.versionNo).join(','))
+  const progVers = progArcs.map((a) => num(a.versionNo)).sort((x, y) => x - y)
+  const lastProgVer = progVers[progVers.length - 1]
+  ok('归档版本号递增连续（同一工程不重号）',
+    progVers.every((v, i) => i === 0 || v === progVers[i - 1] + 1),
+    progVers.join(','))
   ok('归档挂在工程 id 上（objectId 正确）',
     arcList1.every((a) => num(a.objectId) === A), `objectIds=${[...new Set(arcList1.map((a) => a.objectId))].join(',')}`)
   ok('归档文件名带模块与版本信息',
@@ -463,14 +510,16 @@ try {
   ok('回退也算一次上报，历史 5 条', his2.length === 5, `${his2.length} 条`)
   const arcs2 = (await api('GET', `/system/archives?module=project&objectType=prj_project&objectId=${A}&page=1&size=50`)).data?.list || []
   const adjArcs = arcs2.filter((a) => a.triggerType === 'adjust')
-  ok('回退生成归档且版本号 = 5', adjArcs.length === 1 && num(adjArcs[0].versionNo) === 5,
-    `v${adjArcs[0]?.versionNo}`)
+  ok('回退生成归档且版本号 = 上次 +1',
+    adjArcs.length === 1 && num(adjArcs[0].versionNo) === lastProgVer + 1,
+    `v${adjArcs[0]?.versionNo} 上次=${lastProgVer}`)
 
   const r6 = await api('POST', `/project/projects/${A}/progress`, {
     reportDate: d(), progress: 65, note: '回退后继续施工'
   })
   ok('回退后可继续递增上报（65%）', r6.code === 0 && num(r6.data?.progress) === 65)
-  ok('继续上报后归档版本号 = 6', num(r6.data?.versionNo) === 6, `v${r6.data?.versionNo}`)
+  ok('继续上报后归档版本号 = 上次 +2',
+    num(r6.data?.versionNo) === lastProgVer + 2, `v${r6.data?.versionNo} 上次=${lastProgVer}`)
 
   // ------------------------------------------------------------ 照片越权
   const ph = await raw('GET', `/project/projects/${A}/photos?path=${encodeURIComponent(photoPath)}`)
@@ -570,6 +619,46 @@ try {
   ok('「只看逾期」筛选只返回逾期的 B',
     num(overdueList.total) === 1 && num(overdueList.list[0].id) === B,
     `total=${overdueList.total}`)
+
+  // ---------- S5-08 并发两次上报同一工程：仅一次成功、另一次 1009 ----------
+  let raceProg = null
+  let raceTries = 0
+  let raceBad = ''
+  for (let i = 1; i <= 20 && !raceProg && !raceBad; i++) {
+    raceTries = i
+    const cNow = (await api('GET', `/project/projects/${C}`)).data || {}
+    const before = (await api('GET', `/project/projects/${C}/progress`)).data || []
+    const p = num(cNow.progress)
+    const [ra, rb] = await Promise.all([
+      api('POST', `/project/projects/${C}/progress`, { reportDate: d(0), progress: p, note: `[SMK] 并发上报A-${i}` }),
+      api('POST', `/project/projects/${C}/progress`, { reportDate: d(0), progress: p, note: `[SMK] 并发上报B-${i}` })
+    ])
+    const codes = [ra.code, rb.code].sort((x, y) => x - y)
+    if (codes[0] === 0 && codes[1] === 1009) {
+      const after = (await api('GET', `/project/projects/${C}/progress`)).data || []
+      const win = ra.code === 0 ? ra : rb
+      raceProg = { before: before.length, after: after.length, win, codes: `${ra.code}/${rb.code}` }
+    } else if (!codes.every((c) => c === 0 || c === 1009)) {
+      raceBad = `第${i}次出现非 0/1009：${ra.code}/${rb.code} ${ra.message || ''}`
+    }
+  }
+  ok('S5 并发两次上报同一工程：仅一次成功、另一次 1009、只新增 1 条记录',
+    !!raceProg && raceProg.after === raceProg.before + 1 && raceBad === '',
+    raceBad || (raceProg ? `第${raceTries}次 ${raceProg.codes} 记录 ${raceProg.before}→${raceProg.after}` : `${raceTries} 次尝试未撞上`))
+
+  // ---------- S5-08 selectOverdueIds 排除已验收（接口语义对齐） ----------
+  const accOver = await api('POST', '/project/projects', {
+    name: NAME_C + '已验收逾期对照', type: 'REPAIR', owner: '测试负责人',
+    status: 'ACCEPTED', startDate: d(-30), planEndDate: d(-3)
+  })
+  const accId = accOver.code === 0 ? num(accOver.data) : 0
+  if (accId) created.push(accId)
+  const accOverList = await api('GET', `/project/projects?page=1&size=50&overdue=1&keyword=${encodeURIComponent(NAME_C + '已验收逾期对照')}`)
+  const dashOver = (await api('GET', '/project/dashboard')).data || {}
+  ok('S5 已验收工程（过期日）不计入逾期列表与概览逾期清单',
+    accOver.code === 0 && num(accOverList.data?.total) === 0
+    && !(dashOver.overdueList || []).some((x) => num(x.id) === accId),
+    `code=${accOver.code} total=${accOverList.data?.total} dashOverdue=${dashOver.overdue}`)
 
   // ------------------------------------------------------------ 资料不全筛选与概览口径一致
   const gapList = (await api('GET', '/project/projects?page=1&size=200&docGap=1')).data || {}

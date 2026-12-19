@@ -1,6 +1,8 @@
 package com.company.pm.training.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.pm.common.base.RowGuard;
+import com.company.pm.common.exception.BizException;
 import com.company.pm.common.security.LoginUser;
 import com.company.pm.common.security.UserContext;
 import com.company.pm.training.constant.TrnConstants;
@@ -13,6 +15,7 @@ import com.company.pm.training.mapper.TrnPlanMapper;
 import com.company.pm.training.mapper.TrnPlanStatusMapper;
 import com.company.pm.training.mapper.TrnRecordMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -189,6 +192,14 @@ public class TrnMatrixService {
      * 自动推导格子状态：有实施记录=完成；计划月份已过=逾期；否则待开始。
      * 年度计划看整年：去年的计划全部视为「已过」。
      */
+    /** 月份入参严格校验 1-12：不再静默 clamp，非法值直接 1001 且不产生任何写入 */
+    private static int requireMonth(Integer month) {
+        if (month == null || month < 1 || month > 12) {
+            throw BizException.param("月份不合法：" + month + "（应为 1-12）");
+        }
+        return month;
+    }
+
     private String derive(int year, int month, int recordCount) {
         if (recordCount > 0) {
             return TrnConstants.TRACK_DONE;
@@ -245,19 +256,21 @@ public class TrnMatrixService {
 
     // ---------------------------------------------------------------- 写状态
 
-    /** 控制器入口：按 id 取计划再落状态，返回给前端的回执 */
+    /** 控制器入口：按 id 取计划再落状态，返回给前端的回执（plan.months 与状态表同事务） */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateMonthStatus(Long planId, PlanMonthStatusRequest req) {
         TrnPlan plan = planMapper.selectById(planId);
         if (plan == null) {
-            throw com.company.pm.common.exception.BizException.notFound("培训计划不存在或已删除");
+            throw BizException.notFound("培训计划不存在或已删除");
         }
         if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
-            throw com.company.pm.common.exception.BizException.conflict("计划已关闭，不能调整月度状态");
+            throw BizException.conflict("计划已关闭，不能调整月度状态");
         }
-        String applied = setMonthStatus(plan, req.getMonth(), req.getStatus(), req.getRemark());
+        int m = requireMonth(req.getMonth());
+        String applied = setMonthStatus(plan, m, req.getStatus(), req.getRemark());
         Map<String, Object> data = new HashMap<>();
         data.put("planId", planId);
-        data.put("month", TrnConstants.clampMonth(req.getMonth()));
+        data.put("month", m);
         data.put("status", applied == null ? "" : applied);
         data.put("statusLabel", applied == null ? "自动" : TrnConstants.trackLabel(applied));
         data.put("manual", applied != null);
@@ -274,8 +287,9 @@ public class TrnMatrixService {
      *
      * @return 设置后的状态（恢复自动时返回 null）
      */
+    @Transactional(rollbackFor = Exception.class)
     public String setMonthStatus(TrnPlan plan, Integer month, String status, String remark) {
-        int m = TrnConstants.clampMonth(month);
+        int m = requireMonth(month);
         TrnPlanStatus exist = statusMapper.findOneRaw(plan.getId(), m);
         boolean clear = !StringUtils.hasText(status);
         if (clear) {
@@ -284,9 +298,7 @@ public class TrnMatrixService {
             return null;
         }
         if (!TrnConstants.isTrack(status)) {
-            throw new com.company.pm.common.exception.BizException(
-                    com.company.pm.common.api.ErrorCode.PARAM_INVALID,
-                    "状态只能是 DONE / PENDING / OVERDUE");
+            throw BizException.param("状态只能是 DONE / PENDING / OVERDUE");
         }
         if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
             throw com.company.pm.common.exception.BizException.conflict("计划已关闭，不能调整月度状态");
@@ -303,7 +315,7 @@ public class TrnMatrixService {
             months = TrnConstants.normMonths(months);
             plan.setMonths(TrnConstants.joinMonths(months));
             plan.setPlanMonth(months.get(0));
-            planMapper.updateById(plan);
+            RowGuard.updated(planMapper.updateById(plan), "培训计划已被他人修改，请刷新后重试");
         }
         if (exist == null) {
             TrnPlanStatus row = new TrnPlanStatus();
@@ -325,32 +337,31 @@ public class TrnMatrixService {
      * 把某个月从计划的培训月份里摘掉（矩阵里「取消该月」）。
      * 至少保留一个月，否则这条计划就彻底没有排期了。
      */
+    @Transactional(rollbackFor = Exception.class)
     public void removeMonth(Long planId, Integer month) {
         TrnPlan plan = planMapper.selectById(planId);
         if (plan == null) {
-            throw com.company.pm.common.exception.BizException.notFound("培训计划不存在或已删除");
+            throw BizException.notFound("培训计划不存在或已删除");
         }
         if (TrnConstants.STATUS_CLOSED.equals(plan.getStatus())) {
-            throw com.company.pm.common.exception.BizException.conflict("计划已关闭，不能取消培训月份");
+            throw BizException.conflict("计划已关闭，不能取消培训月份");
         }
         if (TrnConstants.STATUS_PUBLISHED.equals(plan.getStatus())) {
-            throw com.company.pm.common.exception.BizException.conflict("计划已发布，不能取消培训月份；请先撤回为草稿");
+            throw BizException.conflict("计划已发布，不能取消培训月份；请先撤回为草稿");
         }
-        int m = TrnConstants.clampMonth(month);
+        int m = requireMonth(month);
         List<Integer> months = new ArrayList<>(
                 TrnConstants.planMonths(plan.getMonths(), plan.getCycle(), plan.getPlanMonth()));
         if (!months.contains(m)) {
             return;
         }
         if (months.size() <= 1) {
-            throw new com.company.pm.common.exception.BizException(
-                    com.company.pm.common.api.ErrorCode.PARAM_INVALID,
-                    "至少要保留一个培训月份，想整条停掉请关闭计划");
+            throw BizException.param("至少要保留一个培训月份，想整条停掉请关闭计划");
         }
         months.remove(Integer.valueOf(m));
         plan.setMonths(TrnConstants.joinMonths(months));
         plan.setPlanMonth(months.get(0));
-        planMapper.updateById(plan);
+        RowGuard.updated(planMapper.updateById(plan), "培训计划已被他人修改，请刷新后重试");
         statusMapper.hardDelete(planId, m);
     }
 }

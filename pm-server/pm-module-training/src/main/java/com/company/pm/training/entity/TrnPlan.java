@@ -1,5 +1,7 @@
 package com.company.pm.training.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.company.pm.common.base.BaseEntity;
 import lombok.Data;
@@ -45,8 +47,10 @@ public class TrnPlan extends BaseEntity {
     private String form;
     /** DRAFT 草稿 / PUBLISHED 已发布 / CLOSED 已关闭 */
     private String status;
-    /** 发布时间 */
+    /** 发布时间（撤回草稿时需显式写回 NULL，故字段策略用 ALWAYS） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime publishedAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long publishedBy;
     private String remark;
 }

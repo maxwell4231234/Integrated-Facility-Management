@@ -6,6 +6,7 @@ import com.company.pm.common.api.PageResult;
 import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.excel.ExcelHelper;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.seq.SeqService;
@@ -28,8 +29,11 @@ import com.company.pm.system.service.JobLogService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -61,16 +65,20 @@ public class DocFileService {
     private final ArchiveService archiveService;
     private final FileStorageService storageService;
     private final JobLogService jobLogService;
+    /** 发布只把 DB 状态更新放事务里，PDF 转换/归档在提交后做，避免长事务锁表 */
+    private final TransactionTemplate txTemplate;
 
     public DocFileService(DocFileMapper fileMapper, DocVersionMapper versionMapper,
                           SeqService seqService, ArchiveService archiveService,
-                          FileStorageService storageService, JobLogService jobLogService) {
+                          FileStorageService storageService, JobLogService jobLogService,
+                          PlatformTransactionManager txManager) {
         this.fileMapper = fileMapper;
         this.versionMapper = versionMapper;
         this.seqService = seqService;
         this.archiveService = archiveService;
         this.storageService = storageService;
         this.jobLogService = jobLogService;
+        this.txTemplate = new TransactionTemplate(txManager);
     }
 
     // ---------------------------------------------------------------- 查询
@@ -171,7 +179,7 @@ public class DocFileService {
         AuditContext.setTargetId(id);
         apply(f, req);
         f.setFileNo(no);
-        fileMapper.updateById(f);
+        RowGuard.updated(fileMapper.updateById(f), "文件已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(f));
     }
 
@@ -230,14 +238,21 @@ public class DocFileService {
         v.setChangeNote(StringUtils.hasText(changeNote) ? changeNote.trim() : null);
         v.setUploadedBy(com.company.pm.common.security.UserContext.realName());
         v.setUploadedAt(LocalDateTime.now());
-        versionMapper.insert(v);
 
+        // 先按乐观锁回写台账：并发两次上传只有先提交的一方能过，
+        // 另一方 updateById 返回 0 行 → 1009，不会出现两个同号版本
         f.setVersionNo(next);
         f.setVerPath(stored.getRelPath());
         f.setVerName(stored.getOriginalName());
         f.setVerSize(stored.getSize());
         f.setStatus(DocConstants.ST_DRAFT);
-        fileMapper.updateById(f);
+        RowGuard.updated(fileMapper.updateById(f), "文件已被他人修改，请刷新后重试");
+        try {
+            versionMapper.insert(v);
+        } catch (DuplicateKeyException e) {
+            // 唯一键 (file_id, version_no) 兜底：撞键同样按并发冲突返回 1009
+            throw BizException.conflict("版本号已被他人占用，请刷新后重试");
+        }
         Map<String, Object> after = auditMap(f);
         after.put("versionNo", next);
         after.put("versionFileName", stored.getOriginalName());
@@ -254,7 +269,6 @@ public class DocFileService {
      * 发布：需管理密码（接口注解）。写 publish_date / effective_date，状态置 ACTIVE，
      * 并把当前版本转成 PDF 归档，命名 作业文件_<编号>_<名称>_V<版本>_yyyyMMdd_NN.pdf。
      */
-    @Transactional
     public Map<String, Object> publish(Long id, PublishRequest req) {
         DocFile f = getEntity(id);
         if (DocConstants.ST_OBSOLETE.equals(f.getStatus())) {
@@ -281,7 +295,9 @@ public class DocFileService {
         f.setStatus(DocConstants.ST_ACTIVE);
         f.setPublishDate(publishDate);
         f.setEffectiveDate(effectiveDate);
-        fileMapper.updateById(f);
+        // 事务里只做状态更新（乐观锁），提交后再做 LibreOffice 转换与归档文件写入
+        txTemplate.executeWithoutResult(status ->
+                RowGuard.updated(fileMapper.updateById(f), "文件已被他人修改，请刷新后重试"));
         AuditContext.setAfter(auditSnapshot(f));
 
         String archivedName = archiveQuietly(f, current);
@@ -317,9 +333,8 @@ public class DocFileService {
         }
         f.setStatus(DocConstants.ST_OBSOLETE);
         f.setRemark(remark);
-        fileMapper.updateById(f);
+        RowGuard.updated(fileMapper.updateById(f), "文件已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(f));
-        // updateById 忽略 null，这里没有要清空的字段，保持显式提醒：状态与备注都非空
         log.info("作业文件 {} 作废：{}", f.getFileNo(), note);
     }
 

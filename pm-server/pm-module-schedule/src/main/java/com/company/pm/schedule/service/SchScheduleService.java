@@ -7,6 +7,7 @@ import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.base.ModuleCode;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.excel.ExcelHelper;
 import com.company.pm.schedule.constant.SchConstants;
@@ -1148,7 +1149,7 @@ public class SchScheduleService {
             subCell.setSource(SchConstants.SOURCE_MANUAL);
             subCell.setSubstituteFor(target.getId());
             subCell.setIsSubstitute(1);
-            scheduleMapper.updateById(subCell);
+            RowGuard.updated(scheduleMapper.updateById(subCell), "该排班格已被他人修改，请刷新后重试");
             cellId = subCell.getId();
         }
 

@@ -46,6 +46,10 @@ public interface TrnRecordMapper extends BaseMapper<TrnRecord> {
             """)
     List<PlanMonthCount> selectMonthCounts(@Param("year") int year);
 
+    /** 按计划全量统计实施记录数（含所有创建人，不受数据范围影响）：删计划/撤回门禁用 */
+    @Select("SELECT COUNT(1) FROM trn_record WHERE plan_id = #{planId} AND deleted = 0")
+    long countByPlanAll(@Param("planId") Long planId);
+
     /** 计划 × 月份 的实施次数（矩阵用） */
     @lombok.Data
     class PlanMonthCount {

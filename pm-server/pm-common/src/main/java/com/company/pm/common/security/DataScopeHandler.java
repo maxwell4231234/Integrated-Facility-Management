@@ -44,10 +44,12 @@ public class DataScopeHandler implements MultiDataPermissionHandler {
         SCOPED_TABLES.put("mnt_work", "created_by");
         SCOPED_TABLES.put("mnt_report", "created_by");
         SCOPED_TABLES.put("trn_plan", "created_by");
-        SCOPED_TABLES.put("trn_record", "created_by");
         SCOPED_TABLES.put("ctr_contract", "created_by");
         SCOPED_TABLES.put("prj_project", "created_by");
         SCOPED_TABLES.put("doc_file", "created_by");
+        SCOPED_TABLES.put("tsk_task", "created_by");
+        // 说明（D-G）：trn_record / trn_attach / trn_plan_status / tsk_deliverable 不入白名单，
+        // 统一经所属主单据（trn_plan / tsk_task）的可见性校验；统计 SQL 只过滤主表一列，避免叠加少算。
 
         // 启动即自检：表达式拼错的话，这里就炸，而不是等到线上某次查询才发现
         try {
@@ -59,6 +61,10 @@ public class DataScopeHandler implements MultiDataPermissionHandler {
 
     @Override
     public Expression getSqlSegment(Table table, Expression where, String mappedStatementId) {
+        // 专用「忽略数据范围」查询：方法名以 IgnoreScope 结尾，用于跨部门一致性校验/反写
+        if (mappedStatementId != null && mappedStatementId.endsWith("IgnoreScope")) {
+            return null;
+        }
         LoginUser user = UserContext.get();
         if (user == null || !user.limitedData()) {
             return null;

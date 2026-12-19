@@ -1,6 +1,7 @@
 package com.company.pm.training.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.excel.ExcelHelper;
 import com.company.pm.common.excel.IndexedRow;
 import com.company.pm.training.constant.TrnConstants;
@@ -105,7 +106,7 @@ public class TrnImportService {
                 planMapper.insert(plan);
                 result.setCreated(result.getCreated() + 1);
             } else {
-                planMapper.updateById(plan);
+                RowGuard.updated(planMapper.updateById(plan), "培训计划已被他人修改，请刷新后重试");
                 result.setUpdated(result.getUpdated() + 1);
             }
         }

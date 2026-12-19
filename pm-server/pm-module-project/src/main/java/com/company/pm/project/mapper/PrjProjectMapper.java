@@ -24,7 +24,7 @@ public interface PrjProjectMapper extends BaseMapper<PrjProject> {
      * 逾期未完工的工程 id（门户提醒与列表「只看逾期」共用）。
      * 仅在需要落库标记时使用；展示层一律用 PrjConstants.overdue 实时算。
      */
-    @Select("SELECT id FROM prj_project WHERE deleted = 0 AND status != 'DONE' "
+    @Select("SELECT id FROM prj_project WHERE deleted = 0 AND status NOT IN ('DONE', 'ACCEPTED') "
             + "AND plan_end_date IS NOT NULL AND plan_end_date < #{today}")
     List<Long> selectOverdueIds(@Param("today") LocalDate today);
 }

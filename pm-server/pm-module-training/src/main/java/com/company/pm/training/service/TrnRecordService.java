@@ -126,6 +126,10 @@ public class TrnRecordService {
         if (r == null) {
             throw BizException.notFound("实施记录不存在或已删除");
         }
+        // 数据范围按所属计划判定（D-G）：看不到计划就一律按记录不存在处理
+        if (r.getPlanId() == null || planMapper.selectById(r.getPlanId()) == null) {
+            throw BizException.notFound("实施记录不存在或已删除");
+        }
         return r;
     }
 

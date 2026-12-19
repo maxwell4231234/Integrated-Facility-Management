@@ -1,6 +1,7 @@
 package com.company.pm.schedule.service;
 
 import com.company.pm.common.audit.AuditContext;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.schedule.dto.request.StaffSaveRequest;
@@ -115,7 +116,7 @@ public class SchStaffService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(s)).get(0), 2000));
         AuditContext.setTargetId(id);
         apply(s, req);
-        staffMapper.updateById(s);
+        RowGuard.updated(staffMapper.updateById(s), "人员已被他人修改，请刷新后重试");
         // 调岗：同步当前月及以后月份排布的岗位归属，历史月份保持不变
         if (!Objects.equals(oldPostId, s.getPostId()) && s.getPostId() != null) {
             LocalDate now = LocalDate.now();

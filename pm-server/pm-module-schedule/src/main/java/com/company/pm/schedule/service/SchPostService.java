@@ -2,6 +2,7 @@ package com.company.pm.schedule.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.pm.common.audit.AuditContext;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.schedule.constant.SchConstants;
@@ -214,7 +215,7 @@ public class SchPostService {
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVo(p), 2500));
         AuditContext.setTargetId(id);
         apply(p, req);
-        postMapper.updateById(p);
+        RowGuard.updated(postMapper.updateById(p), "岗位已被他人修改，请刷新后重试");
         if (req.getDemands() != null) {
             saveDemands(id, req.getDemands());
         }

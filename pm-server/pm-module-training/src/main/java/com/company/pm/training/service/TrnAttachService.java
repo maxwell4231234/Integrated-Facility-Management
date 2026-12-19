@@ -42,8 +42,11 @@ public class TrnAttachService {
         this.storageService = storageService;
     }
 
-    /** 某个计划下全部材料（课件 + 各记录的材料） */
+    /** 某个计划下全部材料（课件 + 各记录的材料）；先校验计划可见（不可见按不存在处理） */
     public List<AttachVo> listByPlan(Long planId, String kind) {
+        if (planId == null || planMapper.selectById(planId) == null) {
+            throw BizException.notFound("培训计划不存在或已删除");
+        }
         LambdaQueryWrapper<TrnAttach> w = new LambdaQueryWrapper<TrnAttach>()
                 .eq(TrnAttach::getPlanId, planId)
                 .eq(kind != null && !kind.isBlank(), TrnAttach::getKind, kind)
@@ -85,6 +88,9 @@ public class TrnAttachService {
             }
             planId = r.getPlanId();
             ownerPlan = planId == null ? null : planMapper.selectById(planId);
+            if (ownerPlan == null) {
+                throw BizException.notFound("培训计划不存在或已删除");
+            }
         } else {
             ownerPlan = planMapper.selectById(ownerId);
             if (ownerPlan == null) {
@@ -92,7 +98,7 @@ public class TrnAttachService {
             }
             planId = ownerPlan.getId();
         }
-        if (ownerPlan != null && TrnConstants.STATUS_CLOSED.equals(ownerPlan.getStatus())) {
+        if (TrnConstants.STATUS_CLOSED.equals(ownerPlan.getStatus())) {
             throw BizException.conflict("计划已关闭，不能上传材料");
         }
 
@@ -123,6 +129,10 @@ public class TrnAttachService {
     public TrnAttach getEntity(Long id) {
         TrnAttach a = attachMapper.selectById(id);
         if (a == null) {
+            throw BizException.notFound("附件不存在或已删除");
+        }
+        // 附件不单独进数据范围白名单（D-G）：按所属计划的可见性判定
+        if (a.getPlanId() == null || planMapper.selectById(a.getPlanId()) == null) {
             throw BizException.notFound("附件不存在或已删除");
         }
         return a;

@@ -378,6 +378,73 @@ async function main() {
   ok('导出 Content-Disposition 带文件名',
     (exp.headers.get('content-disposition') || '').includes('.xlsx'), exp.headers.get('content-disposition'))
 
+  // ---------------------------------------------------------------- S5-02 并发上传版本 / 并发发布与作废
+  const NO_D = `ZY-SMK-${stamp}-D`
+  const cD = await api('POST', '/doc/files', { fileNo: NO_D, name: `[SMK] 作业文件并发D-${stamp}`, category: 'GUIDE' })
+  const D = num(cD.data)
+  if (cD.code === 0) created.push(D)
+  const BIG_PDF = Buffer.concat([PDF, Buffer.alloc(1024 * 1024, 0x20)])
+  let uploadRace = null
+  let uploadTries = 0
+  let uploadBad = ''
+  for (let i = 1; i <= 20 && !uploadRace && !uploadBad; i++) {
+    uploadTries = i
+    const before = (await api('GET', `/doc/files/${D}/versions`)).data || []
+    const beforeNos = before.map((v) => num(v.versionNo)).sort((x, y) => x - y)
+    const maxBefore = beforeNos.length ? beforeNos[beforeNos.length - 1] : 0
+    const [ua, ub] = await Promise.all([
+      api('POST', `/doc/files/${D}/versions`, form(BIG_PDF, `raceA-${i}.pdf`, `并发A-${i}`)),
+      api('POST', `/doc/files/${D}/versions`, form(Buffer.concat([BIG_PDF, Buffer.from('B')]), `raceB-${i}.pdf`, `并发B-${i}`))
+    ])
+    const codes = [ua.code, ub.code].sort((x, y) => x - y)
+    if (codes[0] === 0 && codes[1] === 1009) {
+      const after = (await api('GET', `/doc/files/${D}/versions`)).data || []
+      uploadRace = {
+        beforeLen: before.length, afterLen: after.length, maxBefore,
+        afterNos: after.map((v) => num(v.versionNo)).sort((x, y) => x - y),
+        codes: `${ua.code}/${ub.code}`
+      }
+    } else if (!codes.every((c) => c === 0 || c === 1009)) {
+      uploadBad = `第${i}次非 0/1009：${ua.code}/${ub.code} ${ua.message || ''}|${ub.message || ''}`
+    }
+  }
+  const ur = uploadRace
+  ok('S5 并发两次上传同文件版本：一个成功一个 1009，版本号连续不重复',
+    !!ur && ur.afterLen === ur.beforeLen + 1
+    && ur.afterNos.length === new Set(ur.afterNos).size
+    && ur.afterNos[ur.afterNos.length - 1] === ur.maxBefore + 1,
+    uploadBad || (ur
+      ? `第${uploadTries}次 ${ur.codes} 版本 ${ur.maxBefore}→v${ur.afterNos[ur.afterNos.length - 1]}`
+      : `${uploadTries} 次尝试未撞上`))
+
+  let racePub = null
+  let pubBad = ''
+  let pubTries = 0
+  for (let i = 1; i <= 12 && !racePub && !pubBad; i++) {
+    pubTries = i
+    const noR = `ZY-SMK-${stamp}-R${i}`
+    const cf = await api('POST', '/doc/files', { fileNo: noR, name: `[SMK] 作业文件并发发布-${stamp}-${i}`, category: 'RULE' })
+    if (cf.code !== 0) { pubBad = `建文件失败 ${cf.code} ${cf.message || ''}`; break }
+    const fid = num(cf.data)
+    created.push(fid)
+    const uv = await api('POST', `/doc/files/${fid}/versions`, form(PDF, `pub-${i}.pdf`, '并发发布前置'))
+    if (uv.code !== 0) { pubBad = `上传版本失败 ${uv.code} ${uv.message || ''}`; break }
+    const [pp, oo] = await Promise.all([
+      api('POST', `/doc/files/${fid}/publish`, {}),
+      api('POST', `/doc/files/${fid}/obsolete`, { reason: `[SMK] 并发作废-${i}` })
+    ])
+    const codes = [pp.code, oo.code].sort((x, y) => x - y)
+    if (codes[0] === 0 && codes[1] === 1009) {
+      const after = (await api('GET', `/doc/files/${fid}`)).data || {}
+      racePub = { fid, codes: `${pp.code}/${oo.code}`, status: after.status, expect: pp.code === 0 ? 'ACTIVE' : 'OBSOLETE' }
+    } else if (!codes.every((c) => c === 0 || c === 1009)) {
+      pubBad = `第${i}次非 0/1009：${pp.code}/${oo.code} ${pp.message || ''}|${oo.message || ''}`
+    }
+  }
+  ok('S5 并发 publish 与 obsolete：一个成功一个 1009，库状态与成功方一致',
+    !!racePub && racePub.status === racePub.expect,
+    pubBad || (racePub ? `第${pubTries}次 ${racePub.codes} status=${racePub.status} 期望${racePub.expect}` : `${pubTries} 次尝试未撞上`))
+
   // ---------------------------------------------------------------- 同内容共享文件（S1）
   // 新建 C 上传与 A 的 V1 完全相同的 PDF（同月同内容 → 同一物理路径），删 C 后 A 历史版本仍可下载
   const c3 = await api('POST', '/doc/files', { fileNo: NO_C, name: NAME_C, category: 'GUIDE' })

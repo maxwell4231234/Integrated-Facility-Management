@@ -268,6 +268,25 @@ public class MntItemService {
      * 用 UpdateWrapper 显式 set，保证区间为空时也能把旧值清掉（updateById 会忽略 null）。
      * 只动这三个字段，不触发排程重算（合同区间变化不影响作业日期）。
      */
+    /**
+     * 合同模块专用：校验并锁定维保项目行（按 id 升序 FOR UPDATE），返回真实存在的 id。
+     * 用于「同一项目同一时间只允许一份有效合同」的并发串行化。
+     */
+    public List<Long> lockExistingItems(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return java.util.List.of();
+        }
+        java.util.List<Long> sorted = ids.stream().filter(java.util.Objects::nonNull)
+                .distinct().sorted().collect(java.util.stream.Collectors.toList());
+        java.util.List<Long> existing = new java.util.ArrayList<>();
+        for (Long id : sorted) {
+            if (itemMapper.lockOne(id) != null) {
+                existing.add(id);
+            }
+        }
+        return existing;
+    }
+
     @Transactional
     public void syncContract(Long itemId, String contractNo, LocalDate start, LocalDate end) {
         if (itemId == null) {

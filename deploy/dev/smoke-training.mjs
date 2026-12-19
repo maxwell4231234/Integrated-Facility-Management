@@ -340,6 +340,193 @@ ok('导入模板时示例行被跳过', num(impTpl.data.created) === 0 && num(im
   `created=${impTpl.data.created} skipped=${impTpl.data.skipped}`)
 ok('模板示例行未落库（计划数仍为 1）', num((await api('GET', `/training/plans?year=${year}`)).data.total) === 1)
 
+// ---------- S5-05 / S5-06 数据范围、矩阵事务、撤回清 null ----------
+const scopeYear = Number(process.env.PM_TRN_SCOPE_YEAR || 2097)
+const createdScopeRoles = []
+const createdScopeUsers = []
+async function apiAs(method, path, body, token) {
+  const headers = { Authorization: `Bearer ${token}` }
+  let payload
+  if (body instanceof FormData) payload = body
+  else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
+  const r = await fetch(BASE + path, { method, headers, body: payload })
+  return r.json().catch(() => ({}))
+}
+async function loginAs(username, password) {
+  const r = await fetch(BASE + '/system/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password })
+  })
+  const j = await r.json().catch(() => ({}))
+  if (j.code !== 0) throw new Error(`临时用户登录失败 ${username}: ${j.code} ${j.message || ''}`)
+  return j.data.token
+}
+async function cleanScopeYear() {
+  const list = (await api('GET', `/training/plans?year=${scopeYear}&page=1&size=100`)).data?.list || []
+  for (const p0 of list) {
+    const recs = (await api('GET', `/training/plans/${p0.id}/records`)).data || []
+    for (const r of recs) await api('DELETE', `/training/records/${r.id}`)
+    if (p0.status === 'PUBLISHED') await api('POST', `/training/plans/${p0.id}/unpublish`)
+    await api('DELETE', `/training/plans/${p0.id}`)
+  }
+}
+await cleanScopeYear()
+
+const trnScopeDigits = `${Date.now() % 1000000}`
+const trnScopeRoleId = num((await api('POST', '/system/roles', {
+  code: `SMKTR${trnScopeDigits}`, name: `培训冒烟临时角色-${Date.now()}`, remark: 'smoke-training S5'
+})).data)
+createdScopeRoles.push(trnScopeRoleId)
+const trnScopePerm = await api('PUT', `/system/roles/${trnScopeRoleId}/perms`, {
+  perms: [
+    'training.plans:view', 'training.plans:write', 'training.plans:delete',
+    'training.records:view', 'training.records:write', 'training.records:delete',
+    'training.attachments:view', 'training.attachments:write', 'training.attachments:delete'
+  ],
+  dataScope: 'SELF'
+})
+ok('S5 培训临时 SELF 角色创建并授权成功', trnScopeRoleId > 0 && trnScopePerm.code === 0,
+  `role=${trnScopeRoleId} ${trnScopePerm.code} ${trnScopePerm.message || ''}`)
+async function mkTrnUser(suffix) {
+  const username = `smktru_${trnScopeDigits}_${suffix}`
+  const realName = `培训冒烟临时用户${suffix}`
+  const r = await api('POST', '/system/users', {
+    username, realName, post: '验收', password: 'Test@123', status: 1, roleIds: [trnScopeRoleId]
+  })
+  if (r.code !== 0) throw new Error('创建培训临时用户失败：' + r.message)
+  const id = num(r.data)
+  createdScopeUsers.push({ id, username, realName })
+  const token = await loginAs(username, 'Test@123')
+  await apiAs('POST', '/system/manage-auth/verify', { password: MANAGE_PWD }, token)
+  return { id, token }
+}
+const tu1 = await mkTrnUser('t1')
+const tu2 = await mkTrnUser('t2')
+
+// T1 建计划 + 记录 + 课件
+const p2Create = await apiAs('POST', '/training/plans', {
+  year: scopeYear, topic: `S5-数据范围-${Date.now()}`, content: 'x', planMonth: 2, months: [2, 8, 9], hours: 1.5, form: 'ONSITE'
+}, tu1.token)
+const scopeP2 = num(p2Create.data)
+const scopeRec = await apiAs('POST', `/training/plans/${scopeP2}/records`, {
+  actualDate: `${scopeYear}-02-10`, attendees: [{ name: '张三' }]
+}, tu1.token)
+const scopeRecId = num(scopeRec.data)
+const tifFd = new FormData()
+tifFd.append('files', new Blob([Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x61])], { type: 'image/tiff' }), 's5.tif')
+const t1Up = await apiAs('POST', `/training/attachments?ownerType=PLAN&ownerId=${scopeP2}&kind=material`, tifFd, tu1.token)
+const t1AttId = num(t1Up.data?.[0]?.id)
+ok('S5 T1 自建计划/记录/上传课件成功',
+  p2Create.code === 0 && scopeRec.code === 0 && t1Up.code === 0 && !!t1AttId,
+  `${p2Create.code}/${scopeRec.code}/${t1Up.code}`)
+
+// T2（同为 SELF）看不到、也不能改 T1 的计划/记录/附件
+const t2Plan = await apiAs('GET', `/training/plans/${scopeP2}`, undefined, tu2.token)
+const t2RecList = await apiAs('GET', `/training/plans/${scopeP2}/records`, undefined, tu2.token)
+const t2RecPut = await apiAs('PUT', `/training/records/${scopeRecId}`, {
+  actualDate: `${scopeYear}-02-11`, attendees: []
+}, tu2.token)
+const t2RecDel = await apiAs('DELETE', `/training/records/${scopeRecId}`, undefined, tu2.token)
+const t2UpPlan = new FormData()
+t2UpPlan.append('files', new Blob([Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x62])], { type: 'image/tiff' }), 'x.tif')
+const t2AttUp = await apiAs('POST', `/training/attachments?ownerType=PLAN&ownerId=${scopeP2}&kind=material`, t2UpPlan, tu2.token)
+const t2UpRec = new FormData()
+t2UpRec.append('files', new Blob([Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x63])], { type: 'image/tiff' }), 'y.tif')
+const t2AttRec = await apiAs('POST', `/training/attachments?ownerType=RECORD&ownerId=${scopeRecId}&kind=sign`, t2UpRec, tu2.token)
+const t2AttList = await apiAs('GET', `/training/attachments?planId=${scopeP2}`, undefined, tu2.token)
+const t2AttDl = await apiAs('GET', `/training/attachments/${t1AttId}/download`, undefined, tu2.token)
+const t2AttDel = await apiAs('DELETE', `/training/attachments/${t1AttId}`, undefined, tu2.token)
+const t2MonthPut = await apiAs('PUT', `/training/plans/${scopeP2}/month-status`, { month: 2, status: 'DONE' }, tu2.token)
+const t2MonthDel = await apiAs('DELETE', `/training/plans/${scopeP2}/months/8`, undefined, tu2.token)
+const t2Codes = [t2Plan.code, t2RecList.code, t2RecPut.code, t2RecDel.code, t2AttUp.code,
+  t2AttRec.code, t2AttList.code, t2AttDl.code, t2AttDel.code, t2MonthPut.code, t2MonthDel.code]
+ok('S5 T2（SELF）对不可见计划的详情/记录/附件/月度状态/月份全部 1008',
+  t2Codes.every((c) => c === 1008), t2Codes.join(','))
+
+// 有记录的计划：受限用户（SELF）也不能绕过 delete/unpublish 的「有记录」拦截
+const p3Create = await apiAs('POST', '/training/plans', {
+  year: scopeYear, topic: `S5-撤回拦截-${Date.now()}`, content: 'x', planMonth: 4, hours: 1
+}, tu1.token)
+const scopeP3 = num(p3Create.data)
+const p3Pub = await apiAs('POST', `/training/plans/${scopeP3}/publish`, undefined, tu1.token)
+const p3RecAdmin = await api('POST', `/training/plans/${scopeP3}/records`, {
+  actualDate: `${scopeYear}-04-10`, attendees: []
+})
+const t1DelPlan = await apiAs('DELETE', `/training/plans/${scopeP3}`, undefined, tu1.token)
+const t1Unpub = await apiAs('POST', `/training/plans/${scopeP3}/unpublish`, undefined, tu1.token)
+ok('S5 受限用户对有记录计划（记录由他人录入）delete/unpublish 仍被 1009 拒',
+  p3Create.code === 0 && p3Pub.code === 0 && p3RecAdmin.code === 0
+  && t1DelPlan.code === 1009 && t1Unpub.code === 1009,
+  `create=${p3Create.code} pub=${p3Pub.code} rec=${p3RecAdmin.code} del=${t1DelPlan.code} unpub=${t1Unpub.code}`)
+
+// 删除记录后撤回成功，且 publishedAt/publishedBy 显式写回 NULL
+if (p3RecAdmin.code === 0) await api('DELETE', `/training/records/${num(p3RecAdmin.data)}`)
+const t1Unpub2 = await apiAs('POST', `/training/plans/${scopeP3}/unpublish`, undefined, tu1.token)
+const p3After = (await api('GET', `/training/plans/${scopeP3}`)).data || {}
+const p3AfterAdmin = await apiAs('GET', `/training/plans/${scopeP3}`, undefined, tu1.token)
+ok('S5 撤回草稿成功且 publishedAt 已清空为 NULL',
+  t1Unpub2.code === 0 && p3After.status === 'DRAFT' && p3After.publishedAt == null,
+  `unpub=${t1Unpub2.code} status=${p3After.status} publishedAt=${p3After.publishedAt ?? 'null'}`)
+
+// S5-06 非法月份/状态被拒且无部分写入
+const mPlan = await api('POST', '/training/plans', {
+  year: scopeYear, topic: `S5-矩阵事务-${Date.now()}`, content: 'x', planMonth: 3, months: [3], hours: 1
+})
+const mPid = num(mPlan.data)
+const mBadMonth = await api('PUT', `/training/plans/${mPid}/month-status`, { month: 13, status: 'DONE' })
+const mBadMonthDel = await api('DELETE', `/training/plans/${mPid}/months/13`, undefined)
+const mBadStatus = await api('PUT', `/training/plans/${mPid}/month-status`, { month: 3, status: 'BOGUS' })
+const mBadNewMonth = await api('PUT', `/training/plans/${mPid}/month-status`, { month: 7, status: 'BOGUS' })
+const mAfterBad = (await api('GET', `/training/plans/${mPid}`)).data || {}
+const mMxBad = (await api('GET', `/training/plans/matrix?year=${scopeYear}`)).data || {}
+const mRowBad = (mMxBad.rows || []).find((r) => num(r.id) === mPid) || {}
+const mCell = (m) => (mRowBad.cells || []).find((c) => num(c.month) === m) || {}
+ok('S5 非法月份/状态全部 1001 且计划月份与矩阵无部分写入',
+  mBadMonth.code === 1001 && mBadMonthDel.code === 1001 && mBadStatus.code === 1001 && mBadNewMonth.code === 1001
+  && (mAfterBad.months || []).join(',') === '3'
+  && mCell(7).hit === false && mCell(3).manual === false,
+  `codes=${mBadMonth.code},${mBadMonthDel.code},${mBadStatus.code},${mBadNewMonth.code} months=${(mAfterBad.months || []).join(',')} cell7hit=${mCell(7).hit} cell3manual=${mCell(3).manual}`)
+
+// 加月状态与 plan.months 同事务；连续两次同月设置结果一致
+const mSet1 = await api('PUT', `/training/plans/${mPid}/month-status`, { month: 5, status: 'PENDING' })
+const mAfterSet1 = (await api('GET', `/training/plans/${mPid}`)).data || {}
+const mMx1 = (await api('GET', `/training/plans/matrix?year=${scopeYear}`)).data || {}
+const mCell1 = ((mMx1.rows || []).find((r) => num(r.id) === mPid) || {}).cells || []
+const c5a = mCell1.find((c) => num(c.month) === 5) || {}
+const mSet2 = await api('PUT', `/training/plans/${mPid}/month-status`, { month: 5, status: 'PENDING' })
+const mMx2 = (await api('GET', `/training/plans/matrix?year=${scopeYear}`)).data || {}
+const mCell2 = (((mMx2.rows || []).find((r) => num(r.id) === mPid) || {}).cells || []).find((c) => num(c.month) === 5) || {}
+ok('S5 矩阵加月状态：plan.months 同事务落库，重复设置幂等一致',
+  mSet1.code === 0 && mSet2.code === 0
+  && (mAfterSet1.months || []).join(',') === '3,5'
+  && c5a.hit === true && c5a.manual === true && c5a.status === 'PENDING'
+  && mCell2.status === 'PENDING' && mCell2.manual === true,
+  `set=${mSet1.code},${mSet2.code} months=${(mAfterSet1.months || []).join(',')} cell=${c5a.status}/${c5a.manual}`)
+
+// 移除月份：至少保留一个月
+const mRm1 = await api('DELETE', `/training/plans/${mPid}/months/3`, undefined)
+const mAfterRm1 = (await api('GET', `/training/plans/${mPid}`)).data || {}
+const mRmLast = await api('DELETE', `/training/plans/${mPid}/months/5`, undefined)
+ok('S5 移除月份后至少保留一个月（删最后一个月 1001）',
+  mRm1.code === 0 && (mAfterRm1.months || []).join(',') === '5' && mRmLast.code === 1001,
+  `rm=${mRm1.code} months=${(mAfterRm1.months || []).join(',')} last=${mRmLast.code}`)
+
+// 清理隔离年度 2097 的测试数据与临时角色/用户
+await cleanScopeYear()
+for (const u of createdScopeUsers) {
+  await api('PUT', `/system/users/${u.id}`, {
+    username: u.username, realName: u.realName, post: '验收', status: 0, roleIds: []
+  }).catch(() => {})
+}
+for (const rid of createdScopeRoles) {
+  await api('DELETE', `/system/roles/${rid}`).catch(() => {})
+}
+const scopeLeft = await api('GET', `/training/plans?year=${scopeYear}&page=1&size=10`)
+ok('S5 隔离年度测试数据清理完成（残留 0）', num(scopeLeft.data?.total) === 0, `残留=${num(scopeLeft.data?.total)}`)
+
 // ---------- 审计 ----------
 // ---------- 清理：把隔离年度内的计划（含实施记录）全部删掉，保证脚本可重复执行 ----------
 // 有实施记录的计划不能直接删，先删记录再删计划；清理不成功下一轮会在「总数」类断言上报错。

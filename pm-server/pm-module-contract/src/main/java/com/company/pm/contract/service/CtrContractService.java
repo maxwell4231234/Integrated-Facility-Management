@@ -9,6 +9,7 @@ import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
 import com.company.pm.common.base.ModuleCode;
+import com.company.pm.common.base.RowGuard;
 import com.company.pm.common.exception.BizException;
 import com.company.pm.common.excel.ExcelHelper;
 import com.company.pm.common.mask.Mask;
@@ -47,6 +48,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -201,7 +203,7 @@ public class CtrContractService {
         apply(c, req, resolveSupplier(req.getSupplierId(), c.getSupplierId()));
         c.setContractNo(no);
         c.setStatus(CtrConstants.calcStatus(c.getStatus(), c.getEffectiveEnd(), LocalDate.now()));
-        contractMapper.updateById(c);
+        RowGuard.updated(contractMapper.updateById(c), "合同已被他人修改，请刷新后重试");
         if (req.getItemIds() != null) {
             saveItemsInternal(c, req.getItemIds());
         } else if (!Objects.equals(oldNo, no) || !Objects.equals(oldStart, c.getEffectiveStart())
@@ -209,6 +211,7 @@ public class CtrContractService {
             // 未传 itemIds 表示关联不变，但合同号/区间变了：仍要对现有项目重跑互斥校验并刷新反写
             Set<Long> current = new LinkedHashSet<>(itemIdsOf(id));
             if (!current.isEmpty()) {
+                lockItems(current);
                 checkItemConflict(c, current);
                 for (Long itemId : current) {
                     refreshItemContract(itemId);
@@ -257,7 +260,7 @@ public class CtrContractService {
         c.setStatus(CtrConstants.STATUS_TERMINATED);
         c.setTerminateDate(terminateDate);
         c.setTerminateReason(req.getReason().trim());
-        contractMapper.updateById(c);
+        RowGuard.updated(contractMapper.updateById(c), "合同已被他人修改，请刷新后重试");
         for (Long itemId : itemIdsOf(id)) {
             refreshItemContract(itemId);
         }
@@ -365,6 +368,8 @@ public class CtrContractService {
         Set<Long> olds = new HashSet<>(itemIdsOf(c.getId()));
 
         if (!wanted.isEmpty()) {
+            // 先校验 itemId 存在并锁行（按 id 升序），再查互斥：并发给同一项目挂不同合同只有一个能成
+            lockItems(wanted);
             checkItemConflict(c, wanted);
         }
 
@@ -400,7 +405,7 @@ public class CtrContractService {
             List<Long> contractIds = rels.stream().map(CtrItemRel::getContractId)
                     .filter(Objects::nonNull).distinct().collect(Collectors.toList());
             if (!contractIds.isEmpty()) {
-                for (CtrContract candidate : contractMapper.selectBatchIds(contractIds)) {
+                for (CtrContract candidate : contractMapper.selectByIdsIgnoreScope(contractIds)) {
                     if (CtrConstants.STATUS_TERMINATED.equals(candidate.getStatus())) {
                         continue;
                     }
@@ -433,6 +438,21 @@ public class CtrContractService {
         return a.getId() != null && b.getId() != null && a.getId() > b.getId();
     }
 
+    /** 校验并锁定维保项目行；不存在的 itemId 直接 1001，不产生任何关联写入 */
+    private void lockItems(Collection<Long> itemIds) {
+        List<Long> locked = itemService.lockExistingItems(itemIds);
+        Set<Long> exists = new HashSet<>(locked);
+        Set<Long> missing = new LinkedHashSet<>();
+        for (Long id : itemIds) {
+            if (id != null && !exists.contains(id)) {
+                missing.add(id);
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw BizException.param("维保项目不存在或已删除：" + missing);
+        }
+    }
+
     private void checkItemConflict(CtrContract c, Set<Long> itemIds) {
         // 这些项目已被哪些合同关联
         List<CtrItemRel> rels = relMapper.selectList(new LambdaQueryWrapper<CtrItemRel>()
@@ -441,8 +461,13 @@ public class CtrContractService {
         if (rels.isEmpty()) {
             return;
         }
-        Set<Long> otherIds = rels.stream().map(CtrItemRel::getContractId).collect(Collectors.toSet());
-        List<CtrContract> others = contractMapper.selectBatchIds(otherIds);
+        Set<Long> otherIds = rels.stream().map(CtrItemRel::getContractId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (otherIds.isEmpty()) {
+            return;
+        }
+        // 忽略数据范围取合同：受限角色（SELF/DEPT）也必须能发现其他部门/用户合同造成的互斥
+        List<CtrContract> others = contractMapper.selectByIdsIgnoreScope(otherIds);
         Map<Long, String> names = itemNameMap();
         for (CtrItemRel r : rels) {
             CtrContract other = others.stream()
@@ -453,8 +478,9 @@ public class CtrContractService {
             }
             if (CtrConstants.overlap(c.getEffectiveStart(), c.getEffectiveEnd(),
                     other.getEffectiveStart(), other.getEffectiveEnd())) {
+                // 冲突提示用通用文案，不暴露对方合同编号（可能属于别的部门/用户）
                 throw BizException.conflict("维保项目「" + names.getOrDefault(r.getItemId(), "项目#" + r.getItemId())
-                        + "」已由合同 " + other.getContractNo() + " 覆盖同期，一个项目同一时间只能有一份有效合同");
+                        + "」与该项目已有有效合同时间重叠，一个项目同一时间只能有一份有效合同");
             }
         }
     }
@@ -495,7 +521,7 @@ public class CtrContractService {
         // 直接覆盖台账指针；旧文件无引用后由 FileGcService 回收（同 MD5 同路径时不能物理删）
         c.setFilePath(stored.getRelPath());
         c.setFileName(stored.getOriginalName());
-        contractMapper.updateById(c);
+        RowGuard.updated(contractMapper.updateById(c), "合同已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(c));
         return toVos(List.of(c)).get(0);
     }
@@ -508,10 +534,10 @@ public class CtrContractService {
         }
         AuditContext.setTargetId(id);
         // 只清空台账指针；物理文件交给 FileGcService 回收
-        contractMapper.update(null, new LambdaUpdateWrapper<CtrContract>()
+        RowGuard.updated(contractMapper.update(null, new LambdaUpdateWrapper<CtrContract>()
                 .eq(CtrContract::getId, id)
                 .set(CtrContract::getFilePath, null)
-                .set(CtrContract::getFileName, null));
+                .set(CtrContract::getFileName, null)), "合同已被他人修改，请刷新后重试");
         AuditContext.setAfter("{\"id\":" + id + ",\"fileName\":null}");
     }
 
