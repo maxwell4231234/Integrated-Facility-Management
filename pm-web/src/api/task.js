@@ -19,8 +19,8 @@ export const taskComplete = (id) => request.post(`/task/tasks/${id}/complete`)
 export const taskCancel = (id, reason) => request.post(`/task/tasks/${id}/cancel`, null, { params: { reason } })
 export const taskExpiring = (days) => request.get('/task/tasks/expiring', { params: { days } })
 
-export const taskExport = (params) => download('/task/tasks/export', params, '工程任务台账.xlsx')
-export const taskTemplate = () => download('/task/tasks/template', {}, '工程任务导入模板.xlsx')
+export const taskExport = (params) => download('/task/tasks/export', params, '任务管理台账.xlsx')
+export const taskTemplate = () => download('/task/tasks/template', {}, '任务管理导入模板.xlsx')
 export const taskImport = (file, overwrite = false) => {
   const form = new FormData()
   form.append('file', file)

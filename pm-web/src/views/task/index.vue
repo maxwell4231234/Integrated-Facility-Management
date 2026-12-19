@@ -2,7 +2,7 @@
   <div class="page">
     <div class="page-head">
       <div class="head-left">
-        <h2>工程任务</h2>
+        <h2>任务管理</h2>
         <span class="sub">工程运维重要任务：谁做、何时做、进度多少、交什么交付物</span>
       </div>
       <div class="head-right">
@@ -295,7 +295,7 @@
     <input ref="delFileInput" type="file" style="display: none" @change="onDelFileChange" />
 
     <!-- 导入弹窗 -->
-    <el-dialog v-model="importVisible" title="导入工程任务" width="660px" :close-on-click-modal="false">
+    <el-dialog v-model="importVisible" title="导入任务" width="660px" :close-on-click-modal="false">
       <div class="import-tip">
         按「任务编号 / 任务名称 / 任务类型 / 优先级 / 责任人 / 计划开始 / 计划结束 / 进度 / 状态 / 任务描述 / 备注」识别列。
         任务编号留空自动生成。同名称同责任人视为同一条：不勾选覆盖则跳过。

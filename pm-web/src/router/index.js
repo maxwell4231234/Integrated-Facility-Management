@@ -155,7 +155,7 @@ const routes = [
         path: 'task/list',
         name: 'task-list',
         component: () => import('@/views/task/index.vue'),
-        meta: { title: '工程任务', module: 'task', action: 'view' }
+        meta: { title: '任务管理', module: 'task', action: 'view' }
       },
       {
         path: 'doc/list',

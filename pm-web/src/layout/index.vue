@@ -101,7 +101,7 @@
         <el-sub-menu v-if="can('task.tasks', 'view')" index="task">
           <template #title>
             <el-icon><List /></el-icon>
-            <span>工程任务</span>
+            <span>任务管理</span>
           </template>
           <el-menu-item index="/task/list">任务台账</el-menu-item>
         </el-sub-menu>

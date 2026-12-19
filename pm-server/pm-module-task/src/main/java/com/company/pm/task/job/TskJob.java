@@ -30,10 +30,10 @@ public class TskJob {
 
     @Scheduled(cron = "${app.jobs.task-remind-cron:0 0 9 * * ?}")
     public void remind() {
-        if (!jobLogService.tryLock("工程任务到期提醒", 10, "scheduler")) {
+        if (!jobLogService.tryLock("任务管理到期提醒", 10, "scheduler")) {
             return;
         }
-        Long logId = jobLogService.start("工程任务到期提醒", "cron");
+        Long logId = jobLogService.start("任务管理到期提醒", "cron");
         try {
             LocalDate today = LocalDate.now();
             List<String> terminal = List.of("DONE", "CANCELLED");
@@ -46,10 +46,10 @@ public class TskJob {
                     .notIn(TskTask::getStatus, terminal));
             jobLogService.finish(logId, "SUCCESS", "逾期 " + overdue + " 项，近 7 天到期 " + expiring + " 项");
         } catch (Exception e) {
-            log.warn("工程任务到期提醒执行失败：{}", e.getMessage());
+            log.warn("任务管理到期提醒执行失败：{}", e.getMessage());
             jobLogService.finish(logId, "FAILED", e.getMessage());
         } finally {
-            jobLogService.unlock("工程任务到期提醒");
+            jobLogService.unlock("任务管理到期提醒");
         }
     }
 }
