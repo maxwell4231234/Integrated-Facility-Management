@@ -164,15 +164,13 @@ public class DocFileService {
         fileMapper.updateById(f);
     }
 
-    /** 删整份文件：物理清理版本行（唯一键 (file_id, version_no) 逻辑删除会占位），并删磁盘文件 */
+    /** 删整份文件：物理清理版本行（唯一键 (file_id, version_no) 逻辑删除会占位），磁盘文件交给 FileGcService 回收 */
     @Transactional
     public void delete(Long id) {
         DocFile f = getEntity(id);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(f)).get(0), 4000));
         AuditContext.setTargetId(id);
-        for (DocVersion v : versionsOf(id)) {
-            storageService.delete(v.getFilePath());
-        }
+        // 只删台账（版本行物理删释放唯一键）；文件按 MD5 内容寻址，同内容可能被其他版本共用
         versionMapper.deleteByFile(id);
         fileMapper.deleteById(id);
     }

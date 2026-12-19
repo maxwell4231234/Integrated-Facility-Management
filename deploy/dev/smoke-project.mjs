@@ -142,8 +142,7 @@ const photoForm = (buf = PNG) => {
   f.append('file', new Blob([buf], { type: 'image/png' }), 'site.png')
   return f
 }
-// 存储按内容 MD5 去重、删资料会删物理文件：每类资料的内容必须不同，
-// 否则 SCHEME / COMPLETION / BOQ 共用同一份字节，删掉 BOQ 会连带删掉另外两份。
+// 存储按内容 MD5 去重：同内容资料共用物理文件，删除一份只删台账、不影响另一份（S1 回归）。
 const DOCX_OF = {}
 const docxFor = (key) => (DOCX_OF[key] ||= makeDocx(`工程施工回归测试资料（${key}）：本文件由 smoke-project.mjs 生成，仅用于验证 Office 预览链路。`))
 const docForm = (category, fileName, buf, type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') => {
@@ -443,8 +442,9 @@ try {
   const docsA = (await api('GET', `/project/projects/${A}/docs`)).data || []
   ok('资料列表 4 份且带文件大小', docsA.length === 4 && num(docsA[0].fileSize) > 0)
 
-  // 工程清单（BOQ）：一类独立资料，不参与完整性判定
-  const dBoq = await api('POST', `/project/projects/${A}/docs`, docForm('BOQ', '工程量清单.docx'))
+  // 工程清单（BOQ）：一类独立资料，不参与完整性判定；故意与施工方案同内容（共用 MD5 物理文件）
+  const dBoq = await api('POST', `/project/projects/${A}/docs`,
+    docForm('BOQ', '工程量清单.docx', docxFor('施工方案.docx')))
   ok('上传工程清单成功（BOQ 类别）', dBoq.code === 0 && dBoq.data?.category === 'BOQ', dBoq.message)
   ok('工程清单类别标签为「工程清单」', dBoq.data?.categoryLabel === '工程清单', dBoq.data?.categoryLabel)
   const missBoq = (await api('GET', `/project/projects/${A}/docs/missing`)).data || {}
@@ -454,7 +454,14 @@ try {
   const boqDl = await raw('GET', `/project/projects/${A}/docs/${num(dBoq.data.id)}/file`)
   ok('工程清单可下载（附件流）',
     boqDl.status === 200 && /attachment/.test(boqDl.headers.get('content-disposition') || ''), `${boqDl.status}`)
-  await api('DELETE', `/project/projects/${A}/docs/${num(dBoq.data.id)}`)
+  const delBoq = await api('DELETE', `/project/projects/${A}/docs/${num(dBoq.data.id)}`)
+  const schemeAfterBoq = await raw('GET', `/project/projects/${A}/docs/${num(dScheme.data.id)}/file`)
+  ok('同内容资料删 BOQ 后施工方案仍可下载（不物理删共享文件）',
+    delBoq.code === 0 && schemeAfterBoq.status === 200 && schemeAfterBoq.buf.length > 0,
+    `del=${delBoq.code} dl=${schemeAfterBoq.status} ${schemeAfterBoq.buf?.length}B`)
+  ok('共享文件删除后方案下载字节与上传一致',
+    schemeAfterBoq.status === 200 && schemeAfterBoq.buf.equals(docxFor('施工方案.docx')),
+    `${schemeAfterBoq.buf?.length} vs ${docxFor('施工方案.docx').length}`)
 
   const badCat = await api('POST', `/project/projects/${A}/docs`, docForm('XX', 'x.docx'))
   ok('未知资料类别被拒（1001）', badCat.code === 1001, badCat.message)

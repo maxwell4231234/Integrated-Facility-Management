@@ -211,9 +211,7 @@ public class CtrContractService {
             itemService.clearContract(itemId, c.getContractNo());
         }
         relMapper.deleteByContract(id);
-        if (StringUtils.hasText(c.getFilePath())) {
-            storageService.delete(c.getFilePath());
-        }
+        // 只删台账：扫描件按内容 MD5 共享，物理文件交给 FileGcService 回收
         contractMapper.deleteById(id);
     }
 
@@ -417,9 +415,7 @@ public class CtrContractService {
         StoredFile stored = storageService.store(file, CtrConstants.MODULE, "contract");
         AuditContext.setBefore("{\"fileName\":\"" + (c.getFileName() == null ? "" : c.getFileName()) + "\"}");
         AuditContext.setTargetId(id);
-        if (StringUtils.hasText(c.getFilePath())) {
-            storageService.delete(c.getFilePath());
-        }
+        // 直接覆盖台账指针；旧文件无引用后由 FileGcService 回收（同 MD5 同路径时不能物理删）
         c.setFilePath(stored.getRelPath());
         c.setFileName(stored.getOriginalName());
         contractMapper.updateById(c);
@@ -430,9 +426,7 @@ public class CtrContractService {
     public void deleteFile(Long id) {
         CtrContract c = getEntity(id);
         AuditContext.setTargetId(id);
-        if (StringUtils.hasText(c.getFilePath())) {
-            storageService.delete(c.getFilePath());
-        }
+        // 只清空台账指针；物理文件交给 FileGcService 回收
         contractMapper.update(null, new LambdaUpdateWrapper<CtrContract>()
                 .eq(CtrContract::getId, id)
                 .set(CtrContract::getFilePath, null)

@@ -246,14 +246,7 @@ public class PrjProjectService {
         PrjProject p = getEntity(id);
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(p)).get(0), 4000));
         AuditContext.setTargetId(id);
-        for (PrjArchive d : docsOf(id)) {
-            storageService.delete(d.getFilePath());
-        }
-        for (PrjProgress r : progressOf(id)) {
-            for (String path : splitPaths(r.getPhotoPaths())) {
-                storageService.delete(path);
-            }
-        }
+        // 只删台账：文件按 MD5 内容寻址共享，物理文件交给 FileGcService 统一回收
         archiveMapper.deleteByProject(id);
         progressMapper.deleteByProject(id);
         projectMapper.deleteById(id);
@@ -476,8 +469,8 @@ public class PrjProjectService {
     public void deleteDoc(Long projectId, Long docId) {
         PrjArchive d = docEntity(projectId, docId);
         AuditContext.setBefore("{\"fileName\":\"" + d.getFileName() + "\"}");
-        AuditContext.setTargetId(projectId);
-        storageService.delete(d.getFilePath());
+        AuditContext.setTargetId(docId);
+        // 只逻辑删资料行；物理文件由 FileGcService 按引用回收（同内容可能被其他资料/工程共用）
         archiveMapper.deleteById(docId);
     }
 

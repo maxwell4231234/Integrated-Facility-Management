@@ -430,6 +430,27 @@ ok('图片预览内联返回 image/png',
   pv.status === 200 && (pv.headers.get('content-type') || '').includes('image/png') && pv.buf.equals(PNG),
   pv.headers.get('content-type'))
 
+// 同内容重新上传（S1）：store 返回同一 MD5 路径，修复前会紧接着把刚返回的文件物理删掉
+const fdSame = new FormData()
+fdSame.append('file', new Blob([PNG], { type: 'image/png' }), '同内容替换.png')
+const upSame = await api('POST', `/contract/contracts/${id1}/file`, fdSame)
+const dlSame = await raw('GET', `/contract/contracts/${id1}/file`)
+ok('同内容重新上传扫描件后仍可下载（不物理删共享文件）',
+  upSame.code === 0 && dlSame.status === 200 && dlSame.buf.equals(PNG),
+  `up=${upSame.code} dl=${dlSame.status} ${dlSame.buf?.length}B`)
+
+// 两份合同共享同一扫描件：删 id2 的扫描件后，id1 仍可下载（修复前会误删同 MD5 物理文件）
+const fd2 = new FormData()
+fd2.append('file', new Blob([PNG], { type: 'image/png' }), '另一份合同同一扫描件.png')
+const up2 = await api('POST', `/contract/contracts/${id2}/file`, fd2)
+ok('第二份合同上传同内容扫描件', up2.code === 0, up2.message)
+const delShared = await api('DELETE', `/contract/contracts/${id2}/file`)
+ok('删除第二份合同的扫描件', delShared.code === 0, delShared.message)
+const dlShared = await raw('GET', `/contract/contracts/${id1}/file`)
+ok('共享扫描件删一份后另一份仍可下载',
+  dlShared.status === 200 && dlShared.buf.equals(PNG),
+  `dl=${dlShared.status} ${dlShared.buf?.length}B`)
+
 const delFile = await api('DELETE', `/contract/contracts/${id1}/file`)
 ok('删除扫描件', delFile.code === 0 &&
   (await api('GET', `/contract/contracts/${id1}`)).data.hasFile === false)

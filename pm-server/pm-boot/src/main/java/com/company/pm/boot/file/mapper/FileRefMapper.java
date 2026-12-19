@@ -41,6 +41,15 @@ public interface FileRefMapper {
     @Select("SELECT file_path FROM eqp_attach WHERE deleted = 0 AND file_path IS NOT NULL")
     List<String> eqpAttach();
 
+    @Select("SELECT file_path FROM tsk_deliverable WHERE deleted = 0 "
+            + "AND file_path IS NOT NULL AND file_path <> ''")
+    List<String> tskDeliverableFilePaths();
+
+    /** 任务进度现场照片，逗号分隔的多路径 */
+    @Select("SELECT photo_paths FROM tsk_progress WHERE deleted = 0 "
+            + "AND photo_paths IS NOT NULL AND photo_paths <> ''")
+    List<String> tskProgressPhotoPaths();
+
     @Select("SELECT file_path FROM mnt_report_photo WHERE deleted = 0 AND file_path IS NOT NULL")
     List<String> mntReportPhoto();
 

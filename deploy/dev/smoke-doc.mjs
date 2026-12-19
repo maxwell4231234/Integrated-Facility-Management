@@ -31,8 +31,10 @@ const now = new Date()
 const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
 const NO_A = `ZY-SMK-${stamp}-A`
 const NO_B = `ZY-SMK-${stamp}-B`
+const NO_C = `ZY-SMK-${stamp}-C`
 const NAME_A = `[SMK] 作业文件回归A-${stamp}`
 const NAME_B = `[SMK] 作业文件回归B-${stamp}`
+const NAME_C = `[SMK] 作业文件回归C-${stamp}`
 
 async function request(method, path, body, opts = {}) {
   const headers = {}
@@ -361,6 +363,20 @@ async function main() {
   ok('导出为 xlsx（zip 头 PK）', exp.buf.slice(0, 2).toString() === 'PK', exp.buf.slice(0, 2).toString())
   ok('导出 Content-Disposition 带文件名',
     (exp.headers.get('content-disposition') || '').includes('.xlsx'), exp.headers.get('content-disposition'))
+
+  // ---------------------------------------------------------------- 同内容共享文件（S1）
+  // 新建 C 上传与 A 的 V1 完全相同的 PDF（同月同内容 → 同一物理路径），删 C 后 A 历史版本仍可下载
+  const c3 = await api('POST', '/doc/files', { fileNo: NO_C, name: NAME_C, category: 'GUIDE' })
+  const C = num(c3.data)
+  if (c3.code === 0) created.push(C)
+  const vC = await api('POST', `/doc/files/${C}/versions`, form(PDF, '巡检指导书.pdf', '同内容共享'))
+  ok('新建同内容文件 C 并上传同一 PDF', c3.code === 0 && vC.code === 0, `${c3.code}/${vC.code}`)
+  const delShared = await api('DELETE', `/doc/files/${C}`)
+  ok('删除同内容文件 C 成功', delShared.code === 0, delShared.message)
+  const dlShared = await raw('GET', `/doc/files/${A}/versions/${num(vlist.data[1].id)}/file`)
+  ok('删 C 后 A 的同内容历史版本仍可下载',
+    dlShared.status === 200 && dlShared.buf.equals(PDF),
+    `status=${dlShared.status} ${dlShared.buf?.length} vs ${PDF.length}`)
 
   // ---------------------------------------------------------------- 删除级联
   const del = await api('DELETE', `/doc/files/${A}`)

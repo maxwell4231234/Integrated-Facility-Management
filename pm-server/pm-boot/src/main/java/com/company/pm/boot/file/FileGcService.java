@@ -33,6 +33,7 @@ import java.util.stream.Stream;
  * <p>判定「有引用」的口径（全部取 deleted = 0 的行）：
  * <ul>
  *   <li>mnt_work_attach / trn_attach / ctr_contract / prj_archive / doc_version / eqp_attach / mnt_report_photo 的 file_path</li>
+ *   <li>tsk_deliverable.file_path 与 tsk_progress.photo_paths（任务交付物 / 任务现场照片）</li>
  *   <li>prj_progress.photo_paths（逗号分隔多路径）</li>
  *   <li>mnt_report.bundle_path 指向的整个目录（报告包里的照片、json、pdf 不逐条登记）</li>
  * </ul>
@@ -145,9 +146,27 @@ public class FileGcService {
         addAll(refs, refMapper.prjArchive());
         addAll(refs, refMapper.docVersion());
         addAll(refs, refMapper.eqpAttach());
+        addAll(refs, refMapper.tskDeliverableFilePaths());
         addAll(refs, refMapper.mntReportPhoto());
         addAll(refs, refMapper.insRecordPhoto());
-        for (String paths : refMapper.prjProgressPhotoPaths()) {
+        addPhotoPaths(refs, refMapper.prjProgressPhotoPaths());
+        addPhotoPaths(refs, refMapper.tskProgressPhotoPaths());
+        return refs;
+    }
+
+    /** 报告包目录前缀，统一补上结尾的 '/' */
+    public List<String> bundlePrefixes() {
+        return refMapper.mntReportBundlePaths().stream()
+                .filter(s -> s != null && !s.isBlank())
+                .map(s -> s.endsWith("/") ? s : s + "/")
+                .toList();
+    }
+
+    private static void addPhotoPaths(Set<String> refs, List<String> rows) {
+        if (rows == null) {
+            return;
+        }
+        for (String paths : rows) {
             if (paths == null) {
                 continue;
             }
@@ -158,15 +177,6 @@ public class FileGcService {
                 }
             }
         }
-        return refs;
-    }
-
-    /** 报告包目录前缀，统一补上结尾的 '/' */
-    public List<String> bundlePrefixes() {
-        return refMapper.mntReportBundlePaths().stream()
-                .filter(s -> s != null && !s.isBlank())
-                .map(s -> s.endsWith("/") ? s : s + "/")
-                .toList();
     }
 
     private static void addAll(Set<String> target, List<String> values) {
