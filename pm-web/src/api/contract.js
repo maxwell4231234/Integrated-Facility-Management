@@ -34,9 +34,15 @@ export const deleteFile = (id) => request.delete(`/contract/contracts/${id}/file
 /** 预览 / 下载要走鉴权头，用 blob 转 objectURL；调用方负责 revoke */
 export async function fileBlobUrl(id, preview = false) {
   const resp = await request.get(`/contract/contracts/${id}/file${preview ? '/preview' : ''}`, {
-    responseType: 'blob'
+    responseType: 'blob',
+    // 204（Office 转 PDF 失败）/ 415（格式不支持）/ 404 不按网络异常处理，交由调用方提示「请下载查看」
+    validateStatus: (s) => (s >= 200 && s < 300) || s === 404 || s === 415
   })
-  return URL.createObjectURL(resp.data)
+  // 204 无内容、格式不支持或空 blob 都无法预览：返回 null，避免把空白 blob 塞进 iframe
+  if (!resp || resp.status === 204 || resp.status === 404 || resp.status === 415) return null
+  const blob = resp.data
+  if (!blob || blob.size === 0) return null
+  return URL.createObjectURL(blob)
 }
 
 export async function fileDownload(id, fileName = 'contract') {

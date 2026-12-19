@@ -57,7 +57,8 @@ async function api(method, path, body) {
 async function apiAs(method, path, body, token) {
   const headers = { Authorization: `Bearer ${token}` }
   let payload
-  if (body !== undefined) {
+  if (body instanceof FormData) payload = body
+  else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }
@@ -73,9 +74,9 @@ async function loginAs(username, password) {
   if (j.code !== 0) throw new Error(`临时用户登录失败 ${username}: ${j.code} ${j.message || ''}`)
   return j.data.token
 }
-async function raw(method, path, body, auth = true) {
+async function raw(method, path, body, auth = true, token = null) {
   const headers = {}
-  if (auth) headers.Authorization = `Bearer ${TOKEN}`
+  if (auth) headers.Authorization = `Bearer ${token || TOKEN}`
   let payload
   if (body instanceof FormData) payload = body
   else if (body !== undefined) {
@@ -521,6 +522,9 @@ ok('导出台账返回 xlsx（zip 头 PK）',
   exp.status === 200 && exp.buf.length > 2000 && exp.buf[0] === 0x50 && exp.buf[1] === 0x4b,
   `${exp.buf.length}B / ${exp.headers.get('content-type')}`)
 
+ok('S6 合同导出未超上限不带截断头', !exp.headers.get('x-export-truncated'),
+  String(exp.headers.get('x-export-truncated')))
+
 const arcs = await archivesOf()
 const arcNames = arcs.map((a) => a.fileName)
 const arcTriggers = new Set(arcs.map((a) => a.triggerType))
@@ -675,6 +679,98 @@ const cGapItems = (await api('GET', `/contract/contracts/${cGap}/items`)).data |
 ok('S5 关联不存在的 itemId 返回 1001 且无关联行',
   relBad.code === 1001 && cGapItems.length === 0,
   `code=${relBad.code} items=${cGapItems.length} msg=${relBad.message || ''}`)
+
+// ---------- S6-06 到期清单边界 / 概览聚合 / 已终止扫描件只读 / 只读角色 ----------
+const s6ExpBadBig = await api('GET', '/contract/contracts/expiring?days=2147483647')
+ok('S6 expiring 天数超大（2147483647）返回 1001 非 500',
+  s6ExpBadBig.code === 1001, `${s6ExpBadBig.code} ${s6ExpBadBig.message || ''}`)
+const s6ExpBadNeg = await api('GET', '/contract/contracts/expiring?days=-1')
+ok('S6 expiring 负数返回 1001', s6ExpBadNeg.code === 1001, `${s6ExpBadNeg.code} ${s6ExpBadNeg.message || ''}`)
+const s6ExpBadMax = await api('GET', '/contract/contracts/expiring?days=3651')
+ok('S6 expiring 超过 3650 返回 1001', s6ExpBadMax.code === 1001, `${s6ExpBadMax.code} ${s6ExpBadMax.message || ''}`)
+const s6ExpZero = await api('GET', '/contract/contracts/expiring?days=0')
+ok('S6 expiring days=0 合法（仅今天到期）', s6ExpZero.code === 0, `${s6ExpZero.code} ${s6ExpZero.message || ''}`)
+const s6ExpMax = await api('GET', '/contract/contracts/expiring?days=3650')
+ok('S6 expiring days=3650 合法且条数不超过上限 200',
+  s6ExpMax.code === 0 && (s6ExpMax.data || []).length <= 200,
+  `${s6ExpMax.code} ${(s6ExpMax.data || []).length} 条`)
+
+const s6Dash2 = (await api('GET', '/contract/dashboard')).data || {}
+const s6TypeStats = s6Dash2.byType || []
+ok('S6 概览 byType 固定三类顺序 SERVICE,ENGINEERING,PURCHASE',
+  s6TypeStats.map((x) => x.type).join(',') === 'SERVICE,ENGINEERING,PURCHASE',
+  s6TypeStats.map((x) => `${x.type}:${x.count}`).join(','))
+ok('S6 概览 byType 计数之和 = total',
+  s6TypeStats.reduce((s2, x) => s2 + num(x.count), 0) === num(s6Dash2.total),
+  `${s6TypeStats.reduce((s2, x) => s2 + num(x.count), 0)} vs ${s6Dash2.total}`)
+ok('S6 概览 byType 金额之和 = amountTotal',
+  Math.abs(s6TypeStats.reduce((s2, x) => s2 + num(x.amount), 0) - num(s6Dash2.amountTotal)) < 0.01,
+  `${s6TypeStats.reduce((s2, x) => s2 + num(x.amount), 0)} vs ${s6Dash2.amountTotal}`)
+const s6Exp90Again = await api('GET', '/contract/contracts/expiring?days=90')
+ok('S6 概览档位固定 90/30/7，90 档 = expiring 接口条数',
+  (s6Dash2.buckets || []).map((b) => b.days).join(',') === '90,30,7'
+  && num(s6Dash2.buckets[0].count) === num(s6Dash2.expiring)
+  && num(s6Dash2.buckets[0].count) === (s6Exp90Again.data || []).length,
+  (s6Dash2.buckets || []).map((b) => `${b.days}:${b.count}`).join(',')
+  + ` expiring=${s6Dash2.expiring} api=${(s6Exp90Again.data || []).length}`)
+
+// 只读角色（仅 contract.contracts:view + ALL）：能看合同、预览/下载扫描件，不能改关联/上传
+const s6RoRoleId = num((await api('POST', '/system/roles', {
+  code: `SMKRO${s5Digits}`, name: `合同只读角色-${stamp}`, remark: TAG
+})).data)
+createdRoles.push(s6RoRoleId)
+const s6RoPerm = await api('PUT', `/system/roles/${s6RoRoleId}/perms`, {
+  perms: ['contract.contracts:view'], dataScope: 'ALL'
+})
+const s6RoUsername = `smkro_${s5Digits}`
+const s6RoRealName = `合同只读用户-${stamp}`
+const s6RoCreate = await api('POST', '/system/users', {
+  username: s6RoUsername, realName: s6RoRealName, post: '验收', password: 'Test@123', status: 1, roleIds: [s6RoRoleId]
+})
+if (s6RoCreate.code === 0) {
+  const s6RoId = num(s6RoCreate.data)
+  createdUsers.push({ id: s6RoId, username: s6RoUsername, realName: s6RoRealName, post: '验收' })
+}
+const s6RoToken = await loginAs(s6RoUsername, 'Test@123')
+ok('S6 只读角色创建并登录成功', s6RoRoleId > 0 && s6RoPerm.code === 0 && !!s6RoToken,
+  `role=${s6RoRoleId} perm=${s6RoPerm.code} ${s6RoPerm.message || ''}`)
+
+// 只读用例专用合同（管理员建 + 上传扫描件，前面的合同扫描件已随用例删掉）
+const s6RoCr = await api('POST', '/contract/contracts', {
+  name: `${TAG} S6-只读扫描件合同-${stamp}`, partyB: '只读测试供应商', type: 'SERVICE',
+  effectiveStart: d(-1), effectiveEnd: d(30), amount: 500, payMethod: 'ONCE'
+})
+const s6RoCid = num(s6RoCr.data)
+if (s6RoCr.code === 0) createdIds.push(s6RoCid)
+const s6RoFd = new FormData()
+s6RoFd.append('file', new Blob([PNG], { type: 'image/png' }), '只读预览扫描件.png')
+const s6RoUpAdmin = s6RoCid
+  ? await api('POST', `/contract/contracts/${s6RoCid}/file`, s6RoFd)
+  : { code: -1, message: '建合同失败' }
+ok('S6 只读用例前置：管理员建合同并上传扫描件',
+  s6RoCr.code === 0 && s6RoUpAdmin.code === 0,
+  `${s6RoCr.code}/${s6RoUpAdmin.code} ${s6RoCr.message || s6RoUpAdmin.message || ''}`)
+
+const s6RoList = await apiAs('GET', `/contract/contracts?page=1&size=100&keyword=${encodeURIComponent(TAG)}`,
+  undefined, s6RoToken)
+const s6RoRow = (s6RoList?.data?.list || []).find((r) => num(r.id) === s6RoCid)
+ok('S6 只读用户可查看合同列表并看到已上传扫描件的合同',
+  s6RoList.code === 0 && !!s6RoRow && s6RoRow.hasFile === true,
+  `code=${s6RoList?.code} found=${!!s6RoRow} hasFile=${s6RoRow?.hasFile}`)
+const s6RoPrev = await raw('GET', `/contract/contracts/${s6RoCid}/file/preview`, undefined, true, s6RoToken)
+ok('S6 只读用户可预览扫描件（200 image/png）',
+  s6RoPrev.status === 200 && (s6RoPrev.headers.get('content-type') || '').includes('image/png')
+  && s6RoPrev.buf.equals(PNG),
+  `status=${s6RoPrev.status} ${s6RoPrev.headers.get('content-type')} ${s6RoPrev.buf.length}B`)
+const s6RoDl = await raw('GET', `/contract/contracts/${s6RoCid}/file`, undefined, true, s6RoToken)
+ok('S6 只读用户可下载扫描件（200 字节一致）',
+  s6RoDl.status === 200 && s6RoDl.buf.equals(PNG), `status=${s6RoDl.status} ${s6RoDl.buf.length}B`)
+const s6RoSaveRel = await apiAs('PUT', `/contract/contracts/${s6RoCid}/items`, { itemIds: [] }, s6RoToken)
+ok('S6 只读用户保存关联被拒 1006', s6RoSaveRel.code === 1006, `${s6RoSaveRel.code} ${s6RoSaveRel.message || ''}`)
+const s6FdRo = new FormData()
+s6FdRo.append('file', new Blob([PNG], { type: 'image/png' }), 'ro.png')
+const s6RoUp = await apiAs('POST', `/contract/contracts/${s6RoCid}/file`, s6FdRo, s6RoToken)
+ok('S6 只读用户上传扫描件被拒 1006', s6RoUp.code === 1006, `${s6RoUp.code} ${s6RoUp.message || ''}`)
 
 // ---------- 删除（软删） ----------
 const del = await api('DELETE', `/contract/contracts/${id1}`)

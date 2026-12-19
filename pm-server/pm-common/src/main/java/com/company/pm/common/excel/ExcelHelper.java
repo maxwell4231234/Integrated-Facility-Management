@@ -25,16 +25,49 @@ public final class ExcelHelper {
     public static <T> void write(HttpServletResponse response, String fileName, String sheet,
                                  Class<T> head, List<T> data) {
         try {
-            response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-            response.setCharacterEncoding("utf-8");
-            String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
-            response.setHeader("Content-Disposition",
-                    "attachment;filename=" + encoded + ".xlsx;filename*=UTF-8''" + encoded + ".xlsx");
-            response.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+            applyHeaders(response, fileName);
             EasyExcel.write(response.getOutputStream(), head).sheet(sheet).doWrite(data);
         } catch (IOException e) {
             throw new BizException("导出失败：" + e.getMessage());
         }
+    }
+
+    /**
+     * 先序列化到内存（xlsx 字节）。用于「导出内容与归档文件同源」：只序列化一次，
+     * 响应输出与归档保存复用同一份字节，不再二次 EasyExcel 写盘（S6-06 合同导出）。
+     */
+    public static <T> byte[] toBytes(String sheet, Class<T> head, List<T> data) {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        EasyExcel.write(bos, head).sheet(sheet).doWrite(data);
+        return bos.toByteArray();
+    }
+
+    /**
+     * 输出已生成好的 xlsx 字节（与 {@link #write} 响应头一致）。
+     * 调用方若已设置 {@code X-Export-Truncated} 等响应头并写好了
+     * {@code Access-Control-Expose-Headers}，这里保留原值不覆盖。
+     */
+    public static void write(HttpServletResponse response, String fileName, byte[] bytes) {
+        try {
+            applyHeaders(response, fileName);
+            response.setContentLength(bytes.length);
+            response.getOutputStream().write(bytes);
+            response.getOutputStream().flush();
+        } catch (IOException e) {
+            throw new BizException("导出失败：" + e.getMessage());
+        }
+    }
+
+    private static void applyHeaders(HttpServletResponse response, String fileName) {
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setCharacterEncoding("utf-8");
+        String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        response.setHeader("Content-Disposition",
+                "attachment;filename=" + encoded + ".xlsx;filename*=UTF-8''" + encoded + ".xlsx");
+        // 调用方可能已追加导出截断提示头（X-Export-Truncated 等），已设置时保留原值
+        String expose = response.getHeader("Access-Control-Expose-Headers");
+        response.setHeader("Access-Control-Expose-Headers",
+                expose == null || expose.isBlank() ? "Content-Disposition" : expose);
     }
 
     /**
@@ -46,12 +79,7 @@ public final class ExcelHelper {
     public static void writeDynamic(HttpServletResponse response, String fileName, String sheet,
                                     List<String> headers, List<List<Object>> rows) {
         try {
-            response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-            response.setCharacterEncoding("utf-8");
-            String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
-            response.setHeader("Content-Disposition",
-                    "attachment;filename=" + encoded + ".xlsx;filename*=UTF-8''" + encoded + ".xlsx");
-            response.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+            applyHeaders(response, fileName);
             List<List<String>> head = new ArrayList<>(headers.size());
             for (String h : headers) {
                 head.add(List.of(h));

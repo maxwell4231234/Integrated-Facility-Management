@@ -52,6 +52,10 @@ public class DashboardVo {
         @Masked(module = "contract", type = MaskType.AMOUNT)
         private BigDecimal amount = BigDecimal.ZERO;
 
+        /** MyBatis 聚合映射需要无参构造（type/typeLabel 由服务层补齐） */
+        public TypeStat() {
+        }
+
         public TypeStat(String type, String typeLabel, long count, BigDecimal amount) {
             this.type = type;
             this.typeLabel = typeLabel;

@@ -109,8 +109,8 @@
       </el-table-column>
       <el-table-column label="扫描件" width="66" align="center">
         <template #default="{ row }">
-          <el-button link :type="row.hasFile ? 'success' : 'info'" :disabled="!canWrite" @click="openFile(row)">
-            {{ row.hasFile ? '已上传' : '上传' }}
+          <el-button link :type="row.hasFile ? 'success' : 'info'" @click="openFile(row)">
+            {{ row.hasFile ? '已上传' : (canWrite ? '上传' : '未上传') }}
           </el-button>
         </template>
       </el-table-column>
@@ -235,7 +235,7 @@
         <span class="rel-sub">一个项目同一时间只能被一份有效合同覆盖</span>
       </div>
       <el-input v-model="relKeyword" placeholder="搜索项目名称 / 系统" clearable style="margin-bottom: 10px" />
-      <el-checkbox-group v-model="relChecked" class="rel-list">
+      <el-checkbox-group v-model="relChecked" class="rel-list" :disabled="!canWrite">
         <el-checkbox v-for="i in filteredItems" :key="i.id" :value="Number(i.id)" class="rel-item">
           <span class="rel-name">{{ i.name }}</span>
           <span class="rel-sys">{{ sysLabel(i) }}</span>
@@ -243,7 +243,7 @@
       </el-checkbox-group>
       <template #footer>
         <el-button @click="relVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="onSaveRel">保存关联</el-button>
+        <el-button v-if="canWrite" type="primary" :loading="saving" @click="onSaveRel">保存关联</el-button>
       </template>
     </el-drawer>
 
@@ -251,16 +251,18 @@
     <el-dialog v-model="fileVisible" title="合同扫描件" width="520px" destroy-on-close>
       <div class="file-row">
         <span class="file-name">{{ fileRow?.fileName || '尚未上传' }}</span>
-        <el-upload :show-file-list="false" :http-request="onUpload" :disabled="!canWrite">
-          <el-button v-if="canWrite" size="small" type="primary">{{ fileRow?.hasFile ? '重新上传' : '上传' }}</el-button>
+        <el-upload v-if="canWrite && fileRow?.status !== 'TERMINATED'" :show-file-list="false"
+                   :http-request="onUpload">
+          <el-button size="small" type="primary">{{ fileRow?.hasFile ? '重新上传' : '上传' }}</el-button>
         </el-upload>
       </div>
+      <div v-if="fileRow?.status === 'TERMINATED'" class="file-tip">合同已终止，扫描件只读：仍可预览/下载，不能再上传或删除。</div>
       <div class="file-tip">支持 PDF / 图片 / Office（Office 预览依赖本机 soffice，转换失败时请下载查看）。</div>
       <div class="file-actions">
         <el-button size="small" :disabled="!fileRow?.hasFile" @click="onPreview(fileRow)">预览</el-button>
         <el-button size="small" :disabled="!fileRow?.hasFile" @click="onDownload(fileRow)">下载</el-button>
-        <el-button size="small" type="danger" plain :disabled="!fileRow?.hasFile || !canDelete"
-                   @click="onDeleteFile(fileRow)">删除</el-button>
+        <el-button v-if="canDelete && fileRow?.status !== 'TERMINATED'" size="small" type="danger" plain
+                   :disabled="!fileRow?.hasFile" @click="onDeleteFile(fileRow)">删除</el-button>
       </div>
     </el-dialog>
 
@@ -341,6 +343,23 @@ const startRange = ref(null)
 
 const money = (v) => Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
+/** 本地日期 YYYY-MM-DD（不用 toISOString：UTC+8 凌晨会拿到昨天） */
+function todayStr() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** 统一确认框：取消返回 false，不把 cancel rejection 抛到控制台 */
+async function confirmAction(message, title, opts = {}) {
+  try {
+    await ElMessageBox.confirm(message, title, opts)
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
 function statusTag(s) {
   return s === 'ACTIVE' ? 'success' : (s === 'EXPIRED' ? 'danger' : 'info')
 }
@@ -415,9 +434,11 @@ function onRangeChange(v) {
 }
 
 async function onRefreshStatus() {
-  const ret = await api.refreshStatus()
-  ElMessage.success(ret.message || '状态已刷新')
-  await Promise.all([load(), loadDash()])
+  try {
+    const ret = await api.refreshStatus()
+    ElMessage.success(ret.message || '状态已刷新')
+    await Promise.all([load(), loadDash()])
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 表单
@@ -488,18 +509,23 @@ async function onSave() {
     }
     formVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     saving.value = false
   }
 }
 
 async function onDelete(row) {
-  await ElMessageBox.confirm(
+  const okGo = await confirmAction(
     `确定删除合同「${row.contractNo} ${row.name}」？关联的维保项目会解除合同反写，扫描件一并删除。`,
     '删除合同', { type: 'warning', confirmButtonText: '删除' })
-  await api.remove(row.id)
-  ElMessage.success('已删除')
-  await Promise.all([load(), loadDash()])
+  if (!okGo) return
+  try {
+    await api.remove(row.id)
+    ElMessage.success('已删除')
+    await Promise.all([load(), loadDash()])
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 终止
@@ -511,7 +537,7 @@ const termForm = reactive({ reason: '', terminateDate: null })
 function openTerminate(row) {
   termRow.value = row
   termForm.reason = ''
-  termForm.terminateDate = new Date().toISOString().slice(0, 10)
+  termForm.terminateDate = todayStr()
   termVisible.value = true
 }
 
@@ -528,6 +554,8 @@ async function onTerminate() {
     ElMessage.success(`已终止${ret.archived ? '，并生成归档 ' + ret.archived : ''}`)
     termVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     saving.value = false
   }
@@ -564,12 +592,15 @@ async function openRel(row) {
 }
 
 async function onSaveRel() {
+  if (!canWrite.value) return
   saving.value = true
   try {
     const ret = await api.saveItems(relRow.value.id, relChecked.value)
     ElMessage.success(ret.message || '已保存关联')
     relVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 拦截器已提示 */
   } finally {
     saving.value = false
   }
@@ -592,17 +623,22 @@ async function onUpload({ file }) {
     fileRow.value = vo
     ElMessage.success('扫描件已上传')
     await load()
+  } catch (e) {
+    /* 拦截器已提示（如已终止合同 1009） */
   } finally {
     saving.value = false
   }
 }
 
 async function onDeleteFile(row) {
-  await ElMessageBox.confirm('确定删除该合同的扫描件？', '删除扫描件', { type: 'warning' })
-  await api.deleteFile(row.id)
-  ElMessage.success('已删除')
-  fileRow.value = { ...row, hasFile: false, fileName: null }
-  await load()
+  const okGo = await confirmAction('确定删除该合同的扫描件？', '删除扫描件', { type: 'warning' })
+  if (!okGo) return
+  try {
+    await api.deleteFile(row.id)
+    ElMessage.success('已删除')
+    fileRow.value = { ...row, hasFile: false, fileName: null }
+    await load()
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 const previewVisible = ref(false)
@@ -613,6 +649,11 @@ async function onPreview(row) {
   if (!row?.hasFile) return
   try {
     const url = await api.fileBlobUrl(row.id, true)
+    if (!url) {
+      // 后端 204（Office 转换失败/无内容）、415（格式不支持）或空文件：给提示不白屏
+      ElMessage.warning('该格式暂不支持在线预览，请下载查看')
+      return
+    }
     previewUrl.value = url
     previewTitle.value = row.fileName || '扫描件预览'
     previewVisible.value = true
@@ -626,8 +667,10 @@ function closePreview() {
   previewUrl.value = ''
 }
 
-function onDownload(row) {
-  api.fileDownload(row.id, row.fileName || `${row.contractNo}.pdf`)
+async function onDownload(row) {
+  try {
+    await api.fileDownload(row.id, row.fileName || `${row.contractNo}.pdf`)
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // ---------------------------------------------------------------- 详情 / 导出
@@ -636,12 +679,16 @@ const detailVisible = ref(false)
 const detail = ref(null)
 
 async function openDetail(row) {
-  detail.value = await api.get(row.id)
-  detailVisible.value = true
+  try {
+    detail.value = await api.get(row.id)
+    detailVisible.value = true
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
-function onExport() {
-  api.exportLedger(query)
+async function onExport() {
+  try {
+    await api.exportLedger(query)
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 function onSupplierChange(id) {

@@ -1,6 +1,8 @@
 package com.company.pm.contract.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.company.pm.contract.dto.vo.ContractDashStat;
+import com.company.pm.contract.dto.vo.DashboardVo;
 import com.company.pm.contract.entity.CtrContract;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -45,4 +47,49 @@ public interface CtrContractMapper extends BaseMapper<CtrContract> {
             + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
             + "</script>")
     List<CtrContract> selectByIdsIgnoreScope(@Param("ids") Collection<Long> ids);
+
+    // ---------------------------------------------------------------- 概览 / 到期清单（S6-06）
+
+    /**
+     * 看板摘要：一次 SQL 聚合（不加载全表）。
+     * 口径同 {@code CtrConstants.calcStatus}：已终止按 status；其余按 effective_end 与 today 比较
+     * （不信任库里可能过期的 status=EXPIRED）；无到期日为长期有效不计到期档位。
+     */
+    @Select("SELECT COUNT(*) AS total, "
+            + "COALESCE(SUM(CASE WHEN status = 'TERMINATED' THEN 1 ELSE 0 END), 0) AS terminated, "
+            + "COALESCE(SUM(CASE WHEN status <> 'TERMINATED' AND effective_end IS NOT NULL "
+            + "  AND effective_end < #{today} THEN 1 ELSE 0 END), 0) AS expired, "
+            + "COALESCE(SUM(CASE WHEN status = 'TERMINATED' THEN 0 "
+            + "  WHEN effective_end IS NOT NULL AND effective_end < #{today} THEN 0 ELSE 1 END), 0) AS active, "
+            + "COALESCE(SUM(CASE WHEN status <> 'TERMINATED' AND effective_end IS NOT NULL "
+            + "  AND effective_end >= #{today} AND effective_end <= #{d90} THEN 1 ELSE 0 END), 0) AS expiring90, "
+            + "COALESCE(SUM(CASE WHEN status <> 'TERMINATED' AND effective_end IS NOT NULL "
+            + "  AND effective_end >= #{today} AND effective_end <= #{d30} THEN 1 ELSE 0 END), 0) AS expiring30, "
+            + "COALESCE(SUM(CASE WHEN status <> 'TERMINATED' AND effective_end IS NOT NULL "
+            + "  AND effective_end >= #{today} AND effective_end <= #{d7} THEN 1 ELSE 0 END), 0) AS expiring7, "
+            + "COALESCE(SUM(amount), 0) AS amount_total, "
+            + "COALESCE(SUM(CASE WHEN status = 'TERMINATED' THEN 0 "
+            + "  WHEN effective_end IS NOT NULL AND effective_end < #{today} THEN 0 "
+            + "  ELSE COALESCE(amount, 0) END), 0) AS active_amount "
+            + "FROM ctr_contract WHERE deleted = 0")
+    ContractDashStat selectDashStat(@Param("today") LocalDate today,
+                                    @Param("d90") LocalDate d90,
+                                    @Param("d30") LocalDate d30,
+                                    @Param("d7") LocalDate d7);
+
+    /** 按合同类型统计（含全部状态，count 之和 = total） */
+    @Select("SELECT contract_type AS type, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount "
+            + "FROM ctr_contract WHERE deleted = 0 GROUP BY contract_type")
+    List<DashboardVo.TypeStat> selectTypeStats();
+
+    /**
+     * 即将到期清单：未终止、有到期日且落在 [today, end] 内，按到期日升序（同一天按 id 倒序），
+     * 上限 limit 条（看板 Top20 / 接口最多 EXPIRING_MAX_ROWS）。
+     */
+    @Select("SELECT * FROM ctr_contract WHERE deleted = 0 AND status <> 'TERMINATED' "
+            + "AND effective_end IS NOT NULL AND effective_end BETWEEN #{today} AND #{end} "
+            + "ORDER BY effective_end ASC, id DESC LIMIT #{limit}")
+    List<CtrContract> selectExpiring(@Param("today") LocalDate today,
+                                     @Param("end") LocalDate end,
+                                     @Param("limit") int limit);
 }

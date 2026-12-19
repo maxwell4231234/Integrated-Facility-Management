@@ -71,6 +71,12 @@ public final class CtrConstants {
     /** 默认到期提醒天数 */
     public static final int DEFAULT_EXPIRY_DAYS = 90;
 
+    /** 到期清单接口允许的最大天数（防止 today.plusDays(days) 溢出/扫全表） */
+    public static final int EXPIRING_MAX_DAYS = 3650;
+
+    /** 到期清单接口单次最多返回条数（超出请缩小 days 或用台账列表筛选） */
+    public static final int EXPIRING_MAX_ROWS = 200;
+
     // ---------------------------------------------------------------- 工具方法
 
     public static String typeLabel(String code) {

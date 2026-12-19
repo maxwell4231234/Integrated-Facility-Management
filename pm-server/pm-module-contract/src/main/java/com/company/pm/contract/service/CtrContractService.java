@@ -22,6 +22,7 @@ import com.company.pm.contract.constant.CtrConstants;
 import com.company.pm.contract.dto.query.ContractQuery;
 import com.company.pm.contract.dto.request.ContractSaveRequest;
 import com.company.pm.contract.dto.request.TerminateRequest;
+import com.company.pm.contract.dto.vo.ContractDashStat;
 import com.company.pm.contract.dto.vo.ContractVo;
 import com.company.pm.contract.dto.vo.DashboardVo;
 import com.company.pm.contract.entity.CtrContract;
@@ -106,10 +107,15 @@ public class CtrContractService {
 
     /** 导出用：不分页，上限 2000 条（用 Page 而非 last("LIMIT")，把 last 留给排序表达式） */
     public List<CtrContract> listAll(ContractQuery q) {
-        return contractMapper.selectPage(new Page<>(1, 2000, false), wrapper(q)).getRecords();
+        return contractMapper.selectPage(new Page<>(1, 2000, false), wrapper(q, true)).getRecords();
     }
 
     private LambdaQueryWrapper<CtrContract> wrapper(ContractQuery q) {
+        return wrapper(q, true);
+    }
+
+    /** ordered=false 时不追加 ORDER BY（给 selectCount 用，避免排序表达式进入 count SQL） */
+    private LambdaQueryWrapper<CtrContract> wrapper(ContractQuery q, boolean ordered) {
         LocalDate today = LocalDate.now();
         LambdaQueryWrapper<CtrContract> w = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(q.getKeyword())) {
@@ -148,10 +154,12 @@ public class CtrContractService {
         w.ge(q.getEndFrom() != null, CtrContract::getEffectiveEnd, q.getEndFrom());
         w.le(q.getEndTo() != null, CtrContract::getEffectiveEnd, q.getEndTo());
 
-        // 快到期的排前面，长期有效（无到期日）排最后。
-        // H2/MySQL 的 ASC 都把 NULL 排最前，与业务期望相反，所以用 CASE 显式把 NULL 压到末尾
-        w.last("ORDER BY CASE WHEN effective_end IS NULL THEN 1 ELSE 0 END, "
-                + "effective_end ASC, id DESC");
+        if (ordered) {
+            // 快到期的排前面，长期有效（无到期日）排最后。
+            // H2/MySQL 的 ASC 都把 NULL 排最前，与业务期望相反，所以用 CASE 显式把 NULL 压到末尾
+            w.last("ORDER BY CASE WHEN effective_end IS NULL THEN 1 ELSE 0 END, "
+                    + "effective_end ASC, id DESC");
+        }
         return w;
     }
 
@@ -301,15 +309,23 @@ public class CtrContractService {
         return ret;
     }
 
-    /** 即将到期清单（默认 90 天），按到期日升序 */
+    /**
+     * 即将到期清单（days 缺省 90 天），按到期日升序。
+     * days 允许 0~{@value CtrConstants#EXPIRING_MAX_DAYS}，超界返回 1001（避免 plusDays 溢出/全表扫描）；
+     * 单次最多返回 {@value CtrConstants#EXPIRING_MAX_ROWS} 条。
+     */
     public List<ContractVo> expiring(Integer days) {
-        int d = days == null || days < 0 ? CtrConstants.DEFAULT_EXPIRY_DAYS : days;
+        int d;
+        if (days == null) {
+            d = CtrConstants.DEFAULT_EXPIRY_DAYS;
+        } else if (days < 0 || days > CtrConstants.EXPIRING_MAX_DAYS) {
+            throw BizException.param("到期提醒天数应在 0-" + CtrConstants.EXPIRING_MAX_DAYS + " 之间");
+        } else {
+            d = days;
+        }
         LocalDate today = LocalDate.now();
-        List<CtrContract> list = contractMapper.selectList(new LambdaQueryWrapper<CtrContract>()
-                .ne(CtrContract::getStatus, CtrConstants.STATUS_TERMINATED)
-                .isNotNull(CtrContract::getEffectiveEnd)
-                .between(CtrContract::getEffectiveEnd, today, today.plusDays(d))
-                .orderByAsc(CtrContract::getEffectiveEnd));
+        List<CtrContract> list = contractMapper.selectExpiring(today, today.plusDays(d),
+                CtrConstants.EXPIRING_MAX_ROWS);
         return toVos(list);
     }
 
@@ -553,64 +569,68 @@ public class CtrContractService {
 
     public DashboardVo dashboard() {
         LocalDate today = LocalDate.now();
-        List<CtrContract> all = contractMapper.selectList(new LambdaQueryWrapper<>());
-        DashboardVo vo = new DashboardVo();
-        vo.setTotal(all.size());
-
-        long active = 0, expiring = 0, expired = 0, terminated = 0;
-        BigDecimal amountTotal = BigDecimal.ZERO;
-        BigDecimal activeAmount = BigDecimal.ZERO;
-        long[] bucketCount = new long[CtrConstants.EXPIRY_BUCKETS.length];
-        Map<String, DashboardVo.TypeStat> typeMap = new LinkedHashMap<>();
-
-        for (CtrContract c : all) {
-            String st = CtrConstants.calcStatus(c.getStatus(), c.getEffectiveEnd(), today);
-            BigDecimal amt = c.getAmount() == null ? BigDecimal.ZERO : c.getAmount();
-            amountTotal = amountTotal.add(amt);
-            switch (st) {
-                case CtrConstants.STATUS_TERMINATED -> terminated++;
-                case CtrConstants.STATUS_EXPIRED -> expired++;
-                default -> {
-                    active++;
-                    activeAmount = activeAmount.add(amt);
-                    if (CtrConstants.expiring(c.getEffectiveEnd(), today, CtrConstants.DEFAULT_EXPIRY_DAYS)) {
-                        expiring++;
-                    }
-                    for (int i = 0; i < CtrConstants.EXPIRY_BUCKETS.length; i++) {
-                        if (CtrConstants.expiring(c.getEffectiveEnd(), today, CtrConstants.EXPIRY_BUCKETS[i])) {
-                            bucketCount[i]++;
-                        }
-                    }
-                }
-            }
-            DashboardVo.TypeStat ts = typeMap.computeIfAbsent(c.getType() == null ? "" : c.getType(),
-                    k -> new DashboardVo.TypeStat(k, CtrConstants.typeLabel(k), 0, BigDecimal.ZERO));
-            ts.setCount(ts.getCount() + 1);
-            ts.setAmount(ts.getAmount().add(amt));
+        ContractDashStat s = contractMapper.selectDashStat(today,
+                today.plusDays(90), today.plusDays(30), today.plusDays(7));
+        if (s == null) {
+            s = new ContractDashStat();
         }
+        DashboardVo vo = new DashboardVo();
+        vo.setTotal(nvl(s.getTotal()));
+        vo.setActive(nvl(s.getActive()));
+        vo.setExpired(nvl(s.getExpired()));
+        vo.setTerminated(nvl(s.getTerminated()));
+        vo.setExpiring(nvl(s.getExpiring90()));
+        vo.setAmountTotal(nvl(s.getAmountTotal()));
+        vo.setActiveAmount(nvl(s.getActiveAmount()));
 
-        vo.setActive(active);
-        vo.setExpiring(expiring);
-        vo.setExpired(expired);
-        vo.setTerminated(terminated);
-        vo.setAmountTotal(amountTotal);
-        vo.setActiveAmount(activeAmount);
+        // 到期档位：90 / 30 / 7 天，与 CtrConstants.EXPIRY_BUCKETS 顺序一致
+        long[] bucketCount = {nvl(s.getExpiring90()), nvl(s.getExpiring30()), nvl(s.getExpiring7())};
         for (int i = 0; i < CtrConstants.EXPIRY_BUCKETS.length; i++) {
             int d = CtrConstants.EXPIRY_BUCKETS[i];
             vo.getBuckets().add(new DashboardVo.Bucket(d, d + " 天内到期", bucketCount[i]));
         }
+
+        // 按类型统计：固定三类顺序，未知类型排后（数量为 0 的类型也返回，口径含全部状态）
+        Map<String, DashboardVo.TypeStat> typeMap = new LinkedHashMap<>();
+        for (String code : CtrConstants.TYPES.keySet()) {
+            typeMap.put(code, new DashboardVo.TypeStat(code, CtrConstants.typeLabel(code), 0, BigDecimal.ZERO));
+        }
+        for (DashboardVo.TypeStat ts : contractMapper.selectTypeStats()) {
+            String code = ts.getType() == null ? "" : ts.getType();
+            DashboardVo.TypeStat target = typeMap.get(code);
+            if (target != null) {
+                target.setCount(nvl(ts.getCount()));
+                target.setAmount(nvl(ts.getAmount()));
+            } else {
+                typeMap.put(code, new DashboardVo.TypeStat(code, CtrConstants.typeLabel(code),
+                        nvl(ts.getCount()), nvl(ts.getAmount())));
+            }
+        }
         vo.setByType(new ArrayList<>(typeMap.values()));
-        vo.setExpiringList(expiring(CtrConstants.DEFAULT_EXPIRY_DAYS).stream().limit(20).collect(Collectors.toList()));
+
+        // 即将到期 Top20：复用到期清单 SQL，不再经 expiring().stream().limit(20) 二次查询
+        vo.setExpiringList(toVos(contractMapper.selectExpiring(today,
+                today.plusDays(CtrConstants.DEFAULT_EXPIRY_DAYS), 20)));
         return vo;
     }
 
     // ---------------------------------------------------------------- 导出 / 归档
 
     public void export(ContractQuery q, HttpServletResponse response) {
+        long total = contractMapper.selectCount(wrapper(q, false));
         List<ContractExportRow> rows = buildRows(listAll(q));
-        ExcelHelper.write(response, "合同台账", "合同台账", ContractExportRow.class, rows);
+        // 只序列化一次：响应输出与归档文件复用同一份 xlsx 字节（S6-06）
+        byte[] bytes = ExcelHelper.toBytes("合同台账", ContractExportRow.class, rows);
+        if (total > rows.size()) {
+            // 导出上限 2000 条：超出时用响应头告知总数，前端 download() 统一提示缩小筛选范围
+            response.setHeader("X-Export-Truncated", "true");
+            response.setHeader("X-Export-Total", String.valueOf(total));
+            response.setHeader("Access-Control-Expose-Headers",
+                    "Content-Disposition, X-Export-Truncated, X-Export-Total");
+        }
+        ExcelHelper.write(response, "合同台账", bytes);
         try {
-            archive(rows, "export", 0L);
+            archive(rows, bytes, "export", 0L);
         } catch (Exception e) {
             log.warn("合同导出归档失败：{}", e.getMessage());
             recordArchiveFailure("export", 0L, e);
@@ -706,8 +726,11 @@ public class CtrContractService {
 
     /** objectId 传业务主键（单合同=合同 id；导出=0），版本按对象递增 */
     private String archive(List<ContractExportRow> rows, String trigger, Long objectId) {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        EasyExcel.write(bos, ContractExportRow.class).sheet("合同台账").doWrite(rows);
+        return archive(rows, ExcelHelper.toBytes("合同台账", ContractExportRow.class, rows), trigger, objectId);
+    }
+
+    /** 归档已序列化好的 xlsx 字节（导出时复用响应字节，避免二次序列化） */
+    private String archive(List<ContractExportRow> rows, byte[] xlsx, String trigger, Long objectId) {
         String name = rows.isEmpty() ? "合同台账"
                 : safe(rows.get(0).getContractNo()) + "_" + safe(rows.get(0).getName());
         String moduleCode = ModuleCode.CONTRACT.getCode();
@@ -720,7 +743,7 @@ public class CtrContractService {
                 .setVersionNo(versionNo)
                 .setFileName(name)
                 .setExt("xlsx")
-                .setContent(bos.toByteArray())
+                .setContent(xlsx)
                 .setTriggerType(trigger));
         return result == null ? null : result.getFileName();
     }
@@ -871,6 +894,14 @@ public class CtrContractService {
 
     private static String nvl(String s) {
         return StringUtils.hasText(s) ? s : "/";
+    }
+
+    private static long nvl(Long v) {
+        return v == null ? 0L : v;
+    }
+
+    private static BigDecimal nvl(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
     }
 
     private static String safe(String s) {
