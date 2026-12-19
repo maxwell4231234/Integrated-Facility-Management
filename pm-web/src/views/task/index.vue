@@ -297,8 +297,10 @@
     <!-- 导入弹窗 -->
     <el-dialog v-model="importVisible" title="导入任务" width="660px" :close-on-click-modal="false">
       <div class="import-tip">
-        按「任务编号 / 任务名称 / 任务类型 / 优先级 / 责任人 / 计划开始 / 计划结束 / 进度 / 状态 / 任务描述 / 备注」识别列。
-        任务编号留空自动生成。同名称同责任人视为同一条：不勾选覆盖则跳过。
+        按「任务编号 / 任务名称 / 任务类型 / 优先级 / 责任人 / 计划开始 / 计划结束 / 任务描述 / 备注」识别列（请使用下载的导入模板）。
+        任务编号留空自动生成；填写则按编号匹配（编号含已删除均不可复用）。
+        未填编号按「任务名称 + 责任人」匹配；不勾选覆盖则跳过，已完成/已取消任务不能覆盖。
+        进度与状态由系统流程推进，不在导入列中；不合法的行会返回行号与原因，其余行正常入库。
       </div>
       <el-upload drag :auto-upload="false" :show-file-list="false" :on-change="onFileChange" accept=".xlsx,.xls">
         <el-icon class="up-icon"><UploadFilled /></el-icon>

@@ -31,14 +31,18 @@ import com.company.pm.task.entity.TskDeliverable;
 import com.company.pm.task.entity.TskProgress;
 import com.company.pm.task.entity.TskTask;
 import com.company.pm.task.excel.TaskExportRow;
+import com.company.pm.task.excel.TaskImportRow;
 import com.company.pm.task.mapper.TskDeliverableMapper;
 import com.company.pm.task.mapper.TskProgressMapper;
 import com.company.pm.task.mapper.TskTaskMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -74,11 +78,13 @@ public class TskTaskService {
     private final ArchiveService archiveService;
     private final TskDeliverableService deliverableService;
     private final JobLogService jobLogService;
+    /** 导入按行独立事务：单行失败只回滚本行，不拖垮整批（Excel 解析在事务外） */
+    private final TransactionTemplate txTemplate;
 
     public TskTaskService(TskTaskMapper taskMapper, TskDeliverableMapper deliverableMapper,
                           TskProgressMapper progressMapper, SeqService seqService,
                           ArchiveService archiveService, TskDeliverableService deliverableService,
-                          JobLogService jobLogService) {
+                          JobLogService jobLogService, PlatformTransactionManager txManager) {
         this.taskMapper = taskMapper;
         this.deliverableMapper = deliverableMapper;
         this.progressMapper = progressMapper;
@@ -86,6 +92,7 @@ public class TskTaskService {
         this.archiveService = archiveService;
         this.deliverableService = deliverableService;
         this.jobLogService = jobLogService;
+        this.txTemplate = new TransactionTemplate(txManager);
     }
 
     // ---------------------------------------------------------------- 查询
@@ -149,8 +156,9 @@ public class TskTaskService {
         apply(t, req);
         if (StringUtils.hasText(req.getTaskNo())) {
             String no = req.getTaskNo().trim();
-            if (taskMapper.selectCount(new LambdaQueryWrapper<TskTask>().eq(TskTask::getTaskNo, no)) > 0) {
-                throw BizException.conflict("任务编号已存在，编号不可复用");
+            // D-H：查重含已逻辑删除行，编号不可复用
+            if (taskMapper.countByNo(no, -1L) > 0) {
+                throw BizException.conflict("任务编号 " + no + " 已存在（含已删除任务，编号不可复用）");
             }
             t.setTaskNo(no);
         } else {
@@ -178,8 +186,9 @@ public class TskTaskService {
         apply(t, req);
         if (StringUtils.hasText(req.getTaskNo()) && !req.getTaskNo().trim().equals(t.getTaskNo())) {
             String no = req.getTaskNo().trim();
-            if (taskMapper.selectCount(new LambdaQueryWrapper<TskTask>().eq(TskTask::getTaskNo, no)) > 0) {
-                throw BizException.conflict("任务编号已存在，编号不可复用");
+            // D-H：查重含已逻辑删除行，编号不可复用
+            if (taskMapper.countByNo(no, id) > 0) {
+                throw BizException.conflict("任务编号 " + no + " 已存在（含已删除任务，编号不可复用）");
             }
             t.setTaskNo(no);
         }
@@ -466,88 +475,186 @@ public class TskTaskService {
     }
 
     public void template(HttpServletResponse response) {
-        TaskExportRow r = new TaskExportRow();
-        r.setNo(1);
-        r.setTaskNo("（留空自动生成）");
+        TaskImportRow r = new TaskImportRow();
+        r.setTaskNo(null);
         r.setName("示例任务（导入前请删除）");
         r.setTaskType("专项整改");
         r.setPriority("P2");
         r.setOwnerName("张三");
         r.setPlanStart("2026-01-01");
         r.setPlanEnd("2026-01-31");
-        r.setProgress(0);
-        r.setStatus("未开始");
         r.setDescription("任务描述示例");
         r.setRemark("/");
-        ExcelHelper.write(response, "任务管理导入模板", "任务管理", TaskExportRow.class, List.of(r));
+        ExcelHelper.write(response, "任务管理导入模板", "任务管理", TaskImportRow.class, List.of(r));
     }
 
-    @Transactional
+    /**
+     * 任务导入：Excel 解析在事务外；逐行校验、每行独立事务，单行失败只记行级错误，不整批回滚。
+     * 编号匹配优先按「任务编号」（含软删查重，编号不可复用），未填编号按「任务名称 + 责任人」精确匹配；
+     * 终态任务（DONE/CANCELLED）不允许覆盖；覆盖/新建成功后补归档。
+     */
     public TaskImportResultVo importTasks(MultipartFile file, boolean overwrite) {
-        List<IndexedRow<TaskExportRow>> rows = ExcelHelper.read(file, TaskExportRow.class);
+        List<IndexedRow<TaskImportRow>> rows = ExcelHelper.read(file, TaskImportRow.class);
         TaskImportResultVo result = new TaskImportResultVo();
         result.setTotal(rows.size());
         int year = LocalDate.now().getYear();
 
-        for (IndexedRow<TaskExportRow> ir : rows) {
-            TaskExportRow row = ir.getData();
+        for (IndexedRow<TaskImportRow> ir : rows) {
+            TaskImportRow row = ir.getData();
             int rowNo = ir.getRowNo();
-            String name = row.getName() == null ? "" : row.getName().trim();
-            if (!StringUtils.hasText(name)) {
-                // 整行空白忽略，否则记失败
-                if (row.getTaskNo() == null && row.getOwnerName() == null && row.getDescription() == null) {
-                    continue;
-                }
-                result.addError(rowNo, "任务名称", "名称为空，已跳过");
-                result.setSkipped(result.getSkipped() + 1);
+            String taskNo = trimToNull(row.getTaskNo());
+            String name = trimToNull(row.getName());
+            String ownerName = trimToNull(row.getOwnerName());
+            String rawStart = trimToNull(row.getPlanStart());
+            String rawEnd = trimToNull(row.getPlanEnd());
+            String desc = trimToNull(row.getDescription());
+            String remark = trimToNull(row.getRemark());
+            String typeText = trimToNull(row.getTaskType());
+            String priorityText = trimToNull(row.getPriority());
+            if (taskNo == null && name == null && ownerName == null && rawStart == null && rawEnd == null
+                    && desc == null && remark == null && typeText == null && priorityText == null) {
+                continue; // 空白行忽略
+            }
+            if (name == null) {
+                rowSkip(result, rowNo, "任务名称", "任务名称为空，已跳过");
                 continue;
             }
             if (name.contains("示例")) {
                 result.setSkipped(result.getSkipped() + 1);
                 continue;
             }
-
-            TskTask exists = null;
-            if (StringUtils.hasText(row.getTaskNo())) {
-                exists = taskMapper.selectOne(new LambdaQueryWrapper<TskTask>()
-                        .eq(TskTask::getTaskNo, row.getTaskNo().trim()).last("LIMIT 1"));
+            if (ownerName == null) {
+                rowSkip(result, rowNo, "责任人", "责任人不能为空，已跳过");
+                continue;
             }
-            if (exists == null) {
-                exists = taskMapper.selectOne(new LambdaQueryWrapper<TskTask>()
-                        .eq(TskTask::getName, name)
-                        .eq(StringUtils.hasText(row.getOwnerName()), TskTask::getOwnerName, row.getOwnerName())
-                        .last("LIMIT 1"));
+            LocalDate planStart = null;
+            if (rawStart != null) {
+                planStart = parseDate(rawStart);
+                if (planStart == null) {
+                    rowSkip(result, rowNo, "计划开始", "日期格式无法识别：" + rawStart + "，已跳过");
+                    continue;
+                }
             }
-            if (exists != null && !overwrite) {
-                result.addError(rowNo, "任务名称", "已存在同名任务，已跳过（可选覆盖导入）");
-                result.setSkipped(result.getSkipped() + 1);
+            if (rawEnd == null) {
+                rowSkip(result, rowNo, "计划结束", "计划结束日期不能为空，已跳过");
+                continue;
+            }
+            LocalDate planEnd = parseDate(rawEnd);
+            if (planEnd == null) {
+                rowSkip(result, rowNo, "计划结束", "日期格式无法识别：" + rawEnd + "，已跳过");
+                continue;
+            }
+            if (planStart != null && planEnd.isBefore(planStart)) {
+                rowSkip(result, rowNo, "计划结束", "计划结束日期不能早于计划开始日期，已跳过");
                 continue;
             }
 
-            TskTask t = exists != null ? exists : new TskTask();
-            t.setName(name);
-            t.setDescription(row.getDescription());
-            t.setTaskType(normalizeType(row.getTaskType()));
-            t.setPriority(normalizePriority(row.getPriority()));
-            t.setOwnerName(row.getOwnerName());
-            t.setPlanStart(parseDate(row.getPlanStart()));
-            t.setPlanEnd(parseDate(row.getPlanEnd()));
-            t.setRemark(row.getRemark());
-            if (exists == null) {
-                t.setTaskNo(nextTaskNo(year));
-                t.setStatus(TskConstants.STATUS_TODO);
-                t.setProgress(0);
-                taskMapper.insert(t);
-                result.setCreated(result.getCreated() + 1);
-            } else {
-                RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
-                result.setUpdated(result.getUpdated() + 1);
+            final String fTaskNo = taskNo;
+            final String fName = name;
+            final String fOwner = ownerName;
+            final String fType = normalizeType(typeText);
+            final String fPriority = normalizePriority(priorityText);
+            final String fDesc = desc;
+            final String fRemark = remark;
+            final LocalDate fStart = planStart;
+            final LocalDate fEnd = planEnd;
+            final String errField = taskNo != null ? "任务编号" : "任务名称";
+            try {
+                TskTask[] saved = new TskTask[1];
+                boolean created = Boolean.TRUE.equals(txTemplate.execute(status -> {
+                    TskTask exists = null;
+                    if (fTaskNo != null) {
+                        List<TskTask> byNo = taskMapper.selectList(new LambdaQueryWrapper<TskTask>()
+                                .eq(TskTask::getTaskNo, fTaskNo));
+                        if (byNo.size() > 1) {
+                            throw BizException.conflict("任务编号 " + fTaskNo + " 存在多条任务，无法确定覆盖对象");
+                        }
+                        if (byNo.size() == 1) {
+                            exists = byNo.get(0);
+                        } else if (taskMapper.countByNo(fTaskNo, -1L) > 0) {
+                            // 只剩软删行：编号不可复用（D-H）
+                            throw BizException.conflict("任务编号 " + fTaskNo + " 已存在（含已删除任务，编号不可复用）");
+                        }
+                    } else {
+                        // 未填编号：按「任务名称 + 责任人」精确匹配；责任人为空已在前面拒绝，不再按名称单独匹配
+                        List<TskTask> byName = taskMapper.selectList(new LambdaQueryWrapper<TskTask>()
+                                .eq(TskTask::getName, fName).eq(TskTask::getOwnerName, fOwner));
+                        if (byName.size() > 1) {
+                            throw BizException.conflict("存在 " + byName.size() + " 条同名同责任人的任务，无法确定覆盖对象");
+                        }
+                        if (byName.size() == 1) {
+                            exists = byName.get(0);
+                        }
+                    }
+                    if (exists != null && TskConstants.isTerminal(exists.getStatus())) {
+                        throw BizException.conflict("任务已" + TskConstants.statusLabel(exists.getStatus())
+                                + "，不能覆盖，已跳过");
+                    }
+                    if (exists != null && !overwrite) {
+                        throw BizException.conflict("已存在同名同任务，已跳过（可选覆盖导入）");
+                    }
+                    TskTask t = exists != null ? exists : new TskTask();
+                    t.setName(fName);
+                    t.setDescription(fDesc);
+                    t.setTaskType(fType);
+                    t.setPriority(fPriority);
+                    t.setOwnerName(fOwner);
+                    t.setPlanStart(fStart);
+                    t.setPlanEnd(fEnd);
+                    t.setRemark(fRemark);
+                    if (exists == null) {
+                        if (fTaskNo != null) {
+                            if (taskMapper.countByNo(fTaskNo, -1L) > 0) {
+                                throw BizException.conflict("任务编号 " + fTaskNo + " 已存在（含已删除任务，编号不可复用）");
+                            }
+                            t.setTaskNo(fTaskNo);
+                        } else {
+                            t.setTaskNo(nextTaskNo(year));
+                        }
+                        t.setStatus(TskConstants.STATUS_TODO);
+                        t.setProgress(0);
+                        taskMapper.insert(t);
+                    } else {
+                        RowGuard.updated(taskMapper.updateById(t), "任务已被他人修改，请刷新后重试");
+                    }
+                    saved[0] = t;
+                    return exists == null;
+                }));
+                if (created) {
+                    result.setCreated(result.getCreated() + 1);
+                } else {
+                    result.setUpdated(result.getUpdated() + 1);
+                }
+                // 覆盖成功补归档（新建一并归档，与单条新建/变更口径一致）；归档失败内部记 job_log 不阻断导入
+                if (saved[0] != null) {
+                    archiveTask(saved[0], "import");
+                }
+            } catch (BizException e) {
+                rowSkip(result, rowNo, errField, e.getMessage());
+            } catch (DuplicateKeyException e) {
+                rowSkip(result, rowNo, "任务编号", "任务编号已存在（含已删除任务，编号不可复用）");
+            } catch (Exception e) {
+                log.warn("任务导入第 {} 行保存失败：{}", rowNo, e.getMessage());
+                rowSkip(result, rowNo, "保存", "保存失败：" + e.getMessage());
             }
         }
         log.info("任务导入：总 {} 行，新增 {}，覆盖 {}，跳过 {}，失败明细 {} 条",
                 result.getTotal(), result.getCreated(), result.getUpdated(),
                 result.getSkipped(), result.getErrors().size());
         return result;
+    }
+
+    private static void rowSkip(TaskImportResultVo result, int rowNo, String field, String message) {
+        result.addError(rowNo, field, message);
+        result.setSkipped(result.getSkipped() + 1);
+    }
+
+    private static String trimToNull(String s) {
+        if (s == null) {
+            return null;
+        }
+        String t = s.trim();
+        return t.isEmpty() ? null : t;
     }
 
     /** 任务完成门禁：必备交付物全部「已验收」才允许到 100% / 完成；上报与完成共用 */
@@ -833,6 +940,9 @@ public class TskTaskService {
         }
         String v = s.trim().replace("/", "-").replace(".", "-")
                 .replace("年", "-").replace("月", "-").replace("日", "");
+        if (v.length() > 10 && v.charAt(10) == ' ') {
+            v = v.substring(0, 10);
+        }
         try {
             return LocalDate.parse(v);
         } catch (Exception e) {
