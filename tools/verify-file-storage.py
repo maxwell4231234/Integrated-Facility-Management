@@ -2,17 +2,20 @@
 # -*- coding: utf-8 -*-
 """
 批次 6 文件存储策略验证：报告包存储、上传白名单、文件头校验、存储运维接口。
-用法：先启动本地服务（H2 临时库），再跑本脚本。
+用法：先启动本地服务（H2 临时库），再跑本脚本：
+  python3 tools/verify-file-storage.py http://127.0.0.1:8086
+（可选环境变量 PM_ATTACH_ROOT 指向实例附件根，PM_MANAGE_PWD 管理密码）
   java -jar pm-boot/target/pm-server.jar --server.port=18183 \
     --spring.datasource.url="jdbc:h2:file:/tmp/pmdb-test;MODE=MySQL;..." \
     --app.attachment-root=/tmp/pm-attachments ...
 """
 import json
 import os
+import sys
 import urllib.request
 import urllib.error
 
-BASE = "http://127.0.0.1:18183"
+BASE = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("PM_API", "http://127.0.0.1:18183")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 PASS = 0

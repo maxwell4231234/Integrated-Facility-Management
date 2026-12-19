@@ -432,6 +432,9 @@ node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:
 - **D-G 数据范围**：白名单 7 张单据表（含 `tsk_task`）；`doc_file` 维持 `created_by` 过滤（受限角色查他人发布文件需授 ALL）；合同互斥校验用忽略范围的专用查询且提示不泄露他方编号。
 - **D-H 编号复用**：任务/合同/作业文件编号含已删记录不可复用（`countByNo` 不过滤 `deleted`，`1009`）；并发唯一键统一映射 `1009`。
 - **查询/导出/前端**：四张看板均为 SQL 聚合；导出超 2000 条用 `X-Export-Truncated`/`X-Export-Total` 响应头 + 前端提示；作业文件 `/doc/match` 岗位精确 token 匹配；合同 `expiring` 天数 0~3650（超界 `1001`）；默认日期统一本地 `YYYY-MM-DD`；按钮权限与后端注解一致。
+- **审计与门禁**：六模块全部写动作写 `sys_audit_log`（`targetId` + before/after 快照，密码字段脱敏）；作业文件 `publish`、工程进度调整、合同终止/删附件、任务回退/删除/取消/导入、排班等破坏性或影响生效口径的动作保留管理密码（`1002`）；只读角色写接口一律 `1006`、未登录 `1005`；删除/清空等破坏性操作先做校验或快照（排班清空先拍 `CLEAR` 版本可回滚）。
+- **为什么**：删除资料不删物理文件（内容寻址共享 + GC）、任务 100% 必过交付物验收、排班清空先快照、publish/adjust 要管理密码——四条设计取舍的完整说明见 `docs/交付说明.md`「十一之十二 · 为什么这么做」。
+- **回归**：副本库 8086 九个冒烟全 PASS（inventory 21、schedule 195、contract 143、training 102、project 163、task 105、doc 121、maintenance 17、inspection 20）；`verify-role-perm.py` 53/0、`verify-perm-matrix.py` exit 0、`verify-data-scope.py` 43/0、`verify-file-storage.py` 17/0。
 
 ## 九、尚未实现（后续阶段）
 
