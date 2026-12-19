@@ -21,7 +21,6 @@ import com.company.pm.training.dto.request.PlanSaveRequest;
 import com.company.pm.training.dto.vo.DashboardVo;
 import com.company.pm.training.dto.vo.PlanVo;
 import com.company.pm.training.entity.TrnPlan;
-import com.company.pm.training.entity.TrnRecord;
 import com.company.pm.training.excel.PlanExportRow;
 import com.company.pm.training.mapper.TrnAttachMapper;
 import com.company.pm.training.mapper.TrnPlanMapper;

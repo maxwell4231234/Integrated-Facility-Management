@@ -29,7 +29,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
 
 /**
- * 工程任务：CRUD、开始、进度上报/回退、完成、取消、导入导出、到期提醒。
+ * 任务管理：CRUD、开始、进度上报/回退、完成、取消、导入导出、到期提醒。
  */
 @RestController("tskTaskController")
 @RequestMapping("/api/task/tasks")

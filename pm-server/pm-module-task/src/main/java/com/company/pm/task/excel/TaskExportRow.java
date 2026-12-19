@@ -5,8 +5,9 @@ import com.alibaba.excel.annotation.write.style.ColumnWidth;
 import lombok.Data;
 
 /**
- * 工程任务导出 / 导入模板。列顺序即台账导出列。
- * 日期用字符串，导入时再解析，兼容「2026-12-06」「2026/12/6」等写法。
+ * 任务管理台账导出列。列顺序即台账导出列（含序号/进度/状态）。
+ * 导入模板见 {@link TaskImportRow}（9 列，不含进度/状态；进度与状态由流程推进）。
+ * 日期用字符串，兼容「2026-12-06」「2026/12/6」等写法。
  */
 @Data
 public class TaskExportRow {

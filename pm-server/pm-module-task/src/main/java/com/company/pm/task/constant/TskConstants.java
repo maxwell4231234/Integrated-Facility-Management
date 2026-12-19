@@ -4,7 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 工程任务模块常量。
+ * 任务管理模块常量。
  *
  * 口径：一条 tsk_task = 一个工程运维任务；一条 tsk_progress = 一次进度上报；
  * 一条 tsk_deliverable = 一份交付物。「逾期」是实时派生状态，不落库。

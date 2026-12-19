@@ -11,7 +11,7 @@
 
     <artifactId>pm-module-task</artifactId>
     <name>pm-module-task</name>
-    <description>工程任务管理：任务台账 → 进度上报 → 交付物 → 逾期提醒 → 归档</description>
+    <description>任务管理：任务台账 → 进度上报 → 交付物 → 逾期提醒 → 归档</description>
 
     <dependencies>
         <dependency>

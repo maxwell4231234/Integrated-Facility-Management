@@ -419,6 +419,20 @@ node deploy/dev/smoke-project.mjs   # 业务回归，默认打 http://127.0.0.1:
 | 本地数据库 | MySQL 8 | 开发用 H2(MySQL 模式)，生产仍 MySQL | 开发机无需装 MySQL；两套 DDL 保持同构 |
 | `year` 列名 | 文档字段名 | 保持 `year`，H2 连接加 `NON_KEYWORDS=YEAR` | H2 把 YEAR 当保留字，MySQL 不是 |
 
+## 八之二、六模块优化（1.3.12）关键口径
+
+> 完整清单与逐项实施记录见 `docs/六模块-优化清单.md`，详细说明见 `docs/交付说明.md`「十一之十二」。
+
+- **D-A 归档**：单对象归档 `objectId`=业务主键、导出归档 `objectId=0`，`versionNo` 按 `(module, objectType, objectId)` 递增；归档失败写 `sys_job_log`，接口返回 `archived=null`/`archiveError`；合同导出归档复用响应 xlsx 字节。
+- **D-B 任务门禁**：报 100% 与完成任务共用「必备交付物已验收」校验（未验收 `1009`）；`SUBMITTED/ACCEPTED` 交付物不可改删；交付物删除需管理密码；回退进度最高 99。
+- **D-C 工程状态机**：`DONE/ACCEPTED` 为终态不可逆，验收走独立 `POST /project/projects/{id}/accept`；`ACCEPTED` 不可回退；规划/招标/准备阶段不可直接 100%；上报/调整日期不晚于今天、不早于开工日。
+- **D-D 作业文件**：仅 `DRAFT` 可编辑，`ACTIVE` 改内容靠上传新版本回到 `DRAFT` 重新发布，`OBSOLETE` 只读，发布需管理密码；上传白名单统一含 `wps/et/dps`，大小上限走 `app.upload-max-mb`（默认 50MB）。
+- **D-E 培训计划**：`DRAFT/PUBLISHED/CLOSED` 状态矩阵，`close` 仅 `PUBLISHED→CLOSED`，导入只覆盖 `DRAFT`，年度 1900-2999、月份严格 1-12。
+- **D-F 排班**：有当月及以后排班的人员不可删（`1009`）；停用岗位/人员不参与排班与统计；调岗只同步当前及以后月份。
+- **D-G 数据范围**：白名单 7 张单据表（含 `tsk_task`）；`doc_file` 维持 `created_by` 过滤（受限角色查他人发布文件需授 ALL）；合同互斥校验用忽略范围的专用查询且提示不泄露他方编号。
+- **D-H 编号复用**：任务/合同/作业文件编号含已删记录不可复用（`countByNo` 不过滤 `deleted`，`1009`）；并发唯一键统一映射 `1009`。
+- **查询/导出/前端**：四张看板均为 SQL 聚合；导出超 2000 条用 `X-Export-Truncated`/`X-Export-Total` 响应头 + 前端提示；作业文件 `/doc/match` 岗位精确 token 匹配；合同 `expiring` 天数 0~3650（超界 `1001`）；默认日期统一本地 `YYYY-MM-DD`；按钮权限与后端注解一致。
+
 ## 九、尚未实现（后续阶段）
 
 - 培训模块的独立概览页与逐月图表（统计卡与「本月应培训」现挂在计划列表页顶部，`/api/training/dashboard` 已返回逐月分布）。

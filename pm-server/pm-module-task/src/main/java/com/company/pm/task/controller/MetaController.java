@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 工程任务模块枚举字典。前端下拉统一从这里取，避免前后端各写一份中文。
+ * 任务管理模块枚举字典。前端下拉统一从这里取，避免前后端各写一份中文。
  */
 @RestController("tskMetaController")
 @RequestMapping("/api/task/meta")

@@ -13,7 +13,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * 工程任务到期/逾期提醒。停机不补跑，只统计当前状态。
+ * 任务管理到期/逾期提醒。停机不补跑，只统计当前状态。
  */
 @Component
 public class TskJob {

@@ -877,12 +877,6 @@ public class PrjProjectService {
                 .orderByAsc(PrjProgress::getReportDate));
     }
 
-    private long progressCount(Long projectId) {
-        Long c = progressMapper.selectCount(new LambdaQueryWrapper<PrjProgress>()
-                .eq(PrjProgress::getProjectId, projectId));
-        return c == null ? 0 : c;
-    }
-
     private List<PrjArchive> docsOf(Long projectId) {
         return archiveMapper.selectList(new LambdaQueryWrapper<PrjArchive>()
                 .eq(PrjArchive::getProjectId, projectId)
@@ -1011,14 +1005,6 @@ public class PrjProjectService {
     private static String requiredCategorySql() {
         return PrjConstants.REQUIRED_CATEGORIES.stream()
                 .map(c -> "'" + c + "'")
-                .collect(Collectors.joining(","));
-    }
-
-    private static String joinPaths(List<String> paths) {
-        if (paths == null || paths.isEmpty()) {
-            return null;
-        }
-        return paths.stream().filter(StringUtils::hasText).distinct()
                 .collect(Collectors.joining(","));
     }
 

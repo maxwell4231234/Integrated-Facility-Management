@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 工程任务概览统计。
+ * 任务管理概览统计。
  */
 @RestController("tskDashboardController")
 @RequestMapping("/api/task/dashboard")
