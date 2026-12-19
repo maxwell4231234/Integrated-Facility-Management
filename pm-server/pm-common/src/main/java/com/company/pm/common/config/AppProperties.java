@@ -20,6 +20,8 @@ public class AppProperties {
     private int fileGcMaxFiles = 5000;
     /** 预览缓存保留天数，超期的转换 PDF 会被清掉，下次预览自动重建 */
     private int previewCacheDays = 30;
+    /** 单个上传文件大小上限（MB），与 spring.servlet.multipart.max-file-size 共用同一配置 */
+    private int uploadMaxMb = 50;
 
     private final ManagePassword managePassword = new ManagePassword();
     private final Jwt jwt = new Jwt();
@@ -141,6 +143,14 @@ public class AppProperties {
 
     public void setPreviewCacheDays(int previewCacheDays) {
         this.previewCacheDays = previewCacheDays;
+    }
+
+    public int getUploadMaxMb() {
+        return uploadMaxMb;
+    }
+
+    public void setUploadMaxMb(int uploadMaxMb) {
+        this.uploadMaxMb = uploadMaxMb;
     }
 
     public Jwt getJwt() {

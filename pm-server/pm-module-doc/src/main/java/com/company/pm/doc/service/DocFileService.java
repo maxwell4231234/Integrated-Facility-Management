@@ -3,6 +3,7 @@ package com.company.pm.doc.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.company.pm.common.api.PageResult;
+import com.company.pm.common.config.AppProperties;
 import com.company.pm.common.archive.ArchiveCommand;
 import com.company.pm.common.archive.ArchiveService;
 import com.company.pm.common.audit.AuditContext;
@@ -17,6 +18,7 @@ import com.company.pm.doc.constant.DocConstants;
 import com.company.pm.doc.dto.query.DocQuery;
 import com.company.pm.doc.dto.request.DocSaveRequest;
 import com.company.pm.doc.dto.request.PublishRequest;
+import com.company.pm.doc.dto.vo.DocDashStat;
 import com.company.pm.doc.dto.vo.DocDashboardVo;
 import com.company.pm.doc.dto.vo.DocFileVo;
 import com.company.pm.doc.dto.vo.DocVersionVo;
@@ -65,19 +67,21 @@ public class DocFileService {
     private final ArchiveService archiveService;
     private final FileStorageService storageService;
     private final JobLogService jobLogService;
+    private final AppProperties appProperties;
     /** 发布只把 DB 状态更新放事务里，PDF 转换/归档在提交后做，避免长事务锁表 */
     private final TransactionTemplate txTemplate;
 
     public DocFileService(DocFileMapper fileMapper, DocVersionMapper versionMapper,
                           SeqService seqService, ArchiveService archiveService,
                           FileStorageService storageService, JobLogService jobLogService,
-                          PlatformTransactionManager txManager) {
+                          AppProperties appProperties, PlatformTransactionManager txManager) {
         this.fileMapper = fileMapper;
         this.versionMapper = versionMapper;
         this.seqService = seqService;
         this.archiveService = archiveService;
         this.storageService = storageService;
         this.jobLogService = jobLogService;
+        this.appProperties = appProperties;
         this.txTemplate = new TransactionTemplate(txManager);
     }
 
@@ -88,12 +92,16 @@ public class DocFileService {
         return PageResult.of(toVos(p.getRecords()), p.getTotal(), p.getCurrent(), p.getSize());
     }
 
-    /** 导出用：不分页，上限 2000 条 */
+    /** 导出用：不分页，上限 2000 条（超出时 export 会在响应头给出总数与截断标记） */
     public List<DocFile> listAll(DocQuery q) {
-        return fileMapper.selectPage(new Page<>(1, 2000, false), wrapper(q)).getRecords();
+        return fileMapper.selectPage(new Page<>(1, 2000, false), wrapper(q, true)).getRecords();
     }
 
     private LambdaQueryWrapper<DocFile> wrapper(DocQuery q) {
+        return wrapper(q, true);
+    }
+
+    private LambdaQueryWrapper<DocFile> wrapper(DocQuery q, boolean ordered) {
         LambdaQueryWrapper<DocFile> w = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(q.getKeyword())) {
             String kw = q.getKeyword().trim();
@@ -116,9 +124,11 @@ public class DocFileService {
         w.ge(q.getEffectiveFrom() != null, DocFile::getEffectiveDate, q.getEffectiveFrom());
         w.le(q.getEffectiveTo() != null, DocFile::getEffectiveDate, q.getEffectiveTo());
 
-        // 已发布在前 → 待发布其次 → 作废最后；同状态按生效日期新→旧，NULL 排最后（ASC 会把 NULL 排最前）
-        w.last("ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'DRAFT' THEN 1 ELSE 2 END, "
-                + "CASE WHEN effective_date IS NULL THEN 1 ELSE 0 END, effective_date DESC, id DESC");
+        if (ordered) {
+            // 已发布在前 → 待发布其次 → 作废最后；同状态按生效日期新→旧，NULL 排最后（ASC 会把 NULL 排最前）
+            w.last("ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'DRAFT' THEN 1 ELSE 2 END, "
+                    + "CASE WHEN effective_date IS NULL THEN 1 ELSE 0 END, effective_date DESC, id DESC");
+        }
         return w;
     }
 
@@ -221,6 +231,7 @@ public class DocFileService {
         if (DocConstants.ST_OBSOLETE.equals(f.getStatus())) {
             throw BizException.conflict("文件已作废，不能继续上传版本；如需恢复使用请新建台账");
         }
+        checkUploadSize(file);
         AuditContext.setBefore("{\"versionNo\":" + (f.getVersionNo() == null ? 0 : f.getVersionNo()) + "}");
         AuditContext.setTargetId(fileId);
 
@@ -340,47 +351,63 @@ public class DocFileService {
 
     // ---------------------------------------------------------------- 概览 / 导出 / 匹配
 
+    /** 单个上传文件大小显式校验（配置 app.upload-max-mb），超限返回 1001 而非等到容器抛异常 */
+    private void checkUploadSize(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw BizException.param("上传文件为空");
+        }
+        int maxMb = appProperties == null ? 50 : appProperties.getUploadMaxMb();
+        long maxBytes = maxMb * 1024L * 1024L;
+        if (file.getSize() > maxBytes) {
+            throw BizException.param("文件大小不能超过 " + maxMb + " MB（当前 "
+                    + Math.round(file.getSize() / 1024.0 / 1024.0 * 10) / 10.0 + " MB）");
+        }
+    }
+
+    /**
+     * 概览（S6-05）：SQL 聚合（概要 1 + 分类 1），不加载全表。
+     * 口径：total 含全部状态（含已作废）；missingFile 只算未作废且一版都没上传的文件，
+     * 与默认列表（不传 status 时排除 OBSOLETE）+ missingFile=true 的 total 一致；
+     * byCategory 含全部状态，各项之和 = total。
+     */
     public DocDashboardVo dashboard() {
         LocalDate today = LocalDate.now();
-        List<DocFile> all = fileMapper.selectList(new LambdaQueryWrapper<>());
+        DocDashStat s = fileMapper.selectDashStat(today.minusDays(30));
+        if (s == null) {
+            s = new DocDashStat();
+        }
         DocDashboardVo vo = new DocDashboardVo();
-        vo.setTotal(all.size());
+        vo.setTotal(nvl(s.getTotal()));
+        vo.setActive(nvl(s.getActive()));
+        vo.setDraft(nvl(s.getDraft()));
+        vo.setObsolete(nvl(s.getObsolete()));
+        vo.setMissingFile(nvl(s.getMissingFile()));
+        vo.setRecentPublished(nvl(s.getRecentPublished()));
 
-        long active = 0, draft = 0, obsolete = 0, missing = 0, recent = 0;
         Map<String, DocDashboardVo.CategoryStat> catMap = new LinkedHashMap<>();
         for (String code : DocConstants.CATEGORIES.keySet()) {
             catMap.put(code, new DocDashboardVo.CategoryStat(code, DocConstants.categoryLabel(code), 0));
         }
-        for (DocFile f : all) {
-            String st = f.getStatus() == null ? DocConstants.ST_DRAFT : f.getStatus();
-            switch (st) {
-                case DocConstants.ST_ACTIVE -> active++;
-                case DocConstants.ST_OBSOLETE -> obsolete++;
-                default -> draft++;
-            }
-            if (f.getVersionNo() == null || f.getVersionNo() <= 0) {
-                missing++;
-            }
-            if (DocConstants.ST_ACTIVE.equals(st) && f.getPublishDate() != null
-                    && !f.getPublishDate().isBefore(today.minusDays(30))) {
-                recent++;
-            }
-            DocDashboardVo.CategoryStat cs = catMap.get(f.getCategory());
-            if (cs != null) {
-                cs.setCount(cs.getCount() + 1);
+        for (DocDashboardVo.CategoryStat cs : fileMapper.selectCategoryCounts()) {
+            DocDashboardVo.CategoryStat target = catMap.get(cs.getCode());
+            if (target != null) {
+                target.setCount(cs.getCount());
             }
         }
-        vo.setActive(active);
-        vo.setDraft(draft);
-        vo.setObsolete(obsolete);
-        vo.setMissingFile(missing);
-        vo.setRecentPublished(recent);
         vo.setByCategory(new ArrayList<>(catMap.values()));
         return vo;
     }
 
     public void export(DocQuery q, HttpServletResponse response) {
+        long total = fileMapper.selectCount(wrapper(q, false));
         List<DocExportRow> rows = buildRows(listAll(q));
+        if (total > rows.size()) {
+            // 导出上限 2000 条：超出时通过响应头告知总数，前端 download() 统一提示缩小筛选范围
+            response.setHeader("X-Export-Truncated", "true");
+            response.setHeader("X-Export-Total", String.valueOf(total));
+            response.setHeader("Access-Control-Expose-Headers",
+                    "Content-Disposition, X-Export-Truncated, X-Export-Total");
+        }
         ExcelHelper.write(response, "作业文件台账", "作业文件台账", DocExportRow.class, rows);
     }
 
@@ -410,9 +437,12 @@ public class DocFileService {
     /** 与维保作业匹配（预留）：按类别 + 岗位取已发布文件，供维保侧「作业时看指导书」调用 */
     public List<DocFileVo> match(String category, String post, Integer limit) {
         int size = limit == null || limit <= 0 ? 10 : Math.min(limit, 50);
+        String p = StringUtils.hasText(post) ? post.trim() : null;
+        // 岗位按「、」拆分后精确匹配（SQL 里用 LOCATE('、post、', '、apply_post、')），
+        // 返回内容由 toVos 补齐 currentName / currentSize（即 verName / verSize）等字段
         List<DocFile> list = fileMapper.selectMatch(
-                StringUtils.hasText(category) ? category : null,
-                StringUtils.hasText(post) ? post : null,
+                StringUtils.hasText(category) ? category.trim() : null,
+                p,
                 size);
         return toVos(list);
     }
@@ -585,6 +615,10 @@ public class DocFileService {
 
     private static String nvl(String s) {
         return s == null ? "" : s;
+    }
+
+    private static long nvl(Long v) {
+        return v == null ? 0L : v;
     }
 
     /** 供 Controller 校验「当前版本」用，避免 Controller 里再查一次库 */

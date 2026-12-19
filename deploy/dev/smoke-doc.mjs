@@ -183,6 +183,12 @@ async function main() {
     && meta.data.statuses.map((s) => s.label).join(',') === '待发布,已发布,已作废')
   ok('返回编号规则文案', /ZY-年-三位序号/.test(meta.data.fileNoRule || ''), meta.data.fileNoRule)
   ok('归档前缀为「作业文件」', meta.data.archiveLabel === '作业文件', meta.data.archiveLabel)
+  ok('S6 meta 返回上传白名单 accept（含 wps/et/dps/pdf/图片）',
+    /\.wps/.test(meta.data.accept || '') && /\.et/.test(meta.data.accept || '')
+    && /\.dps/.test(meta.data.accept || '') && /\.pdf/.test(meta.data.accept || '')
+    && /\.jpg/.test(meta.data.accept || ''), meta.data.accept)
+  ok('S6 meta maxUploadMb 从配置读取（50）', num(meta.data.maxUploadMb) === 50,
+    String(meta.data.maxUploadMb))
 
   // ---------------------------------------------------------------- 新建
   const c1 = await api('POST', '/doc/files', {
@@ -339,7 +345,7 @@ async function main() {
     `${missList.data.total} vs ${missBefore.data.missingFile}`)
 
   // ---------------------------------------------------------------- 匹配接口（维保联动预留）
-  const match = await api('GET', '/doc/match?category=GUIDE&post=制冷&limit=20')
+  const match = await api('GET', `/doc/match?category=GUIDE&post=${encodeURIComponent('制冷工')}&limit=20`)
   ok('匹配接口可用', match.code === 0)
   ok('匹配只返回已发布', (match.data || []).every((r) => r.status === 'ACTIVE'),
     JSON.stringify((match.data || []).map((r) => r.status)))
@@ -347,6 +353,112 @@ async function main() {
   const matchOther = await api('GET', '/doc/match?category=GUIDE&post=不存在的岗位')
   ok('岗位不匹配时返回空', matchOther.code === 0 && (matchOther.data || []).length === 0,
     String((matchOther.data || []).length))
+
+  // ---------------------------------------------------------------- S6-05 看板口径 / 岗位精确匹配 / 上传策略
+  const dash0 = (await api('GET', '/doc/dashboard')).data || {}
+  const byCat = dash0.byCategory || []
+  ok('S6 看板 byCategory 固定 3 类且顺序 GUIDE,RULE,EMERGENCY',
+    byCat.length === 3 && byCat.map((c) => c.code).join(',') === 'GUIDE,RULE,EMERGENCY',
+    byCat.map((c) => `${c.code}:${c.count}`).join(','))
+  ok('S6 看板 byCategory 计数之和 = total',
+    byCat.reduce((s, c) => s + num(c.count), 0) === num(dash0.total),
+    `${byCat.reduce((s, c) => s + num(c.count), 0)} vs ${dash0.total}`)
+  ok('S6 看板 total = active+draft+obsolete',
+    num(dash0.total) === num(dash0.active) + num(dash0.draft) + num(dash0.obsolete),
+    `${dash0.total}=${dash0.active}+${dash0.draft}+${dash0.obsolete}`)
+  let guideSum = 0
+  for (const st of ['ACTIVE', 'DRAFT', 'OBSOLETE']) {
+    const r = await api('GET', `/doc/files?category=GUIDE&status=${st}&pageNum=1&pageSize=1`)
+    guideSum += num(r.data?.total)
+  }
+  ok('S6 看板 GUIDE 计数 = 列表各状态 total 之和',
+    guideSum === num((byCat.find((c) => c.code === 'GUIDE') || {}).count),
+    `${guideSum} vs ${(byCat.find((c) => c.code === 'GUIDE') || {}).count}`)
+
+  // missingFile 口径：作废未上传文件不计入，与 GET /doc/files?missingFile=true 的 total 一致
+  const cE = await api('POST', '/doc/files', {
+    fileNo: `ZY-SMK-${stamp}-E`, name: `[SMK] 缺文件作废验证-${stamp}`, category: 'RULE'
+  })
+  const E = num(cE.data)
+  if (cE.code === 0) created.push(E)
+  const dash1 = (await api('GET', '/doc/dashboard')).data || {}
+  const missList1 = await api('GET', '/doc/files?missingFile=true&pageNum=1&pageSize=1')
+  ok('S6 新建未上传文件后 missingFile +1 且与列表一致',
+    num(missList1.data.total) === num(dash1.missingFile)
+    && num(dash1.missingFile) === num(dash0.missingFile) + 1,
+    `${dash1.missingFile} vs ${missList1.data.total}（基线 ${dash0.missingFile}）`)
+  const obE = await api('POST', `/doc/files/${E}/obsolete`, { reason: '[SMK] 缺文件作废验证' })
+  const dash2 = (await api('GET', '/doc/dashboard')).data || {}
+  const missList2 = await api('GET', '/doc/files?missingFile=true&pageNum=1&pageSize=1')
+  ok('S6 缺文件作废后 missingFile 回落且与列表一致（作废不计入）',
+    obE.code === 0 && num(dash2.missingFile) === num(dash0.missingFile)
+    && num(missList2.data.total) === num(dash2.missingFile),
+    `ob=${obE.code} ${dash2.missingFile} vs ${missList2.data.total}`)
+
+  const mkPublished = async (suffix, applyPost, fileName) => {
+    const cr = await api('POST', '/doc/files', {
+      fileNo: `ZY-SMK-${stamp}-${suffix}`, name: `[SMK] 匹配${suffix}-${stamp}`,
+      category: 'RULE', applyPost
+    })
+    if (cr.code !== 0) return { code: cr.code, message: cr.message }
+    const id = num(cr.data)
+    created.push(id)
+    const uv = await api('POST', `/doc/files/${id}/versions`, form(PDF, fileName, '匹配测试'))
+    if (uv.code !== 0) return { id, code: uv.code, message: uv.message }
+    const pb = await api('POST', `/doc/files/${id}/publish`, { publishDate: '2026-11-01', effectiveDate: '2026-11-01' })
+    return { id, code: pb.code, message: pb.message }
+  }
+  const F = await mkPublished('F', '制冷工、电工', '制冷电工指导书.pdf')
+  const G = await mkPublished('G', '维修电工学徒', '学徒指导书.pdf')
+  const H = await mkPublished('H', '制冷工，电工', '中文逗号指导书.pdf')
+  const I = await mkPublished('I', '', '通用指导书.pdf')
+  ok('S6 匹配用文件 F/G/H/I 创建并发布成功',
+    F.code === 0 && G.code === 0 && H.code === 0 && I.code === 0,
+    `${F.code}/${G.code}/${H.code}/${I.code} ${F.message || ''}`)
+
+  const mElec = (await api('GET', `/doc/match?category=RULE&post=${encodeURIComponent('电工')}`)).data || []
+  ok('S6 post=电工 不命中「维修电工学徒」', !mElec.some((r) => num(r.id) === G.id),
+    mElec.map((r) => r.applyPost).join('|'))
+  ok('S6 post=电工 命中「制冷工、电工」与中文逗号「制冷工，电工」',
+    mElec.some((r) => num(r.id) === F.id) && mElec.some((r) => num(r.id) === H.id),
+    mElec.map((r) => r.applyPost).join('|'))
+  ok('S6 适用岗位为空的通用文件命中任意岗位', mElec.some((r) => num(r.id) === I.id))
+  const mRefr = (await api('GET', `/doc/match?category=RULE&post=${encodeURIComponent('制冷')}`)).data || []
+  ok('S6 岗位不做子串匹配（post=制冷 不命中「制冷工」）',
+    !mRefr.some((r) => num(r.id) === F.id || num(r.id) === H.id),
+    mRefr.map((r) => r.applyPost).join('|'))
+  const mF = mElec.find((r) => num(r.id) === F.id) || {}
+  ok('S6 match 返回含当前版本文件名/大小',
+    mF.currentName === '制冷电工指导书.pdf' && num(mF.currentSize) === PDF.length,
+    `${mF.currentName} / ${mF.currentSize} vs ${PDF.length}`)
+  const mLimit = await api('GET', `/doc/match?category=RULE&post=${encodeURIComponent('电工')}&limit=1`)
+  ok('S6 match limit 上限生效', mLimit.code === 0 && (mLimit.data || []).length === 1,
+    String((mLimit.data || []).length))
+
+  const upSh = await api('POST', `/doc/files/${F.id}/versions`,
+    form(Buffer.from('#!/bin/sh\necho hi\n'), 'evil.sh', '类型拦截'))
+  ok('S6 上传 .sh 被拒 1001（非 500）', upSh.code === 1001, `${upSh.code} ${upSh.message}`)
+  const upTxt = await api('POST', `/doc/files/${F.id}/versions`,
+    form(Buffer.from('hello'), 'note.txt', '类型拦截'))
+  ok('S6 上传 .txt 被拒 1001（非 500）', upTxt.code === 1001, `${upTxt.code} ${upTxt.message}`)
+  const upFake = await api('POST', `/doc/files/${F.id}/versions`,
+    form(Buffer.from('not a pdf'), 'fake.pdf', '头校验'))
+  ok('S6 伪装 PDF（文件头不符）被拒 1001', upFake.code === 1001, `${upFake.code} ${upFake.message}`)
+  const upEmpty = await api('POST', `/doc/files/${F.id}/versions`,
+    form(Buffer.alloc(0), 'empty.pdf', '空文件'))
+  ok('S6 空文件被拒 1001', upEmpty.code === 1001, `${upEmpty.code} ${upEmpty.message}`)
+  const upBig = await api('POST', `/doc/files/${F.id}/versions`,
+    form(Buffer.alloc(50 * 1024 * 1024 + 1024 * 1024, 0x20), 'big.pdf', '超限'))
+  ok('S6 超过 50MB 被拒 1001（非 500）', upBig.code === 1001, `${upBig.code} ${upBig.message}`)
+
+  const cW = await api('POST', '/doc/files', {
+    fileNo: `ZY-SMK-${stamp}-W`, name: `[SMK] WPS版本-${stamp}`, category: 'GUIDE'
+  })
+  const W = num(cW.data)
+  if (cW.code === 0) created.push(W)
+  const upWps = await api('POST', `/doc/files/${W}/versions`, form(DOCX, '制度.wps', 'WPS 类型'))
+  ok('S6 上传 .wps（PK 头）允许并成功', cW.code === 0 && upWps.code === 0,
+    `${upWps.code} ${upWps.message || ''}`)
 
   // ---------------------------------------------------------------- 作废
   const obBlank = await api('POST', `/doc/files/${B}/obsolete`, { reason: '  ' })
@@ -377,6 +489,8 @@ async function main() {
   ok('导出为 xlsx（zip 头 PK）', exp.buf.slice(0, 2).toString() === 'PK', exp.buf.slice(0, 2).toString())
   ok('导出 Content-Disposition 带文件名',
     (exp.headers.get('content-disposition') || '').includes('.xlsx'), exp.headers.get('content-disposition'))
+  ok('S6 导出未超上限时不带截断头', !exp.headers.get('x-export-truncated'),
+    String(exp.headers.get('x-export-truncated')))
 
   // ---------------------------------------------------------------- S5-02 并发上传版本 / 并发发布与作废
   const NO_D = `ZY-SMK-${stamp}-D`

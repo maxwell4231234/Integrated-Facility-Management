@@ -108,14 +108,14 @@
           <el-button link type="primary" :disabled="!row.hasFile" @click="previewCurrent(row)">预览</el-button>
           <el-button v-if="canWrite && row.status !== 'OBSOLETE' && row.hasFile" link type="success"
                      @click="openPublish(row)">{{ row.status === 'ACTIVE' ? '重发' : '发布' }}</el-button>
-          <el-dropdown v-if="canWrite || canDelete" trigger="click" class="more" @command="onMore($event, row)">
-            <el-button link type="primary">更多</el-button>
+          <el-dropdown v-if="canDelete" trigger="click" class="more" @command="onMore($event, row)">
+            <el-button link type="primary" :disabled="rowBusy">更多</el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item v-if="canDelete" command="obsolete" :disabled="row.status === 'OBSOLETE'">
+                <el-dropdown-item v-if="row.status !== 'OBSOLETE'" command="obsolete" :disabled="rowBusy">
                   作废
                 </el-dropdown-item>
-                <el-dropdown-item v-if="canDelete" command="delete" divided>删除</el-dropdown-item>
+                <el-dropdown-item command="delete" divided :disabled="rowBusy">删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -184,11 +184,11 @@
 
       <div v-if="canWrite && cur?.status !== 'OBSOLETE'" class="upload-box">
         <el-upload drag :auto-upload="false" :show-file-list="false" :on-change="onVersionFile"
-                   accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg">
+                   :accept="meta.accept || DEFAULT_ACCEPT">
           <div class="up-inner">
             <el-icon><UploadFilled /></el-icon>
             <div class="up-text">{{ verFile ? verFile.name : '拖拽或点击选择新版本文件' }}</div>
-            <div class="up-hint">支持 PDF / Word / Excel / PPT / 图片，单个不超过 {{ meta.maxUploadMb || 50 }} MB</div>
+            <div class="up-hint">支持 PDF / Word / Excel / PPT / WPS / 图片，单个不超过 {{ meta.maxUploadMb || 50 }} MB</div>
           </div>
         </el-upload>
         <div class="up-row">
@@ -295,7 +295,19 @@ const canExport = computed(() => userStore.hasPerm('doc', 'export'))
 
 const num = (v) => Number(v || 0)
 
-const meta = reactive({ categories: [], statuses: [], fileNoRule: '', archiveLabel: '作业文件', maxUploadMb: 50 })
+const DEFAULT_ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.wps,.et,.dps,.jpg,.jpeg,.png,.gif,.webp,.bmp'
+const meta = reactive({
+  categories: [], statuses: [], fileNoRule: '', archiveLabel: '作业文件', maxUploadMb: 50,
+  accept: DEFAULT_ACCEPT
+})
+const rowBusy = ref(false)
+
+/** 本地日期 YYYY-MM-DD（不用 toISOString：UTC+8 凌晨会变成前一天） */
+function todayStr() {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
 const dash = reactive({ total: 0, active: 0, draft: 0, obsolete: 0, missingFile: 0, recentPublished: 0 })
 
 const query = reactive({ keyword: '', category: '', status: '', missingFile: false, page: 1, size: 20 })
@@ -324,6 +336,8 @@ async function load() {
     })
     rows.value = data?.list || []
     total.value = num(data?.total)
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     loading.value = false
   }
@@ -341,11 +355,13 @@ function onReset() {
 }
 
 async function onExport() {
-  await api.exportLedger({
-    ...query,
-    effectiveFrom: effRange.value?.[0] || undefined,
-    effectiveTo: effRange.value?.[1] || undefined
-  })
+  try {
+    await api.exportLedger({
+      ...query,
+      effectiveFrom: effRange.value?.[0] || undefined,
+      effectiveTo: effRange.value?.[1] || undefined
+    })
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 function statusTag(st) {
@@ -410,6 +426,8 @@ async function onSave() {
     }
     formVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     saving.value = false
   }
@@ -430,7 +448,9 @@ async function openVersions(row) {
   verFile.value = null
   verNote.value = ''
   verVisible.value = true
-  await loadVersions()
+  try {
+    await loadVersions()
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 async function loadVersions() {
@@ -444,7 +464,14 @@ async function loadVersions() {
 }
 
 function onVersionFile(file) {
-  verFile.value = file.raw
+  const raw = file.raw
+  const maxMb = meta.maxUploadMb || 50
+  if (raw && raw.size > maxMb * 1024 * 1024) {
+    ElMessage.warning(`文件大小不能超过 ${maxMb} MB`)
+    verFile.value = null
+    return
+  }
+  verFile.value = raw
 }
 
 async function doUpload() {
@@ -459,6 +486,8 @@ async function doUpload() {
     // 台账行需要刷新，版本抽屉头部同步最新状态
     const fresh = rows.value.find((r) => r.id === cur.value.id)
     if (fresh) cur.value = fresh
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     uploading.value = false
   }
@@ -485,7 +514,7 @@ const pubForm = reactive({ publishDate: '', effectiveDate: '', note: '' })
 
 function openPublish(row) {
   pubCur.value = row
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayStr()
   Object.assign(pubForm, {
     publishDate: row.publishDate || today,
     effectiveDate: row.effectiveDate || row.publishDate || today,
@@ -495,18 +524,26 @@ function openPublish(row) {
 }
 
 async function doPublish() {
+  if (!pubForm.publishDate) return ElMessage.warning('请选择发布日期')
+  if (!pubForm.effectiveDate) return ElMessage.warning('请选择生效日期')
+  if (pubForm.effectiveDate < pubForm.publishDate) {
+    return ElMessage.warning('生效日期不能早于发布日期')
+  }
   publishing.value = true
   try {
     const ret = await api.publish(pubCur.value.id, { ...pubForm })
     ElMessage.success(ret?.message || '已发布')
     pubVisible.value = false
     await Promise.all([load(), loadDash()])
+  } catch (e) {
+    /* 请求拦截器已提示 */
   } finally {
     publishing.value = false
   }
 }
 
 async function onMore(cmd, row) {
+  if (rowBusy.value) return
   if (cmd === 'obsolete') {
     const { value } = await ElMessageBox.prompt('作废后默认列表不再展示，历史版本仍可查询。请填写作废原因：', '作废作业文件', {
       inputPlaceholder: '如：工艺调整，并入新文件',
@@ -515,9 +552,16 @@ async function onMore(cmd, row) {
       cancelButtonText: '取消'
     }).catch(() => ({ value: null }))
     if (!value) return
-    const ret = await api.obsolete(row.id, { reason: value.trim() })
-    ElMessage.success(ret?.message || '已作废')
-    await Promise.all([load(), loadDash()])
+    rowBusy.value = true
+    try {
+      const ret = await api.obsolete(row.id, { reason: value.trim() })
+      ElMessage.success(ret?.message || '已作废')
+      await Promise.all([load(), loadDash()])
+    } catch (e) {
+      /* 请求拦截器已提示 */
+    } finally {
+      rowBusy.value = false
+    }
     return
   }
   if (cmd === 'delete') {
@@ -527,9 +571,16 @@ async function onMore(cmd, row) {
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     ).catch(() => false)
     if (!ok) return
-    await api.remove(row.id)
-    ElMessage.success('已删除')
-    await Promise.all([load(), loadDash()])
+    rowBusy.value = true
+    try {
+      await api.remove(row.id)
+      ElMessage.success('已删除')
+      await Promise.all([load(), loadDash()])
+    } catch (e) {
+      /* 请求拦截器已提示 */
+    } finally {
+      rowBusy.value = false
+    }
   }
 }
 
@@ -577,16 +628,17 @@ async function openPreview(row, v) {
   }
 }
 
-function previewCurrent(row) {
+async function previewCurrent(row) {
   if (!row.hasFile) {
     ElMessage.warning('该文件还没有上传任何版本')
     return
   }
   // 当前版本 = 版本号最大的那条
-  api.versions(row.id).then((list) => {
+  try {
+    const list = await api.versions(row.id)
     const v = (list || [])[0]
-    if (v) openPreview(row, v)
-  })
+    if (v) await openPreview(row, v)
+  } catch (e) { /* 请求拦截器已提示 */ }
 }
 
 onMounted(async () => {

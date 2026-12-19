@@ -31,8 +31,9 @@ public final class UploadPolicy {
     /** 扫描件常用但浏览器不能直接显示的图片格式 */
     private static final Set<String> IMAGE_EXT = Set.of("tif", "tiff", "heic");
 
-    /** Office 三件套：可转 PDF 预览 */
-    private static final Set<String> OFFICE = Set.of("doc", "docx", "xls", "xlsx", "ppt", "pptx");
+    /** Office 三件套 + WPS 三件套：可转 PDF 预览（与 DocConstants.isOffice 口径一致） */
+    private static final Set<String> OFFICE = Set.of("doc", "docx", "xls", "xlsx", "ppt", "pptx",
+            "wps", "et", "dps");
 
     /** 纯文本 */
     private static final Set<String> TEXT = Set.of("txt", "csv", "md");
@@ -115,7 +116,7 @@ public final class UploadPolicy {
             case "pdf" -> ascii(b, 0, "%PDF");
             // Office 新格式是 zip（PK\x03\x04），老格式是 OLE（D0 CF 11 E0）
             case "docx", "xlsx", "pptx" -> head(b, 0x50, 0x4B);
-            case "doc", "xls", "ppt" -> head(b, 0xD0, 0xCF, 0x11, 0xE0)
+            case "doc", "xls", "ppt", "wps", "et", "dps" -> head(b, 0xD0, 0xCF, 0x11, 0xE0)
                     || head(b, 0x50, 0x4B);
             case "zip" -> head(b, 0x50, 0x4B);
             case "rar" -> head(b, 0x52, 0x61, 0x72, 0x21);

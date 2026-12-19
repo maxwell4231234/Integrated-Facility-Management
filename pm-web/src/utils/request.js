@@ -101,6 +101,11 @@ export async function download(url, params, fallbackName = 'download.xlsx') {
   if (match && match[1]) {
     name = decodeURIComponent(match[1])
   }
+  const truncated = resp.headers['x-export-truncated'] === 'true'
+  if (truncated) {
+    const all = resp.headers['x-export-total']
+    ElMessage.warning(`数据共${all ? ' ' + all + ' ' : ''}条，本次仅导出前 2000 条，请缩小筛选范围后再导出`)
+  }
   const link = document.createElement('a')
   const href = URL.createObjectURL(blob)
   link.href = href

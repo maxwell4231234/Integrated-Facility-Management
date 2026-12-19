@@ -22,8 +22,8 @@ spring:
       continue-on-error: true
   servlet:
     multipart:
-      max-file-size: 50MB
-      max-request-size: 60MB
+      max-file-size: ${app.upload-max-mb:50}MB
+      max-request-size: ${app.upload-request-max-mb:60}MB
   jackson:
     time-zone: Asia/Shanghai
     default-property-inclusion: non_null
@@ -70,6 +70,10 @@ app:
   file-gc-protect-days: 7
   file-gc-max-files: 5000
   preview-cache-days: 30
+  # 单个上传文件大小上限（MB）；MetaController 与各模块服务层校验、multipart 限制共用
+  upload-max-mb: 50
+  # 整个请求体上限（含 multipart 开销），需略大于单文件上限
+  upload-request-max-mb: 60
 
 mybatis-plus:
   configuration:

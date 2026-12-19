@@ -62,6 +62,13 @@ public final class DocConstants {
                 || "gif".equals(ext) || "webp".equals(ext) || "bmp".equals(ext);
     }
 
+    /**
+     * 作业文件版本允许上传的扩展名（与 UploadPolicy 的 doc/version 策略、前端 accept 保持一致）：
+     * PDF + Office 三件套 + WPS 三件套 + 可在线预览图片。
+     */
+    public static final String UPLOAD_ACCEPT =
+            ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.wps,.et,.dps,.jpg,.jpeg,.png,.gif,.webp,.bmp";
+
     /** 需要 LibreOffice 转 PDF 才能预览的扩展名 */
     public static boolean isOffice(String ext) {
         return "doc".equals(ext) || "docx".equals(ext) || "xls".equals(ext)

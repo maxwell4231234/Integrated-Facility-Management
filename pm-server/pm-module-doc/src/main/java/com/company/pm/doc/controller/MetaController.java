@@ -2,6 +2,7 @@ package com.company.pm.doc.controller;
 
 import com.company.pm.common.annotation.RequirePermission;
 import com.company.pm.common.api.R;
+import com.company.pm.common.config.AppProperties;
 import com.company.pm.doc.constant.DocConstants;
 import com.company.pm.doc.dto.vo.DocFileVo;
 import com.company.pm.doc.service.DocFileService;
@@ -24,9 +25,11 @@ import java.util.Map;
 public class MetaController {
 
     private final DocFileService docService;
+    private final AppProperties appProperties;
 
-    public MetaController(DocFileService docService) {
+    public MetaController(DocFileService docService, AppProperties appProperties) {
         this.docService = docService;
+        this.appProperties = appProperties;
     }
 
     @GetMapping("/meta")
@@ -43,7 +46,8 @@ public class MetaController {
 
         ret.put("fileNoRule", "留空自动生成（ZY-年-三位序号）");
         ret.put("archiveLabel", DocConstants.ARCHIVE_LABEL);
-        ret.put("maxUploadMb", 50);
+        ret.put("accept", DocConstants.UPLOAD_ACCEPT);
+        ret.put("maxUploadMb", appProperties.getUploadMaxMb());
         ret.put("previewHint", "PDF / 图片直接预览，Office 自动转 PDF；转换失败请下载查看");
         return R.ok(ret);
     }
