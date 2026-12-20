@@ -46,7 +46,7 @@ app:
     max-fail: 5
     lock-minutes: 10
   jwt:
-    secret: pm-portal-secret-change-in-production-0123456789abcdef
+    secret: ifm-secret-change-in-production-0123456789abcdef
     expire-minutes: 480
   jobs:
     monthly-generate-cron: "0 0 1 1 * ?"

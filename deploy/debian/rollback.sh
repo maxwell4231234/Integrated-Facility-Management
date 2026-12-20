@@ -3,8 +3,8 @@
 # IFM 综合设施管理 · 回滚到指定备份
 #
 #   用法：
-#     ls -lt /var/backups/pm-portal/                     # 看有哪些备份
-#     sudo ./rollback.sh /var/backups/pm-portal/20261130120000
+#     ls -lt /var/backups/ifm/                     # 看有哪些备份
+#     sudo ./rollback.sh /var/backups/ifm/20261130120000
 #     sudo ./rollback.sh <备份目录> --no-db              # 只回程序，不动数据库
 #
 #   回滚前会把「当前」再存一份到 <备份根>/pre-rollback-<时间>，
@@ -14,9 +14,9 @@
 # =====================================================================
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/opt/pm-portal}"
-ETC_DIR="${ETC_DIR:-/etc/pm-portal}"
-DATA_DIR="${DATA_DIR:-/var/lib/pm-portal}"
+APP_DIR="${APP_DIR:-/opt/ifm}"
+ETC_DIR="${ETC_DIR:-/etc/ifm}"
+DATA_DIR="${DATA_DIR:-/var/lib/ifm}"
 RUN_USER="${RUN_USER:-pm}"
 SERVICE="${SERVICE:-pm-server}"
 SYSTEMD="${SYSTEMD:-auto}"

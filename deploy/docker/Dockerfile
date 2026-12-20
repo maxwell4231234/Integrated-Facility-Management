@@ -6,7 +6,7 @@
 #   装出来的完全一致，同一份 Word 两种部署方式转出的 PDF 不会出现差异。
 #
 #   构建（在发布包目录上构建，jar 与 web 已在包内）：
-#     docker build -f deploy/docker/Dockerfile -t pm-portal:1.0.0 release/pm-portal-1.0.0
+#     docker build -f deploy/docker/Dockerfile -t ifm:1.0.0 release/IFM-1.0.0
 #   或直接用：deploy/docker/build.sh
 #
 #   镜像分层说明：
@@ -51,8 +51,8 @@ RUN set -eux; \
 RUN set -eux; \
     groupadd -g 10001 pm; \
     useradd -u 10001 -g pm -d /data -s /usr/sbin/nologin -M pm; \
-    mkdir -p /app /data/db /data/archive /data/backup /data/attachments /data/cache /data/logs /etc/pm-portal; \
-    chown -R 10001:10001 /app /data /etc/pm-portal
+    mkdir -p /app /data/db /data/archive /data/backup /data/attachments /data/cache /data/logs /etc/ifm; \
+    chown -R 10001:10001 /app /data /etc/ifm
 
 # ---------------------------------------------------------------------
 # 程序
@@ -60,19 +60,19 @@ RUN set -eux; \
 WORKDIR /app
 COPY pm-server.jar /app/pm-server.jar
 COPY web /app/web
-COPY deploy/docker/pm.env.docker /etc/pm-portal/pm.env
+COPY deploy/docker/pm.env.docker /etc/ifm/pm.env
 COPY deploy/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN set -eux; \
     chmod +x /usr/local/bin/entrypoint.sh; \
     chmod -R a+rX /app/web; \
-    chmod 600 /etc/pm-portal/pm.env; \
-    chown -R 10001:10001 /app /etc/pm-portal
+    chmod 600 /etc/ifm/pm.env; \
+    chown -R 10001:10001 /app /etc/ifm
 
 ENV HOME=/data \
     SPRING_PROFILE=prod-h2 \
     SERVER_PORT=8080 \
-    PM_ENV_FILE=/etc/pm-portal/pm.env
+    PM_ENV_FILE=/etc/ifm/pm.env
 
 VOLUME ["/data"]
 EXPOSE 8080

@@ -1,7 +1,7 @@
 # =====================================================================
 # IFM 综合设施管理 · nginx 站点配置（可选）
-# 安装：sudo cp nginx-pm.conf.example /etc/nginx/sites-available/pm-portal.conf
-#       sudo ln -sf /etc/nginx/sites-available/pm-portal.conf /etc/nginx/sites-enabled/
+# 安装：sudo cp nginx-pm.conf.example /etc/nginx/sites-available/ifm.conf
+#       sudo ln -sf /etc/nginx/sites-available/ifm.conf /etc/nginx/sites-enabled/
 #       sudo rm -f /etc/nginx/sites-enabled/default
 #       sudo nginx -t && sudo systemctl reload nginx
 #
@@ -30,8 +30,8 @@ server {
     add_header Referrer-Policy same-origin always;
 
     # 访问日志单独一份，排障时不用在系统日志里翻
-    access_log /var/log/nginx/pm-portal.access.log;
-    error_log  /var/log/nginx/pm-portal.error.log warn;
+    access_log /var/log/nginx/ifm.access.log;
+    error_log  /var/log/nginx/ifm.error.log warn;
 
     # 健康检查不写日志，方便监控每分钟打一次
     location = /api/health {
@@ -78,12 +78,12 @@ server {
 # 把上面的 location /assets/ 和 location / 换成下面这两段：
 #
 # location /assets/ {
-#     root /opt/pm-portal/web;
+#     root /opt/ifm/web;
 #     expires 1y;
 #     access_log off;
 # }
 # location / {
-#     root /opt/pm-portal/web;
+#     root /opt/ifm/web;
 #     try_files $uri $uri/ /index.html;    # SPA 深链回落
 # }
 # location /api/ {
@@ -98,7 +98,7 @@ server {
 # 两种情况都建议配上，因为「手机浏览器直接用」是现场最省事的兜底：
 #   A) nginx 托管静态（上一段那种模式）——把这段加进 server{}；
 #   B) 由 Spring Boot 托管 web/（默认模式）——也加了没坏处，
-#      只是当 /opt/pm-portal/web/m/ 不存在时会被下面的 location / 兜到后端。
+#      只是当 /opt/ifm/web/m/ 不存在时会被下面的 location / 兜到后端。
 #
 # 关键点：**深链回退必须落到 /m/index.html，不是 /index.html**。
 # 写成 /index.html 的话，手机上刷新 /m/records 会跳出移动端套壳，直接变成 PC 版页面。
@@ -106,7 +106,7 @@ server {
 # 上线校验：`curl -I http://<host>:<port>/m/records` 应返回 200 且
 # Content-Type 是 text/html；body 里能搜到 `id="app"` 与 `/m/assets/` 前缀。
 location /m/ {
-    root /opt/pm-portal/web;              # 即 /opt/pm-portal/web/m/index.html
+    root /opt/ifm/web;                    # 即 /opt/ifm/web/m/index.html
     index index.html;
     try_files $uri $uri/ /m/index.html;   # SPA 深链 + 刷新回落
     # 移动端产物文件名带 hash，可放心长缓存；index.html 本身不要缓存

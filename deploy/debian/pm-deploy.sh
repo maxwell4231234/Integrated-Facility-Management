@@ -144,12 +144,12 @@ confirm_phrase() {
 # ---------------------------------------------------------------------
 # 状态解析
 # ---------------------------------------------------------------------
-ENV_FILE="${PM_ETC_DIR:-${PREFIX:-}/etc/pm-portal}/pm.env"
+ENV_FILE="${PM_ETC_DIR:-${PREFIX:-}/etc/ifm}/pm.env"
 INSTALLED="no"
-APP_DIR="/opt/pm-portal"
-DATA_DIR="/var/lib/pm-portal"
-LOG_DIR="/var/log/pm-portal"
-ETC_DIR="/etc/pm-portal"
+APP_DIR="/opt/ifm"
+DATA_DIR="/var/lib/ifm"
+LOG_DIR="/var/log/ifm"
+ETC_DIR="/etc/ifm"
 SERVER_PORT="8080"
 PROFILE=""
 DB_KIND=""
@@ -166,9 +166,9 @@ resolve_paths() {
     local web arc att log
     web="$(env_of PM_WEB_ROOT)"; arc="$(env_of PM_ARCHIVE_ROOT)"
     att="$(env_of PM_ATTACHMENT_ROOT)"; log="$(env_of PM_LOG_FILE)"
-    APP_DIR="${PM_APP_DIR:-$(dirname "${web:-/opt/pm-portal/web}")}"
-    DATA_DIR="${PM_DATA_DIR:-$(dirname "${arc:-/var/lib/pm-portal/archive}")}"
-    LOG_DIR="${PM_LOG_DIR:-$(dirname "${log:-/var/log/pm-portal/pm-server.log}")}"
+    APP_DIR="${PM_APP_DIR:-$(dirname "${web:-/opt/ifm/web}")}"
+    DATA_DIR="${PM_DATA_DIR:-$(dirname "${arc:-/var/lib/ifm/archive}")}"
+    LOG_DIR="${PM_LOG_DIR:-$(dirname "${log:-/var/log/ifm/pm-server.log}")}"
     SERVER_PORT="${PORT_OPT:-$(env_of SERVER_PORT)}"
     SERVER_PORT="${SERVER_PORT:-8080}"
     PROFILE="$(env_of SPRING_PROFILE)"
@@ -176,9 +176,9 @@ resolve_paths() {
   else
     INSTALLED="no"
     local pfx="${PREFIX:-}"
-    APP_DIR="${PM_APP_DIR:-${APP_OPT:-$pfx/opt/pm-portal}}"
-    DATA_DIR="${PM_DATA_DIR:-${DATA_OPT:-$pfx/var/lib/pm-portal}}"
-    LOG_DIR="${PM_LOG_DIR:-$pfx/var/log/pm-portal}"
+    APP_DIR="${PM_APP_DIR:-${APP_OPT:-$pfx/opt/ifm}}"
+    DATA_DIR="${PM_DATA_DIR:-${DATA_OPT:-$pfx/var/lib/ifm}}"
+    LOG_DIR="${PM_LOG_DIR:-$pfx/var/log/ifm}"
     ETC_DIR="$(dirname "$ENV_FILE")"
     SERVER_PORT="${PORT_OPT:-8080}"
     PROFILE="${PROFILE_OPT:-}"
@@ -427,10 +427,10 @@ cmd_doctor() {
   step "7. 反向代理（可选）"
   if command -v nginx >/dev/null 2>&1; then
     if nginx -t >/dev/null 2>&1; then _dok "nginx 配置语法正确"; else _dfail "nginx 配置有误（nginx -t 看详情）"; fi
-    if [ -f /etc/nginx/sites-enabled/pm-portal.conf ]; then
-      _dok "已启用 pm-portal 站点"
+    if [ -f /etc/nginx/sites-enabled/ifm.conf ]; then
+      _dok "已启用 IFM 站点"
       local crt
-      crt="$(grep -E '^\s*ssl_certificate\s' /etc/nginx/sites-enabled/pm-portal.conf 2>/dev/null | head -1 | sed 's/.*\s\([^;]*\);.*/\1/')"
+      crt="$(grep -E '^\s*ssl_certificate\s' /etc/nginx/sites-enabled/ifm.conf 2>/dev/null | head -1 | sed 's/.*\s\([^;]*\);.*/\1/')"
       if [ -n "$crt" ] && [ -f "$crt" ]; then
         local exp days
         exp="$(openssl x509 -enddate -noout -in "$crt" 2>/dev/null | cut -d= -f2)"
@@ -442,7 +442,7 @@ cmd_doctor() {
         fi
       fi
     else
-      info "nginx 已安装但未启用 pm-portal 站点（pm-deploy nginx setup）"
+      info "nginx 已安装但未启用 IFM 站点（pm-deploy nginx setup）"
     fi
   else
     info "未安装 nginx（只用应用端口直连，可忽略）"
@@ -598,7 +598,7 @@ cmd_paths() {
       ;;
     2)
       need_root paths
-      local nd; nd="$(ask "新数据目录（独立数据盘）" "/data/pm-portal")"
+      local nd; nd="$(ask "新数据目录（独立数据盘）" "/data/ifm")"
       [ "$nd" = "$DATA_DIR" ] && { info "未变化"; return 0; }
       echo "  将把 $DATA_DIR 的内容整体移到 $nd，并改写 pm.env。"
       echo "  移动期间服务会停 1–2 分钟。"
@@ -676,17 +676,17 @@ cmd_backup() {
 
   if [ "$CRON_OPT" = "yes" ]; then
     need_root backup
-    local dest="${ARG1:-/var/backups/pm-portal}"
+    local dest="${ARG1:-/var/backups/ifm}"
     mkdir -p "$dest"
-    cat > /etc/cron.d/pm-portal-backup <<EOF
+    cat > /etc/cron.d/ifm-backup <<EOF
 # IFM 每日备份（由 pm-deploy 生成于 $(date '+%Y-%m-%d %H:%M')）
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 30 2 * * * root $bkp $dest --keep 14 >> $LOG_DIR/backup.log 2>&1
 EOF
-    chmod 644 /etc/cron.d/pm-portal-backup
+    chmod 644 /etc/cron.d/ifm-backup
     ok "已安装每日 02:30 定时备份 → $dest（保留 14 份）"
-    cat > /etc/logrotate.d/pm-portal <<EOF
+    cat > /etc/logrotate.d/ifm <<EOF
 $LOG_DIR/*.log {
     daily
     rotate 30
@@ -702,7 +702,7 @@ EOF
   fi
 
   need_root backup
-  local dest="${ARG1:-/var/backups/pm-portal}"
+  local dest="${ARG1:-/var/backups/ifm}"
   say "  备份内容：数据库 + archive + attachments + pm.env"
   say "  输出目录：$dest"
   PM_APP_DIR="$APP_DIR" PM_ETC_DIR="$ETC_DIR" PM_DATA_DIR="$DATA_DIR" \
@@ -718,7 +718,7 @@ cmd_restore() {
   [ "$INSTALLED" = "yes" ] || die "本机未安装，没有可恢复的对象"
   local bkpdir="${ARG1:-}"
   if [ -z "$bkpdir" ]; then
-    bkpdir="$(ls -1t /var/backups/pm-portal/pm-portal-*.tar.gz 2>/dev/null | head -1)"
+    bkpdir="$(ls -1t /var/backups/ifm/ifm-*.tar.gz 2>/dev/null | head -1)"
     if [ -z "$bkpdir" ]; then
       warn "默认目录没有备份文件"
       if ! is_tty; then die "用法：$0 restore <备份文件.tar.gz>"; fi
@@ -731,7 +731,7 @@ cmd_restore() {
         echo "  $i) $(basename "$f")  $(du -h "$f" | cut -f1)  $(stat -c '%y' "$f" | cut -d. -f1)"
         list+=("$f"); i=$((i + 1))
         [ $i -gt 8 ] && break
-      done < <(ls -1t /var/backups/pm-portal/pm-portal-*.tar.gz 2>/dev/null)
+      done < <(ls -1t /var/backups/ifm/ifm-*.tar.gz 2>/dev/null)
       if is_tty; then
         local c; c="$(ask "选择序号（或直接填完整路径）" "1")"
         case "$c" in
@@ -746,11 +746,11 @@ cmd_restore() {
   step "恢复确认"
   say "  备份文件：$bkpdir（$(du -h "$bkpdir" | cut -f1)）"
   say "  将覆盖：数据库 + archive + attachments"
-  say "  当前数据会先快照到 /var/backups/pm-portal/pre-restore-<时间>/"
+  say "  当前数据会先快照到 /var/backups/ifm/pre-restore-<时间>/"
   confirm_phrase "RESTORE" "恢复是不可逆操作，当前数据会被备份内容替换。" || return 0
 
   local ts; ts="$(date +%Y%m%d-%H%M%S)"
-  local safe="/var/backups/pm-portal/pre-restore-$ts"
+  local safe="/var/backups/ifm/pre-restore-$ts"
   mkdir -p "$safe"
   step "1/5 快照当前数据"
   systemctl stop "$SERVICE" || die "停服务失败"
@@ -820,7 +820,7 @@ cmd_rollback() {
   local snap="$ARG1"
   if [ -z "$snap" ]; then
     step "可用快照（最新在前）"
-    ls -1t /var/backups/pm-portal/20* 2>/dev/null | head -10 | nl -ba -w3 -s') '
+    ls -1t /var/backups/ifm/20* 2>/dev/null | head -10 | nl -ba -w3 -s') '
     is_tty || die "用法：$0 rollback <快照目录>"
     snap="$(ask "快照目录" "")"
   fi
@@ -875,11 +875,11 @@ cmd_nginx() {
     status)
       if ! command -v nginx >/dev/null 2>&1; then warn "未安装 nginx"; return 0; fi
       ok "nginx $(nginx -v 2>&1 | sed 's#.*/##')"
-      if [ -f /etc/nginx/sites-enabled/pm-portal.conf ]; then
-        ok "pm-portal 站点已启用"
-        grep -E 'listen|server_name|proxy_pass' /etc/nginx/sites-enabled/pm-portal.conf | sed 's/^/    /'
+      if [ -f /etc/nginx/sites-enabled/ifm.conf ]; then
+        ok "IFM 站点已启用"
+        grep -E 'listen|server_name|proxy_pass' /etc/nginx/sites-enabled/ifm.conf | sed 's/^/    /'
       else
-        warn "pm-portal 站点未启用"
+        warn "IFM 站点未启用"
       fi
       ;;
 
@@ -891,12 +891,12 @@ cmd_nginx() {
       local tpl="$BUNDLE_DIR/deploy/debian/nginx-pm.conf.example"
       [ -f "$tpl" ] || tpl="$APP_DIR/deploy/debian/nginx-pm.conf.example"
       [ -f "$tpl" ] || die "找不到 nginx 配置模板"
-      local conf=/etc/nginx/sites-available/pm-portal.conf
+      local conf=/etc/nginx/sites-available/ifm.conf
       cp "$tpl" "$conf"
       # 模板里端口写在 upstream 块、域名写在 server_name，两处都要改
       sed -i "s#server 127\.0\.0\.1:[0-9]*;#server 127.0.0.1:$SERVER_PORT;#" "$conf"
       sed -i "s#^\([[:space:]]*\)server_name .*#\1server_name $sn;   # pm-deploy 生成#" "$conf"
-      ln -sf "$conf" /etc/nginx/sites-enabled/pm-portal.conf
+      ln -sf "$conf" /etc/nginx/sites-enabled/ifm.conf
       rm -f /etc/nginx/sites-enabled/default
       if nginx -t >/dev/null 2>&1; then
         systemctl reload nginx
@@ -915,10 +915,10 @@ cmd_nginx() {
       local dir=/etc/nginx/ssl
       mkdir -p "$dir"
       openssl req -x509 -nodes -newkey rsa:2048 -days 825 \
-        -keyout "$dir/pm-portal.key" -out "$dir/pm-portal.crt" \
+        -keyout "$dir/ifm.key" -out "$dir/ifm.crt" \
         -subj "/C=CN/O=IFM/CN=$sn" >/dev/null 2>&1 || die "证书生成失败"
-      chmod 600 "$dir/pm-portal.key"
-      local conf=/etc/nginx/sites-available/pm-portal.conf
+      chmod 600 "$dir/ifm.key"
+      local conf=/etc/nginx/sites-available/ifm.conf
       [ -f "$conf" ] || die "先执行 pm-deploy nginx setup"
       if ! grep -q 'listen 443' "$conf"; then
         cat >> "$conf" <<EOF
@@ -927,8 +927,8 @@ server {
     listen 443 ssl;
     http2 on;
     server_name $sn;
-    ssl_certificate     $dir/pm-portal.crt;
-    ssl_certificate_key $dir/pm-portal.key;
+    ssl_certificate     $dir/ifm.crt;
+    ssl_certificate_key $dir/ifm.key;
     client_max_body_size 64m;
     proxy_read_timeout 300s;
     proxy_buffering off;
@@ -970,7 +970,7 @@ EOF
 cmd_diag() {
   resolve_paths
   local ts; ts="$(date +%Y%m%d-%H%M%S)"
-  local outdir="${ARG1:-/var/backups/pm-portal}"
+  local outdir="${ARG1:-/var/backups/ifm}"
   mkdir -p "$outdir" 2>/dev/null || outdir="/tmp"
   local work; work="$(mktemp -d)"
   local out="$outdir/pm-diag-$ts.tar.gz"

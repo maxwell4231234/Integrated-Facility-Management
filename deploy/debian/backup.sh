@@ -3,7 +3,7 @@
 # IFM 综合设施管理 · 备份（可挂 cron 每日执行）
 #
 #   用法：
-#     sudo ./backup.sh                     # 默认备份到 /var/backups/pm-portal
+#     sudo ./backup.sh                     # 默认备份到 /var/backups/ifm
 #     sudo ./backup.sh /mnt/nas/pm-bak     # 指定输出目录（建议挂 NAS/异地盘）
 #     sudo ./backup.sh --keep 30           # 保留最近 30 份（默认 14）
 #     sudo ./backup.sh --hot               # 不停服务直接拷（H2 模式下有风险）
@@ -14,12 +14,12 @@
 # =====================================================================
 set -euo pipefail
 
-DEST="/var/backups/pm-portal"
+DEST="/var/backups/ifm"
 KEEP=14
 HOT="no"
-APP_DIR="${PM_APP_DIR:-${APP_DIR:-/opt/pm-portal}}"
-ETC_DIR="${PM_ETC_DIR:-${ETC_DIR:-/etc/pm-portal}}"
-DATA_DIR="${PM_DATA_DIR:-${DATA_DIR:-/var/lib/pm-portal}}"
+APP_DIR="${PM_APP_DIR:-${APP_DIR:-/opt/ifm}}"
+ETC_DIR="${PM_ETC_DIR:-${ETC_DIR:-/etc/ifm}}"
+DATA_DIR="${PM_DATA_DIR:-${DATA_DIR:-/var/lib/ifm}}"
 SERVICE="${SERVICE:-pm-server}"
 
 while [ $# -gt 0 ]; do
@@ -43,7 +43,7 @@ die()  { echo "${RED}[FAIL]${RST} $*" >&2; exit 1; }
 PROFILE="$(grep -E '^SPRING_PROFILE=' "$ETC_DIR/pm.env" | cut -d= -f2- || echo prod-h2)"
 TS="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$DEST"
-OUT="$DEST/pm-portal-$TS.tar.gz"
+OUT="$DEST/ifm-$TS.tar.gz"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -98,7 +98,7 @@ ok "备份文件：$OUT（$(du -h "$OUT" | cut -f1)）"
 # ---------------------------------------------------------------------
 # 4. 轮转
 # ---------------------------------------------------------------------
-mapfile -t OLD < <(ls -1t "$DEST"/pm-portal-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)))
+mapfile -t OLD < <(ls -1t "$DEST"/ifm-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)))
 if [ ${#OLD[@]} -gt 0 ]; then
   for f in "${OLD[@]}"; do rm -f "$f"; done
   ok "已清理 ${#OLD[@]} 个过期备份（保留最近 $KEEP 份）"

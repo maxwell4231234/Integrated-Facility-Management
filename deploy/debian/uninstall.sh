@@ -13,10 +13,10 @@
 set -euo pipefail
 
 RUN_USER="pm"
-APP_DIR="/opt/pm-portal"
-ETC_DIR="/etc/pm-portal"
-LOG_DIR="/var/log/pm-portal"
-DATA_DIR="/var/lib/pm-portal"
+APP_DIR="/opt/ifm"
+ETC_DIR="/etc/ifm"
+LOG_DIR="/var/log/ifm"
+DATA_DIR="/var/lib/ifm"
 
 PURGE="no"
 DROP_DB="no"
@@ -64,7 +64,7 @@ systemctl daemon-reload 2>/dev/null || true
 ok "已删除 systemd 单元"
 
 # nginx 站点
-for f in /etc/nginx/sites-enabled/pm-portal.conf /etc/nginx/sites-available/pm-portal.conf; do
+for f in /etc/nginx/sites-enabled/ifm.conf /etc/nginx/sites-available/ifm.conf; do
   [ -e "$f" ] && rm -f "$f" && ok "已删除 $f"
 done
 if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
@@ -86,7 +86,7 @@ if [ "$PURGE" = "yes" ]; then
   fi
   # 删数据前再留一份压缩备份，防手抖
   if [ -d "$DATA_DIR" ]; then
-    BAK="/root/pm-portal-databak-$(date +%Y%m%d%H%M%S).tar.gz"
+    BAK="/root/ifm-databak-$(date +%Y%m%d%H%M%S).tar.gz"
     tar -czf "$BAK" -C "$(dirname "$DATA_DIR")" "$(basename "$DATA_DIR")" 2>/dev/null \
       && ok "已备份到 $BAK（确认不再需要后自行删除）" || warn "备份失败，仍继续删除"
     rm -rf "$DATA_DIR"

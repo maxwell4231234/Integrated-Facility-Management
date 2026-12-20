@@ -27,7 +27,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(tr -d ' \r\n' < "$REPO_ROOT/VERSION")"
 TAG="v$VERSION"
-PKG="$REPO_ROOT/release/pm-portal-$VERSION.tar.gz"
+PKG="$REPO_ROOT/release/IFM-$VERSION.tar.gz"
 SUM="$PKG.sha256"
 DRAFT="false"
 NOTES_FILE=""

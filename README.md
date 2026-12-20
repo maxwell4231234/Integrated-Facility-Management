@@ -175,13 +175,13 @@ VITE_API_TARGET=http://127.0.0.1:8081 npm run dev -- --port 5175
 
 ## 四之二、生产部署（Debian 13）
 
-发布包在 `release/pm-portal-1.0.0/`，打包产物 `release/pm-portal-1.0.0-debian13.tar.gz`。
+发布包在 `release/IFM-1.0.0/`，打包产物 `release/IFM-1.0.0-debian13.tar.gz`。
 完整的安装、升级、备份、排障步骤见 **`deploy/debian/README-安装说明.md`**；
 日常部署操作用引导程序 **`deploy/debian/README-部署引导.md`**。
 
 ```bash
 # 服务器上
-tar -xzf pm-portal-1.0.0-debian13.tar.gz && cd pm-portal-1.0.0
+tar -xzf IFM-1.0.0-debian13.tar.gz && cd IFM-1.0.0
 
 # 推荐：引导程序（菜单式，含环境检测/路径设置/升级/备份/恢复/巡检/nginx）
 sudo ./deploy/debian/pm-deploy.sh
@@ -200,7 +200,7 @@ sudo ./deploy/debian/install.sh --db mariadb --with-nginx --server-name pm.examp
 
 - **形态**：本机测试用 `dev`（H2 前台运行），部署发布包用 `prod`（**MariaDB + systemd**，默认）；另有 `prod-h2`（内置 H2 + systemd，单机小规模）。
 - **单进程部署**：`pm-server.jar` 同时提供接口与前端页面，不需要 nginx，也不需要单独放 dist。
-- **目录约定**：程序 `/opt/pm-portal`，配置 `/etc/pm-portal/pm.env`，数据 `/var/lib/pm-portal/{db,archive,backup,attachments,cache}`，日志 `/var/log/pm-portal`。`pm-deploy paths` 可把数据目录整体挪到独立数据盘。
+- **目录约定**：程序 `/opt/ifm`，配置 `/etc/ifm/pm.env`，数据 `/var/lib/ifm/{db,archive,backup,attachments,cache}`，日志 `/var/log/ifm`。`pm-deploy paths` 可把数据目录整体挪到独立数据盘。
 - **运维脚本**：`pm-deploy.sh`（引导程序，编排下面这些）+ `install.sh` / `upgrade.sh`（失败自动回滚）/ `rollback.sh` / `backup.sh` / `uninstall.sh` / `run.sh`（无 systemd 时前台运行）。两者可混用。
 
 ## 四之三、容器部署（可选）
@@ -211,13 +211,13 @@ sudo ./deploy/debian/install.sh --db mariadb --with-nginx --server-name pm.examp
 ```bash
 ./deploy/docker/build.sh --save        # 打镜像并导出 tar（离线服务器用）
 # 服务器上
-gunzip -c pm-portal-1.0.0.docker.tar.gz | docker load
-cd /opt/pm-portal && cp .env.example .env && sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" .env
+gunzip -c IFM-1.0.0.docker.tar.gz | docker load
+cd /opt/ifm && cp .env.example .env && sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" .env
 docker compose up -d
 ```
 
 - **基础镜像用 `debian:trixie-slim`**（不是 `eclipse-temurin`），保证镜像里的 JDK / LibreOffice / 字体版本与裸机安装一致，PDF 渲染无差异。
-- **数据全在命名卷 `pm-portal-data`**（`/data` 下含 db / archive / attachments / cache / logs），备份脚本用镜像自带的 tar 打包，离线可用。
+- **数据全在命名卷 `ifm-data`**（`/data` 下含 db / archive / attachments / cache / logs），备份脚本用镜像自带的 tar 打包，离线可用。
 - **环境变量优先级**：`docker -e` / compose `environment` > 镜像内 `pm.env`，调端口和内存不用重建镜像。
 - 两个形态的取舍：容器约 1 GB 镜像、需要宿主机有 docker；裸机省空间但每台要装依赖。
 

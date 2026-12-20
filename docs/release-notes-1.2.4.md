@@ -22,19 +22,19 @@
 
 ```bash
 # 目标机先备份
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 
-scp pm-portal-1.2.4.tar.gz user@host:/tmp/
-ssh user@host 'tar -xzf /tmp/pm-portal-1.2.4.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-1.2.4/deploy/debian/upgrade.sh /tmp/pm-portal-1.2.4'
+scp IFM-1.2.4.tar.gz user@host:/tmp/
+ssh user@host 'tar -xzf /tmp/IFM-1.2.4.tar.gz -C /tmp && \
+  sudo /tmp/IFM-1.2.4/deploy/debian/upgrade.sh /tmp/IFM-1.2.4'
 ```
 
 ### 交付物
 
 | 文件 | 说明 |
 | --- | --- |
-| `pm-portal-1.2.4.tar.gz` | 完整安装包（jar 74MB + 前端 dist + sql + deploy 套件） |
-| `pm-portal-1.2.4.tar.gz.sha256` | 校验和，`sha256sum -c` 可直接用 |
+| `IFM-1.2.4.tar.gz` | 完整安装包（jar 74MB + 前端 dist + sql + deploy 套件） |
+| `IFM-1.2.4.tar.gz.sha256` | 校验和，`sha256sum -c` 可直接用 |
 
 安装包内含 `VERSION`（1.2.4）、`sql/migrations.conf`（增量脚本唯一清单）与
 双形态部署脚本（Debian·MariaDB / Docker·MySQL）。

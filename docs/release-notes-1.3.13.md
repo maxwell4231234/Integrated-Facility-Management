@@ -40,16 +40,16 @@
 - 升级仍按标准流程（先备份，再上传包，用**包里**的 `upgrade.sh`）：
 
 ```bash
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 
-scp pm-portal-1.3.13.tar.gz user@host:/tmp/
-ssh user@host 'tar -xzf /tmp/pm-portal-1.3.13.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-1.3.13/deploy/debian/upgrade.sh /tmp/pm-portal-1.3.13'
+scp IFM-1.3.13.tar.gz user@host:/tmp/
+ssh user@host 'tar -xzf /tmp/IFM-1.3.13.tar.gz -C /tmp && \
+  sudo /tmp/IFM-1.3.13/deploy/debian/upgrade.sh /tmp/IFM-1.3.13'
 ```
 
 - 升级后核对：
   1. `/api/health` 返回 `status=UP`、`version=1.3.13`；
-  2. `grep -E '^(LANG|LC_ALL)=' /etc/pm-portal/pm.env` 应有两行 `C.UTF-8`（老环境由 `upgrade.sh` 自动补齐）；
+  2. `grep -E '^(LANG|LC_ALL)=' /etc/ifm/pm.env` 应有两行 `C.UTF-8`（老环境由 `upgrade.sh` 自动补齐）；
   3. 进程环境 `/proc/<MainPID>/environ` 含 `LC_ALL=C.UTF-8`（`systemctl show pm-server -p MainPID --value` 取 PID）；
   4. 业务表仍为 **77** 张，核心表行数与升级前一致；
   5. 冒烟：`PM_API=http://<host>:18183/api node deploy/dev/smoke-task.mjs` 应 **105/105 PASS**（含并发 1009 与归档 4 条断言）。

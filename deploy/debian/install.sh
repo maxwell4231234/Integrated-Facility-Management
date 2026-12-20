@@ -23,7 +23,7 @@
 #     JAVA_BIN=/opt/jdk-21/bin/java                       离线 JDK 时指定
 #
 #   设计要点：
-#     * 幂等：重复执行不会覆盖已有 /etc/pm-portal/pm.env，不会重建已存在的库
+#     * 幂等：重复执行不会覆盖已有 /etc/ifm/pm.env，不会重建已存在的库
 #     * 所有路径支持 PREFIX 环境变量前缀，便于在无 root 的机器上演练
 # =====================================================================
 set -euo pipefail
@@ -31,7 +31,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------
 # 0. 常量与默认参数
 # ---------------------------------------------------------------------
-VERSION="1.3.14"
+VERSION="1.3.15"
 RUN_USER="pm"
 RUN_GROUP="pm"
 
@@ -48,10 +48,10 @@ DEPS_ONLY="no"
 PREFIX="${PREFIX:-}"
 
 # 四个目录允许单独覆盖（pm-deploy.sh 的「路径设置」用它把数据挪到独立数据盘）
-APP_DIR="${PM_APP_DIR:-$PREFIX/opt/pm-portal}"
-ETC_DIR="${PM_ETC_DIR:-$PREFIX/etc/pm-portal}"
-LOG_DIR="${PM_LOG_DIR:-$PREFIX/var/log/pm-portal}"
-DATA_DIR="${PM_DATA_DIR:-$PREFIX/var/lib/pm-portal}"
+APP_DIR="${PM_APP_DIR:-$PREFIX/opt/ifm}"
+ETC_DIR="${PM_ETC_DIR:-$PREFIX/etc/ifm}"
+LOG_DIR="${PM_LOG_DIR:-$PREFIX/var/log/ifm}"
+DATA_DIR="${PM_DATA_DIR:-$PREFIX/var/lib/ifm}"
 UNIT_DIR="$PREFIX/etc/systemd/system"
 NGINX_AVAIL="$PREFIX/etc/nginx/sites-available"
 NGINX_ENABLED="$PREFIX/etc/nginx/sites-enabled"
@@ -142,7 +142,7 @@ ok "架构：$ARCH"
 BUNDLE_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 [ -f "$BUNDLE_DIR/pm-server.jar" ] || die "安装包不完整：找不到 $BUNDLE_DIR/pm-server.jar
        请确认解压后目录结构为：
-         pm-portal-$VERSION/
+         IFM-$VERSION/
            ├── pm-server.jar
            ├── web/  sql/  deploy/  README-安装说明.md
            └── deploy/debian/install.sh   ← 当前脚本"
@@ -518,13 +518,13 @@ if [ "$WITH_NGINX" = "yes" ]; then
   NGX_SRC="$BUNDLE_DIR/deploy/debian/nginx-pm.conf.example"
   if [ -d "$NGINX_AVAIL" ] || [ -n "$PREFIX" ]; then
     if [ "$DRY_RUN" = "yes" ]; then
-      echo "    ${YEL}(dry)${RST} 安装 nginx 站点 → $NGINX_AVAIL/pm-portal.conf"
+      echo "    ${YEL}(dry)${RST} 安装 nginx 站点 → $NGINX_AVAIL/ifm.conf"
     else
       mkdir -p "$NGINX_AVAIL" "$NGINX_ENABLED"
       sed -e "s#server 127.0.0.1:8080;#server 127.0.0.1:$APP_PORT;#" \
           -e "s#server_name pm.example.com;#server_name $SERVER_NAME;#" \
-          "$NGX_SRC" > "$NGINX_AVAIL/pm-portal.conf"
-      ln -sf "$NGINX_AVAIL/pm-portal.conf" "$NGINX_ENABLED/pm-portal.conf"
+          "$NGX_SRC" > "$NGINX_AVAIL/ifm.conf"
+      ln -sf "$NGINX_AVAIL/ifm.conf" "$NGINX_ENABLED/ifm.conf"
       if [ -z "$PREFIX" ]; then
         rm -f "$NGINX_ENABLED/default"
         if nginx -t >/dev/null 2>&1; then
@@ -535,7 +535,7 @@ if [ "$WITH_NGINX" = "yes" ]; then
           warn "nginx -t 未通过，先不要 reload；执行 nginx -t 看具体报错"
         fi
       else
-        ok "已生成 $NGINX_AVAIL/pm-portal.conf（PREFIX 模式不 reload）"
+        ok "已生成 $NGINX_AVAIL/ifm.conf（PREFIX 模式不 reload）"
       fi
     fi
   else

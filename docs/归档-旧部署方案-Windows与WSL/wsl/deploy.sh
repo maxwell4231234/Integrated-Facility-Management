@@ -58,7 +58,7 @@ chown -R "$RUN_USER:$RUN_USER" "$WEB_DIR"
 ok "已发布到 $WEB_DIR（$(find "$WEB_DIR" -name index.html | wc -l) 个入口）"
 
 echo "== 5/5 重载服务 =="
-install -m 644 "$(dirname "$0")/nginx-pm.conf" /etc/nginx/sites-available/pm-portal.conf
+install -m 644 "$(dirname "$0")/nginx-pm.conf" /etc/nginx/sites-available/ifm.conf
 nginx -t && nginx -s reload
 ok "nginx 已重载"
 

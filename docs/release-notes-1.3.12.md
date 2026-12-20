@@ -91,11 +91,11 @@
 > 6. 受限数据范围角色（SELF/DEPT）在作业文件模块按 `created_by` 过滤，需查看他人发布的作业文件请授予 ALL。
 
 ```bash
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 
-scp pm-portal-1.3.12.tar.gz user@host:/tmp/
-ssh user@host 'tar -xzf /tmp/pm-portal-1.3.12.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-1.3.12/deploy/debian/upgrade.sh /tmp/pm-portal-1.3.12'
+scp IFM-1.3.12.tar.gz user@host:/tmp/
+ssh user@host 'tar -xzf /tmp/IFM-1.3.12.tar.gz -C /tmp && \
+  sudo /tmp/IFM-1.3.12/deploy/debian/upgrade.sh /tmp/IFM-1.3.12'
 ```
 
 升级后核对：① `/api/health` 版本 `1.3.12` 且 `status UP`；② 表数保持 77（无新表/无删表）；③ 页面六模块（培训/排班/工程/任务/作业文件/合同）正常打开；

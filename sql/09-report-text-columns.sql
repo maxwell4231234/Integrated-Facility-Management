@@ -18,7 +18,7 @@
 --       前端各处已有 `|| ''` 兜底，不影响展示。
 --
 -- 执行前请先备份：
---   sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+--   sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 -- =============================================================================
 
 -- materials：维修（保养）材料

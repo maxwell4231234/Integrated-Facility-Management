@@ -30,10 +30,10 @@
 
 ## 一、交付物清单
 
-安装包文件名形如 `pm-portal-1.0.0-debian13.tar.gz`，解压后结构固定：
+安装包文件名形如 `IFM-1.0.0-debian13.tar.gz`，解压后结构固定：
 
 ```
-pm-portal-1.0.0/
+IFM-1.0.0/
 ├── pm-server.jar                 后端程序（Spring Boot 3.3 + 内置 Tomcat + 内置前端托管）
 ├── web/                          前端静态产物（Vue 3 构建结果）
 │   ├── index.html
@@ -70,7 +70,7 @@ pm-portal-1.0.0/
 |---|---|---|---|
 | CPU | 2 核 | 4 核 | 导出 Excel、转 PDF 是 CPU 密集型 |
 | 内存 | 2 GB | 4 GB | 2 GB 需把 `-Xmx` 调到 1024m；LibreOffice 转换另占 200–400 MB |
-| 磁盘 | 20 GB | 50 GB + | 归档 PDF 与附件长期堆积，建议单独数据盘挂 `/var/lib/pm-portal` |
+| 磁盘 | 20 GB | 50 GB + | 归档 PDF 与附件长期堆积，建议单独数据盘挂 `/var/lib/ifm` |
 | 系统 | Debian 13 (trixie) amd64 | 同左 | arm64 也能跑（纯 Java + H2） |
 | 网络 | 内网可达 | 固定 IP 或域名 | 首次安装需要外网访问 Debian 源 |
 
@@ -147,7 +147,7 @@ ss -lntp | grep -E ':8080|:80' || echo "8080/80 空闲"
 
 ```bash
 # scp 方式
-scp pm-portal-1.0.0-debian13.tar.gz root@<服务器IP>:/root/
+scp IFM-1.0.0-debian13.tar.gz root@<服务器IP>:/root/
 
 # Windows 上用 WinSCP / MobaXterm 也可以，传到 /root 即可
 ```
@@ -156,8 +156,8 @@ scp pm-portal-1.0.0-debian13.tar.gz root@<服务器IP>:/root/
 
 ```bash
 cd /root
-tar -xzf pm-portal-1.0.0-debian13.tar.gz
-cd pm-portal-1.0.0
+tar -xzf IFM-1.0.0-debian13.tar.gz
+cd IFM-1.0.0
 ls -lh
 # 应该看到 pm-server.jar / web / sql / deploy / README-安装说明.md / VERSION
 ```
@@ -192,7 +192,7 @@ du -sh web
 ### 5.2 安装（默认 MariaDB）
 
 ```bash
-cd /root/pm-portal-1.0.0
+cd /root/IFM-1.0.0
 chmod +x deploy/debian/*.sh
 
 sudo ./deploy/debian/install.sh --port 8080          # 默认 MariaDB
@@ -205,9 +205,9 @@ sudo ./deploy/debian/install.sh --port 8080          # 默认 MariaDB
 1/9 环境检查      确认 Debian 13 / root / 安装包完整
 2/9 系统依赖      装 openjdk-21-jre-headless、curl、LibreOffice、中文字体
 3/9 时区          设为 Asia/Shanghai
-4/9 用户与目录    建系统用户 pm，建 /opt/pm-portal、/var/lib/pm-portal、/var/log/pm-portal
-5/9 部署文件      jar → /opt/pm-portal/，web → /opt/pm-portal/web
-6/9 配置文件      生成 /etc/pm-portal/pm.env（含随机 JWT_SECRET）
+4/9 用户与目录    建系统用户 pm，建 /opt/ifm、/var/lib/ifm、/var/log/ifm
+5/9 部署文件      jar → /opt/ifm/，web → /opt/ifm/web
+6/9 配置文件      生成 /etc/ifm/pm.env（含随机 JWT_SECRET）
 7/9 数据库        H2 无需操作；MariaDB 则建库建账号
 8/9 systemd       注册 pm-server.service（开机自启）
 9/9 nginx         默认跳过
@@ -229,7 +229,7 @@ sudo ./deploy/debian/install.sh --port 8080          # 默认 MariaDB
 ### 5.3 安装（MariaDB）
 
 ```bash
-cd /root/pm-portal-1.0.0
+cd /root/IFM-1.0.0
 sudo ./deploy/debian/install.sh --db mariadb --port 8080
 ```
 
@@ -238,7 +238,7 @@ sudo ./deploy/debian/install.sh --db mariadb --port 8080
 - `systemctl enable --now mariadb`
 - 导入 `sql/01-schema-mariadb.sql`（基础 42 张表），再按 `sql/migrations.conf`
   顺序补跑增量脚本（文件存储 / 仓库 / 工程任务 / 供应商 …），最终 60 张表左右
-- 建库账号 `pm@localhost`，随机密码写入 `/etc/pm-portal/pm.env`
+- 建库账号 `pm@localhost`，随机密码写入 `/etc/ifm/pm.env`
 
 > **别再只导 01-schema**：它只到维保报告模块为止，后加模块都在 `sql/NN-*.sql` 里。
 > 唯一权威清单是 `sql/migrations.conf`，`install.sh` 和 `upgrade.sh` 都读它。
@@ -259,7 +259,7 @@ done
 
 # 3) 再安装，指定连接信息（交互式写入 pm.env）
 sudo ./deploy/debian/install.sh --db mysql --port 8080
-sudo vim /etc/pm-portal/pm.env     # 填 DB_HOST/DB_PORT/DB_USER/DB_PASSWORD
+sudo vim /etc/ifm/pm.env     # 填 DB_HOST/DB_PORT/DB_USER/DB_PASSWORD
 sudo systemctl restart pm-server
 ```
 
@@ -385,21 +385,21 @@ sudo systemctl enable pm-server     # 开机自启（安装时已设）
 
 ```bash
 # 实时跟踪应用日志
-sudo tail -f /var/log/pm-portal/pm-server.log
+sudo tail -f /var/log/ifm/pm-server.log
 
 # systemd 侧（启动失败先看这个）
 sudo journalctl -u pm-server -n 100 --no-pager
 
 # 崩溃堆栈在 stderr
-sudo tail -50 /var/log/pm-portal/stderr.log
+sudo tail -50 /var/log/ifm/stderr.log
 ```
 
 排障时可以临时停掉 systemd 服务、用 `run.sh` 前台跑，日志直接打屏（Ctrl+C 退出）：
 
 ```bash
 sudo systemctl stop pm-server
-sudo -u pm /opt/pm-portal/deploy/debian/run.sh          # 前台运行
-sudo -u pm /opt/pm-portal/deploy/debian/run.sh --check  # 只检查配置，不启动
+sudo -u pm /opt/ifm/deploy/debian/run.sh          # 前台运行
+sudo -u pm /opt/ifm/deploy/debian/run.sh --check  # 只检查配置，不启动
 ```
 
 > `run.sh` 按 systemd 的语义解析 `pm.env`（第一个 `=` 右边整段都是值）。
@@ -408,8 +408,8 @@ sudo -u pm /opt/pm-portal/deploy/debian/run.sh --check  # 只检查配置，不�
 日志没有自动轮转。建议装 logrotate：
 
 ```bash
-sudo tee /etc/logrotate.d/pm-portal >/dev/null <<'EOF'
-/var/log/pm-portal/*.log {
+sudo tee /etc/logrotate.d/ifm >/dev/null <<'EOF'
+/var/log/ifm/*.log {
     daily
     rotate 30
     compress
@@ -423,10 +423,10 @@ EOF
 
 ### 8.3 改配置
 
-所有可调项都在 `/etc/pm-portal/pm.env`：
+所有可调项都在 `/etc/ifm/pm.env`：
 
 ```bash
-sudo vim /etc/pm-portal/pm.env
+sudo vim /etc/ifm/pm.env
 sudo systemctl restart pm-server
 ```
 
@@ -444,14 +444,14 @@ sudo systemctl restart pm-server
 
 ```bash
 # 手工备份一次
-sudo /opt/pm-portal/deploy/debian/backup.sh
+sudo /opt/ifm/deploy/debian/backup.sh
 
 # 备份到 NAS 并保留 30 份
-sudo /opt/pm-portal/deploy/debian/backup.sh /mnt/nas/pm-bak --keep 30
+sudo /opt/ifm/deploy/debian/backup.sh /mnt/nas/pm-bak --keep 30
 ```
 
 备份内容：数据库 + `archive/`（归档 PDF）+ `attachments/`（附件）+ `pm.env`。
-输出到 `/var/backups/pm-portal/pm-portal-<时间戳>.tar.gz`。
+输出到 `/var/backups/ifm/ifm-<时间戳>.tar.gz`。
 
 **注意**：H2 模式下备份会短暂停服（10–30 秒）以保证数据库文件一致。
 所以挂 cron 要放在凌晨：
@@ -459,7 +459,7 @@ sudo /opt/pm-portal/deploy/debian/backup.sh /mnt/nas/pm-bak --keep 30
 ```bash
 sudo crontab -e
 # 每天 02:30 备份，保留 14 份
-30 2 * * * /opt/pm-portal/deploy/debian/backup.sh --keep 14 >> /var/log/pm-portal/backup.log 2>&1
+30 2 * * * /opt/ifm/deploy/debian/backup.sh --keep 14 >> /var/log/ifm/backup.log 2>&1
 ```
 
 MariaDB 模式用 `mariadb-dump`，不停服，可以放到任意时间。
@@ -468,21 +468,21 @@ MariaDB 模式用 `mariadb-dump`，不停服，可以放到任意时间。
 
 ```bash
 # 1) 看有哪些备份
-ls -lht /var/backups/pm-portal/
+ls -lht /var/backups/ifm/
 
 # 2) 停服务
 sudo systemctl stop pm-server
 
 # 3) 解包
 sudo mkdir -p /tmp/restore && cd /tmp/restore
-sudo tar -xzf /var/backups/pm-portal/pm-portal-20261130-023000.tar.gz
+sudo tar -xzf /var/backups/ifm/ifm-20261130-023000.tar.gz
 
 # 4) H2 模式：覆盖数据库与文件目录
-sudo rm -rf /var/lib/pm-portal/db
-sudo cp -a db /var/lib/pm-portal/db
-sudo cp -a files/archive /var/lib/pm-portal/ 2>/dev/null || true
-sudo cp -a files/attachments /var/lib/pm-portal/ 2>/dev/null || true
-sudo chown -R pm:pm /var/lib/pm-portal
+sudo rm -rf /var/lib/ifm/db
+sudo cp -a db /var/lib/ifm/db
+sudo cp -a files/archive /var/lib/ifm/ 2>/dev/null || true
+sudo cp -a files/attachments /var/lib/ifm/ 2>/dev/null || true
+sudo chown -R pm:pm /var/lib/ifm
 
 # 5) MariaDB 模式：导回去
 # sudo gunzip -c db.sql.gz | mariadb pm_portal
@@ -497,8 +497,8 @@ curl -s http://127.0.0.1:8080/api/health
 归档 PDF 和附件会持续增长，建议监控：
 
 ```bash
-du -sh /var/lib/pm-portal/*
-df -h /var/lib/pm-portal
+du -sh /var/lib/ifm/*
+df -h /var/lib/ifm
 ```
 
 `archive/` 增长过快通常是导出归档频繁，可按年份清理旧归档（先备份再删）。
@@ -508,7 +508,7 @@ df -h /var/lib/pm-portal
 **先看清现在跑的是哪一版**：
 
 ```bash
-cat /opt/pm-portal/VERSION
+cat /opt/ifm/VERSION
 curl -s http://127.0.0.1:8080/api/health      # 里面也有 version 字段
 ```
 
@@ -518,22 +518,22 @@ curl -s http://127.0.0.1:8080/api/health      # 里面也有 version 字段
 
 | # | 事项 | 命令 / 说明 |
 |---|---|---|
-| 1 | 拿到新包并核对版本 | `tar -xzf pm-portal-1.0.1-debian13.tar.gz && cat pm-portal-1.0.1/VERSION` |
+| 1 | 拿到新包并核对版本 | `tar -xzf IFM-1.0.1-debian13.tar.gz && cat IFM-1.0.1/VERSION` |
 | 2 | 挑维护窗口 | 升级会**停服务约 30–90 秒**，别在工作时间做 |
-| 3 | 手工备份一次（双保险） | `sudo /opt/pm-portal/deploy/debian/backup.sh` |
+| 3 | 手工备份一次（双保险） | `sudo /opt/ifm/deploy/debian/backup.sh` |
 | 4 | 看一眼磁盘 | `df -h /var/backups`，升级要额外留出「jar + web + 数据库」的空间 |
 
 #### 8.7.2 执行升级
 
 ```bash
 # 1) 上传新包到 /root 并解压
-cd /root && tar -xzf pm-portal-1.0.1-debian13.tar.gz
+cd /root && tar -xzf IFM-1.0.1-debian13.tar.gz
 
 # 2) 先演练一遍，看看它会改什么（不动任何文件）
-sudo /opt/pm-portal/deploy/debian/upgrade.sh /root/pm-portal-1.0.1 --dry-run
+sudo /opt/ifm/deploy/debian/upgrade.sh /root/IFM-1.0.1 --dry-run
 
 # 3) 正式升级
-sudo /opt/pm-portal/deploy/debian/upgrade.sh /root/pm-portal-1.0.1
+sudo /opt/ifm/deploy/debian/upgrade.sh /root/IFM-1.0.1
 ```
 
 正常输出：
@@ -545,12 +545,12 @@ sudo /opt/pm-portal/deploy/debian/upgrade.sh /root/pm-portal-1.0.1
   [ OK ] 安装包 jar 正常（58 MB）
   [ OK ] 备份空间充足（需约 91 MB，可用 15596 MB）
 == 2/5 备份程序文件 ==
-  [ OK ] jar / web / VERSION / pm.env → /var/backups/pm-portal/20261130214534
+  [ OK ] jar / web / VERSION / pm.env → /var/backups/ifm/20261130214534
 == 3/5 停服务与数据库 ==
   [ OK ] 服务已停止
-  [ OK ] 数据库快照：/var/backups/pm-portal/20261130214534/db
+  [ OK ] 数据库快照：/var/backups/ifm/20261130214534/db
 == 4/5 替换文件 ==
-  [ OK ] jar / web / sql / deploy 已更新（/etc/pm-portal/pm.env 未改动）
+  [ OK ] jar / web / sql / deploy 已更新（/etc/ifm/pm.env 未改动）
 == 5/5 启动与自检 ==
   [ OK ] 升级成功：1.0.0 → 1.0.1
   {"status":"UP","app":"pm-server","version":"1.0.1",...}
@@ -572,7 +572,7 @@ sudo /opt/pm-portal/deploy/debian/upgrade.sh /root/pm-portal-1.0.1
 
 ```bash
 # 版本号应变成新版本，且和 VERSION 文件一致
-cat /opt/pm-portal/VERSION
+cat /opt/ifm/VERSION
 curl -s http://127.0.0.1:8080/api/health
 
 # 页面能开
@@ -588,13 +588,13 @@ curl -s http://127.0.0.1:8080/api/doc/files
 
 ```bash
 # 看有哪些备份（最新在最上面）
-ls -lt /var/backups/pm-portal/
+ls -lt /var/backups/ifm/
 
 # 回滚（数据库一起回退）
-sudo /opt/pm-portal/deploy/debian/rollback.sh /var/backups/pm-portal/20261130214534
+sudo /opt/ifm/deploy/debian/rollback.sh /var/backups/ifm/20261130214534
 
 # 只想回程序、不动数据库（确认新版没改表结构时才用）
-sudo /opt/pm-portal/deploy/debian/rollback.sh /var/backups/pm-portal/20261130214534 --no-db
+sudo /opt/ifm/deploy/debian/rollback.sh /var/backups/ifm/20261130214534 --no-db
 ```
 
 回滚前会把「当前」再存一份到 `pre-rollback-<时间>`，回滚错了还能再回来；
@@ -625,9 +625,9 @@ sudo ./deploy/debian/install.sh --db h2 --with-nginx --server-name pm.example.co
 
 ```bash
 sudo apt install -y nginx
-sudo cp /opt/pm-portal/deploy/debian/nginx-pm.conf.example /etc/nginx/sites-available/pm-portal.conf
-sudo vim /etc/nginx/sites-available/pm-portal.conf      # 改 server_name
-sudo ln -sf /etc/nginx/sites-available/pm-portal.conf /etc/nginx/sites-enabled/
+sudo cp /opt/ifm/deploy/debian/nginx-pm.conf.example /etc/nginx/sites-available/ifm.conf
+sudo vim /etc/nginx/sites-available/ifm.conf      # 改 server_name
+sudo ln -sf /etc/nginx/sites-available/ifm.conf /etc/nginx/sites-enabled/
 sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
 ```
@@ -693,7 +693,7 @@ deny  all;
 
 - [ ] `admin` 默认密码已改
 - [ ] 演示账号已停用或改密码
-- [ ] `pm.env` 权限是 `600` 且属主 `pm`（`ls -l /etc/pm-portal/pm.env`）
+- [ ] `pm.env` 权限是 `600` 且属主 `pm`（`ls -l /etc/ifm/pm.env`）
 - [ ] `JWT_SECRET` 是随机 64 位（安装脚本已自动生成）
 - [ ] 数据库密码不是 `change-me`
 - [ ] MariaDB 只监听 127.0.0.1（`ss -lntp | grep 3306`）
@@ -730,7 +730,7 @@ sudo ufw status
 
 ```bash
 sudo journalctl -u pm-server -n 100 --no-pager
-sudo tail -50 /var/log/pm-portal/pm-server.log
+sudo tail -50 /var/log/ifm/pm-server.log
 ```
 
 常见原因：
@@ -738,7 +738,7 @@ sudo tail -50 /var/log/pm-portal/pm-server.log
 | 报错关键字 | 原因 | 处理 |
 |---|---|---|
 | `Port 8080 was already in use` | 端口被占 | `ss -lntp \| grep 8080` 找进程，或改 `SERVER_PORT` |
-| `Permission denied` + `/var/lib/pm-portal` | 目录属主不对 | `sudo chown -R pm:pm /var/lib/pm-portal` |
+| `Permission denied` + `/var/lib/ifm` | 目录属主不对 | `sudo chown -R pm:pm /var/lib/ifm` |
 | `Access denied for user 'pm'` | 数据库密码不对 | 改 `pm.env` 的 `DB_PASSWORD`，或重设库密码 |
 | `Communications link failure` | 连不上 MySQL | 检查 `DB_HOST`、3306 是否可达、MySQL 是否在跑 |
 | `Database may be already in use` | H2 被另一个进程占用 | `ps -ef \| grep pm-server`，杀掉重复进程 |
@@ -754,10 +754,10 @@ sudo tail -50 /var/log/pm-portal/pm-server.log
 ```bash
 sudo systemctl stop pm-server
 # 用程序自带的 H2 工具连库（jar 内已含 H2）
-cd /opt/pm-portal
+cd /opt/ifm
 sudo -u pm java -cp pm-server.jar -Dloader.main=org.h2.tools.Shell \
   org.springframework.boot.loader.launch.PropertiesLauncher 2>/dev/null || \
-  echo "若上面失败，直接删库重来：mv /var/lib/pm-portal/db /var/lib/pm-portal/db.bak"
+  echo "若上面失败，直接删库重来：mv /var/lib/ifm/db /var/lib/ifm/db.bak"
 sudo systemctl start pm-server
 ```
 
@@ -765,7 +765,7 @@ sudo systemctl start pm-server
 
 ### 4. Excel 导出点了没反应 / 下载 0 字节
 
-- 看 `/var/log/pm-portal/pm-server.log` 有没有 `OutOfMemoryError`
+- 看 `/var/log/ifm/pm-server.log` 有没有 `OutOfMemoryError`
 - 内存不够：把 `JAVA_OPTS` 的 `-Xmx` 调大（4 GB 内存机器可用 `-Xmx2048m`）
 - nginx 反代时 `proxy_read_timeout` 太小会 504，模板里已设 300s
 
@@ -784,13 +784,13 @@ fc-list :lang=zh | head
 
 ```bash
 # 手工试一次，看真实报错
-sudo -u pm HOME=/var/lib/pm-portal soffice --headless --convert-to pdf \
-  --outdir /tmp /var/lib/pm-portal/attachments/<某个docx>
+sudo -u pm HOME=/var/lib/ifm soffice --headless --convert-to pdf \
+  --outdir /tmp /var/lib/ifm/attachments/<某个docx>
 ls -l /tmp/*.pdf
 ```
 
 最常见原因是 `HOME` 不可写（LibreOffice 要写 `~/.config`）。unit 文件里已设
-`Environment=HOME=/var/lib/pm-portal`，确认没被覆盖。
+`Environment=HOME=/var/lib/ifm`，确认没被覆盖。
 
 ### 6. 页面能开但接口全 401 / 1005
 
@@ -815,30 +815,30 @@ sudo systemctl restart pm-server
 
 ```bash
 df -h
-du -sh /var/lib/pm-portal/*
-du -sh /var/log/pm-portal/*
+du -sh /var/lib/ifm/*
+du -sh /var/log/ifm/*
 ```
 
-优先清理：`/var/log/pm-portal/*.log`（配 logrotate）、`/var/lib/pm-portal/cache`（预览缓存，可全删，会重建）、
-`/var/backups/pm-portal` 里过旧的备份。
+优先清理：`/var/log/ifm/*.log`（配 logrotate）、`/var/lib/ifm/cache`（预览缓存，可全删，会重建）、
+`/var/backups/ifm` 里过旧的备份。
 
 ### 10. 想彻底重装
 
 ```bash
 # 保留数据
-sudo /opt/pm-portal/deploy/debian/uninstall.sh
+sudo /opt/ifm/deploy/debian/uninstall.sh
 # 连数据一起删（会二次确认，并自动压缩备份到 /root）
-sudo /opt/pm-portal/deploy/debian/uninstall.sh --purge
+sudo /opt/ifm/deploy/debian/uninstall.sh --purge
 ```
 
 ### 11. 归档/附件中文文件名报 `Malformed input or input contains unmappable characters`
 
 日志出现 `任务归档失败 ... Malformed input or input contains unmappable characters: 工程任务管理`，
-或 `/var/lib/pm-portal/archive` 下没有新文件。原因是进程 locale 不完整（如系统缺 `LC_TIME=en_DK.UTF-8`），
+或 `/var/lib/ifm/archive` 下没有新文件。原因是进程 locale 不完整（如系统缺 `LC_TIME=en_DK.UTF-8`），
 JVM 的 `sun.jnu.encoding` 退化成了 ASCII，中文路径无法构造。检查并修复：
 
 ```bash
-grep -E '^(LANG|LC_ALL)=' /etc/pm-portal/pm.env   # 应输出 C.UTF-8 两行
+grep -E '^(LANG|LC_ALL)=' /etc/ifm/pm.env   # 应输出 C.UTF-8 两行
 locale -a | grep -i utf8                           # 至少要有 C.utf8 / en_US.utf8
 sudo systemctl restart pm-server
 ```
@@ -854,35 +854,35 @@ sudo systemctl restart pm-server
 
 | 路径 | 内容 | 备份 |
 |---|---|---|
-| `/opt/pm-portal/` | 程序（jar、web、sql、脚本） | 不需要（重装即可） |
-| `/opt/pm-portal/web/` | 前端静态文件 | 不需要 |
-| `/etc/pm-portal/pm.env` | **全部配置与密钥** | **要** |
-| `/var/lib/pm-portal/db/` | H2 数据库文件 | **要** |
-| `/var/lib/pm-portal/archive/` | 归档 PDF | **要** |
-| `/var/lib/pm-portal/attachments/` | 上传的附件原文件 | **要** |
-| `/var/lib/pm-portal/cache/` | 预览缓存（可删） | 不要 |
-| `/var/lib/pm-portal/backup/` | 应用内导出备份 | 要 |
-| `/var/log/pm-portal/` | 日志 | 可选 |
-| `/var/backups/pm-portal/` | backup.sh 产物 | 异地存一份 |
+| `/opt/ifm/` | 程序（jar、web、sql、脚本） | 不需要（重装即可） |
+| `/opt/ifm/web/` | 前端静态文件 | 不需要 |
+| `/etc/ifm/pm.env` | **全部配置与密钥** | **要** |
+| `/var/lib/ifm/db/` | H2 数据库文件 | **要** |
+| `/var/lib/ifm/archive/` | 归档 PDF | **要** |
+| `/var/lib/ifm/attachments/` | 上传的附件原文件 | **要** |
+| `/var/lib/ifm/cache/` | 预览缓存（可删） | 不要 |
+| `/var/lib/ifm/backup/` | 应用内导出备份 | 要 |
+| `/var/log/ifm/` | 日志 | 可选 |
+| `/var/backups/ifm/` | backup.sh 产物 | 异地存一份 |
 
 ### 12.2 系统用户
 
 ```
 用户：pm（系统用户，shell 为 /usr/sbin/nologin，不能登录）
-家目录：/var/lib/pm-portal（LibreOffice 需要可写 HOME）
+家目录：/var/lib/ifm（LibreOffice 需要可写 HOME）
 ```
 
 ### 12.3 卸载
 
 ```bash
 # 安全卸载：留数据，重装能接着用
-sudo /opt/pm-portal/deploy/debian/uninstall.sh
+sudo /opt/ifm/deploy/debian/uninstall.sh
 
 # 彻底卸载：删程序 + 数据 + 用户（删前自动打包到 /root）
-sudo /opt/pm-portal/deploy/debian/uninstall.sh --purge
+sudo /opt/ifm/deploy/debian/uninstall.sh --purge
 
 # 彻底卸载 + 删 MariaDB 库
-sudo /opt/pm-portal/deploy/debian/uninstall.sh --purge --drop-db
+sudo /opt/ifm/deploy/debian/uninstall.sh --purge --drop-db
 ```
 
 ---
@@ -900,39 +900,39 @@ apt install -y --no-install-recommends \
   fonts-wqy-microhei fonts-wqy-zenhei
 
 # ---------- 2. 用户与目录 ----------
-useradd --system --create-home --home-dir /var/lib/pm-portal \
+useradd --system --create-home --home-dir /var/lib/ifm \
         --shell /usr/sbin/nologin --comment "IFM 综合设施管理" pm
 
-mkdir -p /opt/pm-portal/web /etc/pm-portal \
-         /var/log/pm-portal \
-         /var/lib/pm-portal/{db,archive,backup,attachments,cache}
+mkdir -p /opt/ifm/web /etc/ifm \
+         /var/log/ifm \
+         /var/lib/ifm/{db,archive,backup,attachments,cache}
 
 # ---------- 3. 放程序 ----------
-install -m 755 pm-server.jar /opt/pm-portal/pm-server.jar
-cp -a web/. /opt/pm-portal/web/
-cp -a sql /opt/pm-portal/
-cp -a deploy /opt/pm-portal/
-chown -R pm:pm /opt/pm-portal /var/lib/pm-portal /var/log/pm-portal
-chmod 750 /opt/pm-portal /var/lib/pm-portal /var/log/pm-portal /etc/pm-portal
-chmod -R a+rX /opt/pm-portal/web
+install -m 755 pm-server.jar /opt/ifm/pm-server.jar
+cp -a web/. /opt/ifm/web/
+cp -a sql /opt/ifm/
+cp -a deploy /opt/ifm/
+chown -R pm:pm /opt/ifm /var/lib/ifm /var/log/ifm
+chmod 750 /opt/ifm /var/lib/ifm /var/log/ifm /etc/ifm
+chmod -R a+rX /opt/ifm/web
 
 # ---------- 4. 配置 ----------
-cat > /etc/pm-portal/pm.env <<EOF
+cat > /etc/ifm/pm.env <<EOF
 SPRING_PROFILE=prod-h2
 SERVER_PORT=8080
 JAVA_OPTS=-Xms256m -Xmx1536m -XX:+UseG1GC -Duser.timezone=Asia/Shanghai
-PM_DB_DIR=/var/lib/pm-portal/db
+PM_DB_DIR=/var/lib/ifm/db
 JWT_SECRET=$(openssl rand -hex 32)
-PM_WEB_ROOT=/opt/pm-portal/web
-PM_ARCHIVE_ROOT=/var/lib/pm-portal/archive
-PM_BACKUP_ROOT=/var/lib/pm-portal/backup
-PM_ATTACHMENT_ROOT=/var/lib/pm-portal/attachments
-PM_PREVIEW_CACHE=/var/lib/pm-portal/cache
-PM_LOG_FILE=/var/log/pm-portal/pm-server.log
+PM_WEB_ROOT=/opt/ifm/web
+PM_ARCHIVE_ROOT=/var/lib/ifm/archive
+PM_BACKUP_ROOT=/var/lib/ifm/backup
+PM_ATTACHMENT_ROOT=/var/lib/ifm/attachments
+PM_PREVIEW_CACHE=/var/lib/ifm/cache
+PM_LOG_FILE=/var/log/ifm/pm-server.log
 PM_SOFFICE=soffice
 EOF
-chmod 600 /etc/pm-portal/pm.env
-chown pm:pm /etc/pm-portal/pm.env
+chmod 600 /etc/ifm/pm.env
+chown pm:pm /etc/ifm/pm.env
 
 # ---------- 5. systemd ----------
 cp deploy/debian/pm-server.service /etc/systemd/system/pm-server.service
@@ -951,7 +951,7 @@ curl -s http://127.0.0.1:8080/api/health
 > 如果这台机器没有 systemd（容器里常见），跳过第 5 步，改用前台脚本：
 >
 > ```bash
-> sudo -u pm /opt/pm-portal/deploy/debian/run.sh
+> sudo -u pm /opt/ifm/deploy/debian/run.sh
 > # 容器里需要常驻时，把它交给容器的入口进程或 supervisord 管理
 > ```
 
@@ -963,20 +963,20 @@ curl -s http://127.0.0.1:8080/api/health
 
 ```bash
 # 1) 上传并解压新包到 /root
-cd /root && tar -xzf pm-portal-1.0.1-debian13.tar.gz
+cd /root && tar -xzf IFM-1.0.1-debian13.tar.gz
 
 # 2) 演练（不动文件）
-sudo /opt/pm-portal/deploy/debian/upgrade.sh /root/pm-portal-1.0.1 --dry-run
+sudo /opt/ifm/deploy/debian/upgrade.sh /root/IFM-1.0.1 --dry-run
 
 # 3) 正式升级（自动备份，失败自动回滚）
-sudo /opt/pm-portal/deploy/debian/upgrade.sh /root/pm-portal-1.0.1
+sudo /opt/ifm/deploy/debian/upgrade.sh /root/IFM-1.0.1
 
 # 4) 确认版本
-cat /opt/pm-portal/VERSION && curl -s http://127.0.0.1:8080/api/health
+cat /opt/ifm/VERSION && curl -s http://127.0.0.1:8080/api/health
 
 # 出问题：回滚
-ls -lt /var/backups/pm-portal/
-sudo /opt/pm-portal/deploy/debian/rollback.sh /var/backups/pm-portal/<时间戳>
+ls -lt /var/backups/ifm/
+sudo /opt/ifm/deploy/debian/rollback.sh /var/backups/ifm/<时间戳>
 ```
 
 ---
@@ -984,17 +984,17 @@ sudo /opt/pm-portal/deploy/debian/rollback.sh /var/backups/pm-portal/<时间戳>
 ## 附：安装速查（打印贴在机柜上）
 
 ```
-安装： tar -xzf pm-portal-1.0.0-debian13.tar.gz
-       cd pm-portal-1.0.0 && chmod +x deploy/debian/*.sh
+安装： tar -xzf IFM-1.0.0-debian13.tar.gz
+       cd IFM-1.0.0 && chmod +x deploy/debian/*.sh
        sudo ./deploy/debian/install.sh --db h2
 
 访问： http://<IP>:8080/        admin / Admin@123
 
 运维： systemctl {status|restart} pm-server
-       tail -f /var/log/pm-portal/pm-server.log
-       sudo /opt/pm-portal/deploy/debian/backup.sh
+       tail -f /var/log/ifm/pm-server.log
+       sudo /opt/ifm/deploy/debian/backup.sh
 
-升级： sudo /opt/pm-portal/deploy/debian/upgrade.sh /root/pm-portal-<新版>
+升级： sudo /opt/ifm/deploy/debian/upgrade.sh /root/IFM-<新版>
        curl -s http://127.0.0.1:8080/api/health    # 看 version 是否变新
 
 自检： curl -s http://127.0.0.1:8080/api/health

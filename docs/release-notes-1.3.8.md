@@ -52,11 +52,11 @@
 
 ```bash
 # 目标机先备份
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 
-scp pm-portal-1.3.8.tar.gz user@host:/tmp/
-ssh user@host 'tar -xzf /tmp/pm-portal-1.3.8.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-1.3.8/deploy/debian/upgrade.sh /tmp/pm-portal-1.3.8'
+scp IFM-1.3.8.tar.gz user@host:/tmp/
+ssh user@host 'tar -xzf /tmp/IFM-1.3.8.tar.gz -C /tmp && \
+  sudo /tmp/IFM-1.3.8/deploy/debian/upgrade.sh /tmp/IFM-1.3.8'
 ```
 
 升级后访问 `/api/health` 应返回 `"version":"1.3.8"`，启动日志里应出现
@@ -70,8 +70,8 @@ ssh user@host 'tar -xzf /tmp/pm-portal-1.3.8.tar.gz -C /tmp && \
 
 | 文件 | 说明 |
 | --- | --- |
-| `pm-portal-1.3.8.tar.gz` | 完整安装包（jar + PC 前端 + 移动端 `/m/` + sql + deploy 套件） |
-| `pm-portal-1.3.8.tar.gz.sha256` | 校验和，`sha256sum -c` 可直接用 |
+| `IFM-1.3.8.tar.gz` | 完整安装包（jar + PC 前端 + 移动端 `/m/` + sql + deploy 套件） |
+| `IFM-1.3.8.tar.gz.sha256` | 校验和，`sha256sum -c` 可直接用 |
 
 安装包内含 `VERSION`（1.3.8）、`sql/migrations.conf`（增量脚本唯一清单）与双形态部署脚本
 （Debian·MariaDB / Docker·MySQL）。

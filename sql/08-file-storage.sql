@@ -13,7 +13,7 @@
 --   4. 索引                  —— 报告包与照片查询
 --
 -- 执行前请先备份：
---   sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+--   sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 -- =============================================================================
 
 -- ---------- 1. mnt_report.bundle_path ----------

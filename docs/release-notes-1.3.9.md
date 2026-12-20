@@ -54,11 +54,11 @@
 > 仍请走 `upgrade.sh`（它会备份并替换 jar / web）；直接替换 jar 也能起，但少了备份。
 
 ```bash
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 
-scp pm-portal-1.3.9.tar.gz user@host:/tmp/
-ssh user@host 'tar -xzf /tmp/pm-portal-1.3.9.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-1.3.9/deploy/debian/upgrade.sh /tmp/pm-portal-1.3.9'
+scp IFM-1.3.9.tar.gz user@host:/tmp/
+ssh user@host 'tar -xzf /tmp/IFM-1.3.9.tar.gz -C /tmp && \
+  sudo /tmp/IFM-1.3.9/deploy/debian/upgrade.sh /tmp/IFM-1.3.9'
 ```
 
 验证：`tools/verify-inspection-issues.py` 32/32、`tools/verify-inspection-reports.py` 31/31、

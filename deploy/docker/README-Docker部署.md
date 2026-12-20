@@ -40,9 +40,9 @@ cd <项目根>
 
 `build.sh` 会：
 1. 把 `deploy/docker/` 下的文件拷进发布包目录（构建上下文）
-2. `docker build` 打标签 `pm-portal:<版本>`
+2. `docker build` 打标签 `ifm:<版本>`
 3. **起一个临时容器跑冒烟测试**（轮询 `/api/health`，80 秒不通就报错并打印日志）
-4. `--save` 时导出 `release/pm-portal-<版本>.docker.tar.gz` + sha256
+4. `--save` 时导出 `release/IFM-<版本>.docker.tar.gz` + sha256
 
 镜像分层：系统层（JDK + LibreOffice + 字体，约 700 MB）很少变，app 层（jar + web，约 60 MB）每次发版变。所以升级时只重新传最上面一层。
 
@@ -52,14 +52,14 @@ cd <项目根>
 
 ```bash
 # 1) 传到服务器
-scp release/pm-portal-1.0.0.docker.tar.gz root@<服务器IP>:/root/
+scp release/IFM-1.0.0.docker.tar.gz root@<服务器IP>:/root/
 
 # 2) 导入（不需要联网）
-gunzip -c /root/pm-portal-1.0.0.docker.tar.gz | docker load
-docker images | grep pm-portal
+gunzip -c /root/IFM-1.0.0.docker.tar.gz | docker load
+docker images | grep ifm
 
 # 3) 准备配置
-mkdir -p /opt/pm-portal && cd /opt/pm-portal
+mkdir -p /opt/ifm && cd /opt/ifm
 # 把包里的 deploy/docker/{docker-compose.yml,.env.example,backup.sh} 拷过来
 cp .env.example .env
 chmod 600 .env
@@ -75,17 +75,17 @@ docker compose ps
 > 没装 compose 插件的话：`apt install docker-compose-v2`（Debian 13），
 > 或者退化成 `docker run`：
 > ```bash
-> docker run -d --name pm-portal --restart unless-stopped \
->   -p 8080:8080 -v pm-portal-data:/data \
+> docker run -d --name ifm --restart unless-stopped \
+>   -p 8080:8080 -v ifm-data:/data \
 >   -e JWT_SECRET=$(openssl rand -hex 32) \
->   pm-portal:1.0.0
+>   ifm:1.0.0
 > ```
 
 ---
 
 ## 四、目录与数据
 
-容器内路径（都挂在 `pm-portal-data` 卷上）：
+容器内路径（都挂在 `ifm-data` 卷上）：
 
 | 容器内 | 内容 | 备份 |
 |---|---|---|
@@ -123,14 +123,14 @@ sudo ./backup.sh /mnt/nas/pm-bak --keep 30
 sudo ./backup.sh --restore ./backups/pm-data-20261130-023000.tar.gz
 ```
 
-脚本用 **pm-portal 镜像自带的 tar** 打包卷，不需要额外拉 alpine 镜像（离线环境也能用）。恢复前会把当前数据另存成 `pre-restore-<时间>.tar.gz`。
+脚本用 **`ifm` 镜像**自带的 tar 打包卷，不需要额外拉 alpine 镜像（离线环境也能用）。恢复前会把当前数据另存成 `pre-restore-<时间>.tar.gz`。
 
 挂 cron：
 
 ```bash
 sudo crontab -e
 # 每天 02:30 备份
-30 2 * * * cd /opt/pm-portal && ./backup.sh /mnt/nas/pm-bak --keep 30 >> /var/log/pm-backup.log 2>&1
+30 2 * * * cd /opt/ifm && ./backup.sh /mnt/nas/pm-bak --keep 30 >> /var/log/pm-backup.log 2>&1
 ```
 
 ---
@@ -139,18 +139,18 @@ sudo crontab -e
 
 ```bash
 # 1) 导入新镜像（tag 不同，旧镜像还在，随时能退）
-gunzip -c pm-portal-1.0.1.docker.tar.gz | docker load
+gunzip -c IFM-1.0.1.docker.tar.gz | docker load
 
 # 2) 备份
 sudo ./backup.sh
 
 # 3) 改 compose 里的 image 版本，重建容器（卷不动）
-sed -i 's|pm-portal:1.0.0|pm-portal:1.0.1|' docker-compose.yml
+sed -i 's|ifm:1.0.0|ifm:1.0.1|' docker-compose.yml
 docker compose up -d
 
 # 4) 验证
 curl -s http://127.0.0.1:8080/api/health     # version 应变新
-docker compose logs --tail 50 pm-portal
+docker compose logs --tail 50 ifm
 ```
 
 **回滚**：把 `image` 改回旧 tag，`docker compose up -d`。整个过程不碰数据卷。
@@ -164,17 +164,17 @@ docker compose logs --tail 50 pm-portal
 
 ```bash
 docker compose ps                    # 状态与健康
-docker compose logs -f pm-portal     # 实时日志
-docker stats pm-portal               # CPU / 内存
-docker compose restart pm-portal     # 重启
+docker compose logs -f ifm     # 实时日志
+docker stats ifm               # CPU / 内存
+docker compose restart ifm     # 重启
 docker compose stop / start          # 停止 / 启动
-docker exec -it pm-portal bash       # 进容器排查
-docker exec pm-portal ls -lh /data   # 看数据目录
+docker exec -it ifm bash       # 进容器排查
+docker exec ifm ls -lh /data   # 看数据目录
 ```
 
 改配置：编辑 `.env` 或 `docker-compose.yml` 的 `environment`，然后 `docker compose up -d`。
 
-**环境变量优先级**：`docker run -e` / compose `environment` **高于** 镜像内 `/etc/pm-portal/pm.env`。所以调端口、调内存只改 compose，不用重建镜像。
+**环境变量优先级**：`docker run -e` / compose `environment` **高于** 镜像内 `/etc/ifm/pm.env`。所以调端口、调内存只改 compose，不用重建镜像。
 
 ---
 
@@ -182,21 +182,21 @@ docker exec pm-portal ls -lh /data   # 看数据目录
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 容器起来就退出 | `/data` 不可写 | `docker logs pm-portal` 看 `[entrypoint][FAIL]`；bind mount 时先 `chown 10001:10001` |
+| 容器起来就退出 | `/data` 不可写 | `docker logs ifm` 看 `[entrypoint][FAIL]`；bind mount 时先 `chown 10001:10001` |
 | 健康检查一直是 unhealthy | 启动慢（首次建表 + 字体缓存） | 等 90 秒；仍不行看日志 |
 | 端口冲突 | 宿主机 8080 被占 | `.env` 里改 `PM_PORT=9090` |
 | Office 附件预览空白 | 镜像没带 LibreOffice，或 HOME 不可写 | 本镜像已带；确认没覆盖 `HOME` |
 | PDF 中文变方块 | 字体缺失 | 本镜像已带文泉驿；确认没自定义基础镜像 |
 | 内存被 OOM Kill | `mem_limit` 太小 | 调到 `3g`，或把 `-Xmx` 降到 1024m |
-| 迁移后数据没了 | 没挂卷 | `docker inspect pm-portal --format '{{json .Mounts}}'` 确认 `/data` 有挂载 |
+| 迁移后数据没了 | 没挂卷 | `docker inspect ifm --format '{{json .Mounts}}'` 确认 `/data` 有挂载 |
 | `docker compose` 命令不存在 | 只装了 docker.io | `apt install docker-compose-v2` |
 
 查容器里的实际配置：
 
 ```bash
-docker exec pm-portal env | sort
-docker exec pm-portal cat /etc/pm-portal/pm.env
-docker run --rm -e PM_DRY_RUN=1 --entrypoint /usr/local/bin/entrypoint.sh pm-portal:1.0.0
+docker exec ifm env | sort
+docker exec ifm cat /etc/ifm/pm.env
+docker run --rm -e PM_DRY_RUN=1 --entrypoint /usr/local/bin/entrypoint.sh ifm:1.0.0
 ```
 
 最后那条会打印解析后的全部配置（profile、端口、JVM 参数、目录、java 与 soffice 版本），**不启动服务**，排查环境问题最快。

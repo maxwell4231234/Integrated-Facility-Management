@@ -22,11 +22,11 @@
 - 标准流程（先备份，用**包里**的 `upgrade.sh`）：
 
 ```bash
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 
-scp pm-portal-1.3.14.tar.gz user@host:/tmp/
-ssh user@host 'tar -xzf /tmp/pm-portal-1.3.14.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-1.3.14/deploy/debian/upgrade.sh /tmp/pm-portal-1.3.14'
+scp IFM-1.3.14.tar.gz user@host:/tmp/
+ssh user@host 'tar -xzf /tmp/IFM-1.3.14.tar.gz -C /tmp && \
+  sudo /tmp/IFM-1.3.14/deploy/debian/upgrade.sh /tmp/IFM-1.3.14'
 ```
 
 - 升级后核对：① `/api/health` 返回 `status=UP`、`version=1.3.14`；② 表仍为 77 张；

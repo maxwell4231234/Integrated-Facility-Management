@@ -12,13 +12,13 @@
 #   可能拿到不一致的快照（就像直接 cp 一个正在写的 SQLite）。
 #   停容器到恢复启动大约 20–40 秒。
 #
-#   不需要额外拉 alpine 镜像：用 pm-portal 镜像自带的 tar 来打包卷。
+#   不需要额外拉 alpine 镜像：用 `ifm` 镜像自带的 tar 来打包卷。
 # =====================================================================
 set -euo pipefail
 
-CONTAINER="${CONTAINER:-pm-portal}"
-VOLUME="${VOLUME:-pm-portal-data}"
-IMAGE="${IMAGE:-pm-portal:1.0.0}"
+CONTAINER="${CONTAINER:-ifm}"
+VOLUME="${VOLUME:-ifm-data}"
+IMAGE="${IMAGE:-ifm:1.0.0}"
 DEST="./backups"
 KEEP=7
 RESTORE_FROM=""
@@ -65,7 +65,7 @@ if [ -n "$RESTORE_FROM" ]; then
   docker run --rm -v "$VOLUME":/data -v "$(dirname "$RESTORE_FROM")":/backup --entrypoint tar \
     "$IMAGE" -xzf "/backup/$(basename "$RESTORE_FROM")" -C /data || die "解包失败"
   docker start "$CONTAINER" >/dev/null 2>&1 || warn "容器没起来，手工执行：docker start $CONTAINER"
-  ok "恢复完成，容器已启动。验证：docker compose logs -f pm-portal"
+  ok "恢复完成，容器已启动。验证：docker compose logs -f ifm"
   exit 0
 fi
 

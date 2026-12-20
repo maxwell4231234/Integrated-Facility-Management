@@ -89,7 +89,7 @@ sudo ./deploy/debian/pm-deploy.sh install --profile prod --port 8080 --yes
 
 ```bash
 sudo ./deploy/debian/pm-deploy.sh paths
-# 选 2) 把数据目录挪到别的盘 → 输入 /data/pm-portal
+# 选 2) 把数据目录挪到别的盘 → 输入 /data/ifm
 ```
 
 会停服 → 整体拷贝 → 改写 `pm.env` 的四个路径 → 起服 → 健康检查；**新目录起不来会自动把 `pm.env` 改回去**，旧目录不删。
@@ -97,8 +97,8 @@ sudo ./deploy/debian/pm-deploy.sh paths
 ### 4. 升级
 
 ```bash
-cd /root && tar xzf pm-portal-1.0.1-debian13.tar.gz
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh upgrade /root/pm-portal-1.0.1
+cd /root && tar xzf IFM-1.0.1-debian13.tar.gz
+sudo /opt/ifm/deploy/debian/pm-deploy.sh upgrade /root/IFM-1.0.1
 ```
 
 会先问要不要全量备份，然后交给 `upgrade.sh`：快照 → 停服 → 替换 → 自检，健康检查超时自动回滚（含数据库）。
@@ -115,13 +115,13 @@ sudo /opt/pm-portal/deploy/debian/pm-deploy.sh upgrade /root/pm-portal-1.0.1
 sudo ./deploy/debian/pm-deploy.sh backup --cron
 ```
 
-装两样东西：`/etc/cron.d/pm-portal-backup`（每天 02:30，保留 14 份）、`/etc/logrotate.d/pm-portal`（日志保留 30 天）。MariaDB 模式备份不停服。
+装两样东西：`/etc/cron.d/ifm-backup`（每天 02:30，保留 14 份）、`/etc/logrotate.d/ifm`（日志保留 30 天）。MariaDB 模式备份不停服。
 
 ### 6. 出了故障要远程求助
 
 ```bash
 sudo ./deploy/debian/pm-deploy.sh diag
-# → /var/backups/pm-portal/pm-diag-<时间>.tar.gz
+# → /var/backups/ifm/pm-diag-<时间>.tar.gz
 ```
 
 包含：系统与依赖版本、资源占用、端口、服务状态、journalctl 最近 200 行、应用日志末 2000 行、巡检结果、**脱敏后的** `pm.env`、各表行数、文件计数。**不含业务数据和附件内容**，`JWT_SECRET` 与 `DB_PASSWORD` 已替换为 `***已脱敏***`。
@@ -157,7 +157,7 @@ sudo ./deploy/debian/pm-deploy.sh nginx https-letsencrypt  # Let's Encrypt（需
 ## 五、安全设计
 
 - **危险操作要打确认词**：`restore` 要输入 `RESTORE`，`paths` 搬数据要输入 `MOVE`；非交互模式必须显式 `--yes` 才放行。
-- **先快照再动手**：`restore` 会把当前 `db` + `archive` + `attachments` 快照到 `/var/backups/pm-portal/pre-restore-<时间>/`。
+- **先快照再动手**：`restore` 会把当前 `db` + `archive` + `attachments` 快照到 `/var/backups/ifm/pre-restore-<时间>/`。
 - **失败自动退回**：`paths` 改目录后健康检查不过，会自动把 `pm.env` 改回原路径并重启；`upgrade.sh` 健康检查超时自动回滚。
 - **不覆盖已有配置**：`install` 重跑时 `pm.env` 保留不动，只补缺失的键。
 
@@ -182,7 +182,7 @@ sudo ./deploy/debian/pm-deploy.sh nginx https-letsencrypt  # Let's Encrypt（需
 ## 七、常见问题
 
 **Q：`env` 和 `install` 有什么区别？**
-`env` 只补系统依赖（JDK / LibreOffice / MariaDB / 字体），不部署程序，可以反复跑；`install` 会把程序装到 `/opt/pm-portal` 并注册 systemd。换机器先 `env` 再 `install` 也行，`install` 内部也会做依赖检查。
+`env` 只补系统依赖（JDK / LibreOffice / MariaDB / 字体），不部署程序，可以反复跑；`install` 会把程序装到 `/opt/ifm` 并注册 systemd。换机器先 `env` 再 `install` 也行，`install` 内部也会做依赖检查。
 
 **Q：`dev` 起不来，提示找不到 jar？**
 `dev` 依次找 `./pm-server.jar`、`pm-server/target/pm-server.jar`、`pm-server/pm-boot/target/pm-server.jar`。在仓库里跑要先 `cd pm-server && mvn -DskipTests package`；在发布包里跑直接就有 jar。
@@ -194,7 +194,7 @@ sudo ./deploy/debian/pm-deploy.sh nginx https-letsencrypt  # Let's Encrypt（需
 `sudo apt install -y fonts-wqy-microhei fonts-wqy-zenhei`，然后 `pm-deploy service restart`。
 
 **Q：`restore` 之后发现恢复错了？**
-`/var/backups/pm-portal/pre-restore-<时间>/` 里有恢复前的 `db` 和 `files`，手工拷回数据目录再重启即可（脚本没有做「恢复的回退」，因为那等于又覆盖一次）。
+`/var/backups/ifm/pre-restore-<时间>/` 里有恢复前的 `db` 和 `files`，手工拷回数据目录再重启即可（脚本没有做「恢复的回退」，因为那等于又覆盖一次）。
 
 **Q：`diag` 的包能直接发给外部吗？**
 可以。已脱敏 `JWT_SECRET` 和 `DB_PASSWORD`，不含业务数据、附件内容、用户密码哈希。但仍含内网 IP、主机名、表名与行数，对外分享前按需确认。

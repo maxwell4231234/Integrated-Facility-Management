@@ -9,12 +9,12 @@
 #
 # 优先级（高 → 低）：
 #   1. docker run -e / compose environment
-#   2. 镜像内 /etc/pm-portal/pm.env（可用 PM_ENV_FILE 覆盖路径）
+#   2. 镜像内 /etc/ifm/pm.env（可用 PM_ENV_FILE 覆盖路径）
 #   3. entrypoint 内置兜底
 # =====================================================================
 set -euo pipefail
 
-ENV_FILE="${PM_ENV_FILE:-/etc/pm-portal/pm.env}"
+ENV_FILE="${PM_ENV_FILE:-/etc/ifm/pm.env}"
 APP_DIR="${APP_DIR:-/app}"
 JAR="$APP_DIR/pm-server.jar"
 # 数据根目录。镜像里固定 /data（已声明 VOLUME）；

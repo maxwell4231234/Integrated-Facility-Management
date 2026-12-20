@@ -16,7 +16,7 @@
 -- 执行前请先备份：
 --   mysqldump -u root -p pm_portal > pm_portal-before-3tier.sql
 -- 或在部署机上执行：
---   sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+--   sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------

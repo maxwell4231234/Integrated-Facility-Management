@@ -9,15 +9,15 @@
 #     ./deploy/docker/build.sh --tag 1.0.1
 #
 #   产出：
-#     pm-portal:<版本>            本地镜像
-#     release/pm-portal-<版本>.docker.tar.gz   用 --save 时生成
+#     ifm:<版本>                        本地镜像
+#     release/IFM-<版本>.docker.tar.gz   用 --save 时生成
 #
-#   构建上下文 = release/pm-portal-<版本>/
+#   构建上下文 = release/IFM-<版本>/
 #   因为 Dockerfile 里的 COPY 路径是相对包根的（pm-server.jar / web / deploy/docker）。
 # =====================================================================
 set -euo pipefail
 
-VERSION="${VERSION:-$(cat "$(dirname "$0")/../../release/pm-portal-1.0.0/VERSION" 2>/dev/null || echo 1.0.0)}"
+VERSION="${VERSION:-$(cat "$(dirname "$0")/../../release/IFM-1.0.0/VERSION" 2>/dev/null || echo 1.0.0)}"
 FROM_SOURCE="no"
 DO_SAVE="no"
 
@@ -39,8 +39,8 @@ die()  { echo "${RED}[FAIL]${RST} $*" >&2; exit 1; }
 step() { echo; echo "== $* =="; }
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PKG_DIR="$REPO_ROOT/release/pm-portal-$VERSION"
-IMAGE="pm-portal:$VERSION"
+PKG_DIR="$REPO_ROOT/release/IFM-$VERSION"
+IMAGE="ifm:$VERSION"
 
 command -v docker >/dev/null || die "没装 docker。Debian 13 上：apt install docker.io docker-compose-v2（或装官方 docker-ce）"
 docker info >/dev/null 2>&1 || die "docker 守护进程不可用（没有权限？试 sudo，或把用户加进 docker 组）"
@@ -111,7 +111,7 @@ trap - EXIT
 step "4/4 导出（可选）"
 # ---------------------------------------------------------------------
 if [ "$DO_SAVE" = "yes" ]; then
-  OUT="$REPO_ROOT/release/pm-portal-$VERSION.docker.tar.gz"
+  OUT="$REPO_ROOT/release/IFM-$VERSION.docker.tar.gz"
   docker save "$IMAGE" | gzip -9 > "$OUT"
   sha256sum "$OUT" | tee "$OUT.sha256"
   ok "已导出：$OUT（$(du -h "$OUT" | cut -f1)）"

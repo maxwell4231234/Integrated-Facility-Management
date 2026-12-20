@@ -10,9 +10,9 @@
 #   ./tools/package-release.sh --no-tar        # 只组装目录，不压 tar.gz
 #
 # 产物：
-#   release/pm-portal-<版本>/                 安装包目录（可直接 scp 到目标机）
-#   release/pm-portal-<版本>.tar.gz           压缩包
-#   release/pm-portal-<版本>.tar.gz.sha256    校验和
+#   release/IFM-<版本>/                 安装包目录（可直接 scp 到目标机）
+#   release/IFM-<版本>.tar.gz           压缩包
+#   release/IFM-<版本>.tar.gz.sha256    校验和
 #
 # 约定：**每打一次包，补丁号 +0.0.1**。版本号的唯一来源是仓库根的 VERSION 文件，
 #       打包成功后会把新版本写回该文件（并同步 install.sh 的兜底默认值），
@@ -59,7 +59,7 @@ else
   NEW_VERSION="$CUR_VERSION"
 fi
 
-PKG_NAME="pm-portal-$NEW_VERSION"
+PKG_NAME="IFM-$NEW_VERSION"
 PKG_DIR="$RELEASE_ROOT/$PKG_NAME"
 
 echo "==============================================="
@@ -195,7 +195,7 @@ echo "   scp release/$PKG_NAME.tar.gz user@host:/tmp/"
 echo "   ssh user@host 'tar -xzf /tmp/$PKG_NAME.tar.gz -C /tmp && cd /tmp/$PKG_NAME && sudo ./deploy/debian/install.sh'"
 echo
 echo " 升级已有部署（先备份，再传包）："
-echo "   ssh user@host 'sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup'"
+echo "   ssh user@host 'sudo /opt/ifm/deploy/debian/pm-deploy.sh backup'"
 echo "   scp release/$PKG_NAME.tar.gz user@host:/tmp/"
 # 注意：要用**包里的** upgrade.sh，不能用 /opt 上那份。
 # 旧脚本的 MIGRATIONS 列表是它出厂时写死的，新版本新增的 sql/11、sql/12 它不认识，

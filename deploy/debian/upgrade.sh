@@ -3,9 +3,9 @@
 # IFM 综合设施管理 · 升级（在服务器上执行）
 #
 #   用法：
-#     sudo ./upgrade.sh /root/pm-portal-1.0.1              # 新版安装包解压目录
-#     sudo ./upgrade.sh /root/pm-portal-1.0.1 --no-backup  # 不做备份（不推荐）
-#     sudo ./upgrade.sh /root/pm-portal-1.0.1 --dry-run    # 只打印要做什么
+#     sudo ./upgrade.sh /root/IFM-1.0.1              # 新版安装包解压目录
+#     sudo ./upgrade.sh /root/IFM-1.0.1 --no-backup  # 不做备份（不推荐）
+#     sudo ./upgrade.sh /root/IFM-1.0.1 --dry-run    # 只打印要做什么
 #
 #   做的事：
 #     1. 检查（安装包完整、版本不同、磁盘够、包内 jar 可读）
@@ -19,11 +19,11 @@
 # =====================================================================
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/opt/pm-portal}"
-ETC_DIR="${ETC_DIR:-/etc/pm-portal}"
-DATA_DIR="${DATA_DIR:-/var/lib/pm-portal}"
-LOG_DIR="${LOG_DIR:-/var/log/pm-portal}"
-BAK_ROOT="${BAK_ROOT:-/var/backups/pm-portal}"
+APP_DIR="${APP_DIR:-/opt/ifm}"
+ETC_DIR="${ETC_DIR:-/etc/ifm}"
+DATA_DIR="${DATA_DIR:-/var/lib/ifm}"
+LOG_DIR="${LOG_DIR:-/var/log/ifm}"
+BAK_ROOT="${BAK_ROOT:-/var/backups/ifm}"
 RUN_USER="${RUN_USER:-pm}"
 SERVICE="${SERVICE:-pm-server}"
 SYSTEMD="${SYSTEMD:-auto}"        # auto = 有 systemd 就用，no = 不碰服务（容器/演练）
@@ -51,7 +51,7 @@ die()  { echo "${RED}[FAIL]${RST} $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------
 # 自我保护：本脚本第 4 步会把包里的 deploy/ 覆盖到 APP_DIR，如果正在跑的就是
-# APP_DIR 里那份（文档里的标准用法就是 `sudo /opt/pm-portal/deploy/debian/upgrade.sh`），
+# APP_DIR 里那份（文档里的标准用法就是 `sudo /opt/ifm/deploy/debian/upgrade.sh`），
 # bash 会按字节偏移继续读脚本，而文件已经被换成另一个长度 —— 于是从某个字符中间
 # 接着解析，报 `$'\232...': command not found` 然后中断，服务停在「已停未起」。
 # 1.2.0 升级在 63 上就这么断过一次。
@@ -272,7 +272,7 @@ if [ ${#PERM_MIGRATIONS[@]} -gt 0 ]; then
     warn "H2 形态无法直接执行 ${#PERM_MIGRATIONS[@]} 个 sql/06-*.sql（缺 H2 命令行）"
     warn "若本机是老库升级，请先停服后用 H2 Shell 执行一次，否则日常操作档仍带删除权："
     warn "  java -cp \$HOME/.m2/repository/com/h2database/h2/*/h2-*.jar org.h2.tools.RunScript \\"
-    warn "    -url 'jdbc:h2:file:/var/lib/pm-portal/db/pmdb;MODE=MySQL' -user sa -password '' \\"
+    warn "    -url 'jdbc:h2:file:/var/lib/ifm/db/pmdb;MODE=MySQL' -user sa -password '' \\"
     warn "    -script $APP_DIR/sql/06-permission-3tier.sql"
   else
     for f in "${PERM_MIGRATIONS[@]}"; do

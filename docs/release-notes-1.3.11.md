@@ -75,11 +75,11 @@
 > 注意：`POST /report-templates/reset` 仍会把模板恢复为内置 10 条并重排模板 id，如现场自定义过模板请先记录。
 
 ```bash
-sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup
+sudo /opt/ifm/deploy/debian/pm-deploy.sh backup
 
-scp pm-portal-1.3.11.tar.gz user@host:/tmp/
-ssh user@host 'tar -xzf /tmp/pm-portal-1.3.11.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-1.3.11/deploy/debian/upgrade.sh /tmp/pm-portal-1.3.11'
+scp IFM-1.3.11.tar.gz user@host:/tmp/
+ssh user@host 'tar -xzf /tmp/IFM-1.3.11.tar.gz -C /tmp && \
+  sudo /tmp/IFM-1.3.11/deploy/debian/upgrade.sh /tmp/IFM-1.3.11'
 ```
 
 升级后核对：① 表数 77（`mnt_work_log` 存在、`mnt_work.inspector_id` 存在）；② 页面「维保管理」各页正常打开；

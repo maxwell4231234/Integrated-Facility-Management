@@ -9,19 +9,19 @@
 - 统一入口：`./tools/package-release.sh`（**不要手工拼发布包**）
 - 版本号唯一来源：仓库根 `VERSION` 文件，脚本打完自动写回，`git log -p VERSION` 可查发布史
 - 脚本同时同步 `deploy/debian/install.sh` 的兜底默认值与 `deploy/docker` 的 `PM_VERSION`
-- 产物：`release/pm-portal-<ver>/` + `.tar.gz` + `.tar.gz.sha256`
+- 产物：`release/IFM-<ver>/` + `.tar.gz` + `.tar.gz.sha256`
 - 常用参数：`--no-bump`（修包重打）、`--skip-build`（只改了 sql/deploy 时复用 jar+dist）、`--version x.y.z`
 
 打包 → 部署流程：
 
 ```bash
 ./tools/package-release.sh
-scp release/pm-portal-<ver>.tar.gz user@host:/tmp/
+scp release/IFM-<ver>.tar.gz user@host:/tmp/
 # 目标机先备份
-ssh user@host 'sudo /opt/pm-portal/deploy/debian/pm-deploy.sh backup'
+ssh user@host 'sudo /opt/ifm/deploy/debian/pm-deploy.sh backup'
 # 用包内的 upgrade.sh 跑（已安装的可能是旧版，缺新迁移脚本）
-ssh user@host 'tar -xzf /tmp/pm-portal-<ver>.tar.gz -C /tmp && \
-  sudo /tmp/pm-portal-<ver>/deploy/debian/upgrade.sh /tmp/pm-portal-<ver>'
+ssh user@host 'tar -xzf /tmp/IFM-<ver>.tar.gz -C /tmp && \
+  sudo /tmp/IFM-<ver>/deploy/debian/upgrade.sh /tmp/IFM-<ver>'
 ```
 
 > 坑：**必须用包内的 upgrade.sh**。已安装的那份是上一版，不含本版新增的迁移脚本。
@@ -84,16 +84,16 @@ cd pm-web && npm run build                        # 先 mv dist /tmp/xxx，否�
 ## 生产部署机 192.168.1.63
 
 - Debian 13.7 / x86_64，账号 `maxwell`（口令由用户保管，**不写进仓库**）
-- 形态：MariaDB + systemd，服务名 **`pm-server`**（不是 pm-portal），端口 **18183**
-- 程序 `/opt/pm-portal`，配置 `/etc/pm-portal/pm.env`，数据 `/var/lib/pm-portal`
-- 备份 `/var/backups/pm-portal`
+- 形态：MariaDB + systemd，服务名 **`pm-server`**（沿用旧名，未随系统更名 IFM 调整），端口 **18183**
+- 程序 `/opt/ifm`，配置 `/etc/ifm/pm.env`，数据 `/var/lib/ifm`
+- 备份 `/var/backups/ifm`
 - 无 sshpass / paramiko；免密未配。用 `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` + `setsid -w` 喂密码
   - `/tmp/askpass.sh` 会被系统清理，隔天部署先重建：`printf '#!/bin/sh\necho "$PM_SSH_PASS"\n' > /tmp/askpass.sh && chmod +x /tmp/askpass.sh`
   - sudo 用 `printf "<口令>\n" | sudo -S -p "" <单条简单命令>`；**多命令 / 含 pkill 时 `echo |` 会失败**，要 `printf` 或拆开
 - 部署后验收：`curl -s http://192.168.1.63:18183/api/health`，看 `version` 是否是本次版本
-- **数据库直连不用 sudo**：`MYSQL_PWD=<见 /etc/pm-portal/pm.env 的 DB_PASSWORD> mysql -u pm -h 127.0.0.1 pm_portal -e "..."`
+- **数据库直连不用 sudo**：`MYSQL_PWD=<见 /etc/ifm/pm.env 的 DB_PASSWORD> mysql -u pm -h 127.0.0.1 pm_portal -e "..."`
   （走 TCP，pm 用户即可；省掉嵌套 sudo 的引号地狱）
-- 报告包目录：`/var/lib/pm-portal/attachments/maintenance/report/{yyyy}/{MM}/R{id}[_{devNo}]/`
+- 报告包目录：`/var/lib/ifm/attachments/maintenance/report/{yyyy}/{MM}/R{id}[_{devNo}]/`
   内含 `report.json` / `report.pdf` / `photo-PP-SS.jpg`，固定名覆盖
 - `DELETE` 类接口多数带 `@RequireManagePassword`（需先进 30 分钟管理态），脚本验证时别硬闯，改 SQL 清理
 
@@ -118,3 +118,7 @@ cd pm-web && npm run build                        # 先 mv dist /tmp/xxx，否�
 - 开发期 `VERSION` 写成 `x.y.z-dev`：`release.yml` 的「版本闸门」job 会跳过发包，避免把上一个正式版的 Release 附件换成「旧 jar + 新 sql」。出包时改回 `x.y.z`
 - `tools/check-migrations.sh` 跳过 `*-rollback.sql`（回滚脚本人工跑，绝不进清单）
 - MariaDB 保留字：`precision` 必须改名（点检用了 `num_precision`）
+
+## 命名约定（2026-12-20 起）
+- 部署标识统一为 **IFM / ifm**（原 `pm-portal` 已全仓替换）：服务器目录/文件名小写 `ifm`（`/opt/ifm`、`/etc/ifm`、`/var/lib/ifm`、`/var/log/ifm`、`/var/backups/ifm`），发布包/显示名大写 `IFM`（`IFM-<版本>.tar.gz`）。
+- 未随更名调整：systemd 服务名 `pm-server`、系统用户 `pm`、环境变量前缀 `PM_*`、MariaDB 库名 `pm_portal`。

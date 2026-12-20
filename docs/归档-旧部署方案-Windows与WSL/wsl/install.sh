@@ -104,8 +104,8 @@ fi
 
 # ---------------------------------------------------------------------
 step "5/7 nginx 站点"
-install -m 644 "$(dirname "$0")/nginx-pm.conf" /etc/nginx/sites-available/pm-portal.conf
-ln -sf /etc/nginx/sites-available/pm-portal.conf /etc/nginx/sites-enabled/pm-portal.conf
+install -m 644 "$(dirname "$0")/nginx-pm.conf" /etc/nginx/sites-available/ifm.conf
+ln -sf /etc/nginx/sites-available/ifm.conf /etc/nginx/sites-enabled/ifm.conf
 # 移除 Debian 默认站点，避免 default_server 冲突
 rm -f /etc/nginx/sites-enabled/default
 nginx -t
@@ -147,7 +147,7 @@ echo "后端目录      : $APP_DIR"
 echo "前端目录      : $WEB_DIR"
 echo "数据目录      : $DATA_DIR（archive/backup/attachments/preview_cache）"
 echo "环境变量      : $APP_DIR/pm.env"
-echo "nginx 站点    : /etc/nginx/sites-available/pm-portal.conf"
+echo "nginx 站点    : /etc/nginx/sites-available/ifm.conf"
 echo
 echo "下一步："
 echo "  1. 编辑 $APP_DIR/pm.env 填好 DB_PASSWORD、JWT_SECRET（openssl rand -hex 32）"
