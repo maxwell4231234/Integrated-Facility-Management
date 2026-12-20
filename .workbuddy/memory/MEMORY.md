@@ -123,3 +123,8 @@ cd pm-web && npm run build                        # 先 mv dist /tmp/xxx，否�
 ## 命名约定（2026-12-20 起）
 - 部署标识统一为 **IFM / ifm**（原 `pm-portal` 已全仓替换）：服务器目录/文件名小写 `ifm`（`/opt/ifm`、`/etc/ifm`、`/var/lib/ifm`、`/var/log/ifm`、`/var/backups/ifm`），发布包/显示名大写 `IFM`（`IFM-<版本>.tar.gz`）。
 - 未随更名调整：systemd 服务名 `pm-server`、系统用户 `pm`、环境变量前缀 `PM_*`、MariaDB 库名 `pm_portal`。
+
+## 阿里云 ECS 公网部署（2026-12-20 起）
+- 实例 `i-2vc1t6912n5c1qdqt6o9`（cn-chengdu，公网 `8.156.40.87`，Debian 13.7，2 核 / 1.7G 内存 + 4G swap），访问走 Workbench CLI：`workbench exec --instance-id i-2vc1t6912n5c1qdqt6o9 --command "..."`；本机凭据在 `~/.workbench/config.json`（勿打印/提交），技能 `~/.workbuddy/skills/alibabacloud-workbench-cli`。
+- 站点：`https://ifm.4231234.xyz`（nginx 独立配置 `/etc/nginx/sites-available/ifm.conf`，反代 `127.0.0.1:8080`，复用通配符证书 `/etc/nginx/certs/4231234.xyz.pem/.key`，DNS `ifm A 8.156.40.87`）；同机另有 `4231234.xyz`、`infogather.4231234.xyz`（勿动 `default` 与 `infogather-*` 站点）。
+- 部署形态：全新空库 MariaDB（库 `pm_portal`，77 表）、`/opt/ifm` 新布局、systemd `pm-server` 8080；因内存限制 `JAVA_OPTS=-Xms256m -Xmx768m`；ECS 无 Java/LibreOffice（已由 install.sh 安装）。
