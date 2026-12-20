@@ -5,23 +5,7 @@
         <h2>{{ greeting }}，{{ userStore.realName }}</h2>
         <p>{{ today }} · {{ year }} 年度各业务模块运行情况一览</p>
       </div>
-      <div class="hero-actions">
-        <el-button v-if="canWrite" type="primary" @click="$router.push('/maintenance/matrix')">
-          管理年度排程
-        </el-button>
-        <el-button @click="$router.push('/maintenance/dispatch')">本月维保计划</el-button>
-      </div>
     </div>
-
-    <div class="section-title">维保总揽</div>
-    <el-row :gutter="14" class="stat-row">
-      <el-col :span="4" v-for="s in stats" :key="s.key">
-        <div class="stat-card clickable" @click="goto(s.path)">
-          <div class="label">{{ s.label }}</div>
-          <div class="value" :style="{ color: s.color }">{{ s.value }}</div>
-        </div>
-      </el-col>
-    </el-row>
 
     <div class="section-title">业务总揽</div>
     <div class="overview-grid">
@@ -183,23 +167,27 @@ const today = computed(() => {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 星期${week}`
 })
 
-const canWrite = computed(() => userStore.hasPerm('maintenance', 'write'))
-
-const stats = computed(() => [
-  { key: 'total', label: '全年作业', value: num(data.value.total), color: '#303133', path: '/maintenance/matrix' },
-  { key: 'done', label: '已完成', value: num(data.value.done), color: '#67c23a', path: '/maintenance/dispatch' },
-  { key: 'delayed', label: '延期', value: num(data.value.delayed), color: '#e6a23c', path: '/maintenance/dispatch' },
-  { key: 'overdue', label: '已逾期', value: num(data.value.overdue), color: '#f56c6c', path: '/maintenance/dispatch' },
-  { key: 'items', label: '在用项目', value: num(data.value.itemActive), color: '#409eff', path: '/maintenance/items' },
-  { key: 'contract', label: '合同将到期', value: num(data.value.itemExpiring), color: '#909399', path: '/maintenance/items' }
-])
-
 /** 各业务模块总揽：数据都取自对应模块的 dashboard 接口（无权限 / 失败时保持占位） */
 const overviews = computed(() => {
   const p = prjData.value || {}
   const t = trnData.value || {}
   const k = taskData.value || {}
+  const m = data.value || {}
   return [
+    {
+      key: 'maintenance',
+      title: '维保总揽',
+      icon: 'Tools',
+      color: 'linear-gradient(135deg,#409eff,#2b6cb0)',
+      path: '/maintenance/dashboard',
+      metrics: [
+        { label: '全年作业', value: num(m.total), unit: '项' },
+        { label: '已完成', value: num(m.done), unit: '项' },
+        { label: '已逾期', value: num(m.overdue), unit: '项', alert: num(m.overdue) > 0 },
+        { label: '在用项目', value: num(m.itemActive), unit: '项' }
+      ],
+      foot: `延期 ${num(m.delayed)} 项 · 合同将到期 ${num(m.itemExpiring)} 项`
+    },
     {
       key: 'inspection',
       title: '点检总揽',
@@ -477,54 +465,16 @@ onMounted(async () => {
   font-size: 13px;
 }
 
-.hero-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.stat-row {
-  margin-top: 0;
-}
-
-.stat-card {
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
-}
-
-.stat-card.clickable {
-  cursor: pointer;
-  transition: all 0.18s;
-}
-
-.stat-card.clickable:hover {
-  border-color: #409eff;
-  box-shadow: 0 4px 14px rgba(64, 158, 255, 0.12);
-}
-
-.stat-card .label {
-  color: #909399;
-  font-size: 12px;
-}
-
-.stat-card .value {
-  font-size: 24px;
-  font-weight: 600;
-  margin-top: 4px;
-}
-
 .section-title {
   font-size: 15px;
   font-weight: 600;
   margin: 22px 0 12px;
 }
 
-/* ============ 业务总揽：4 张等宽等高卡片 ============ */
+/* ============ 业务总揽：维保 / 点检 / 培训 / 工程施工 / 任务管理 5 张等宽等高卡片 ============ */
 .overview-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   grid-auto-rows: 1fr;
   gap: 14px;
 }
@@ -707,13 +657,14 @@ onMounted(async () => {
   flex: none;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1280px) {
   .overview-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 900px) {
+  .overview-grid,
   .module-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

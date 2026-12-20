@@ -155,6 +155,8 @@
       <el-header class="header">
         <div class="crumb">{{ currentTitle }}</div>
         <div class="header-right">
+          <span v-if="appVersion" class="header-meta" title="系统版本">版本 v{{ appVersion }}</span>
+          <span class="header-meta clock">{{ clockText }}</span>
           <span class="user">{{ userStore.realName }}</span>
           <el-button link type="primary" @click="onLogout">退出登录</el-button>
         </div>
@@ -169,7 +171,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
@@ -192,7 +194,34 @@ async function loadInsBadge() {
     /* 角标失败不打扰页面 */
   }
 }
-onMounted(loadInsBadge)
+// 头部展示：后端版本号 + 当前日期时间（每秒刷新）
+const appVersion = ref('')
+const now = ref(new Date())
+let clockTimer = null
+const clockText = computed(() => {
+  const d = now.value
+  const p2 = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
+})
+async function loadVersion() {
+  try {
+    const resp = await fetch('/api/health', { cache: 'no-store' })
+    if (resp.ok) {
+      const d = await resp.json()
+      appVersion.value = d?.version || ''
+    }
+  } catch (e) {
+    /* 版本提示失败不打扰页面 */
+  }
+}
+onMounted(() => {
+  loadInsBadge()
+  loadVersion()
+  clockTimer = setInterval(() => { now.value = new Date() }, 1000)
+})
+onUnmounted(() => {
+  if (clockTimer) clearInterval(clockTimer)
+})
 // 进入/离开点检相关页时顺手刷新，不用轮询
 watch(() => route.path, (p, from) => {
   if (p.startsWith('/inspection') || (from || '').startsWith('/inspection')) loadInsBadge()
@@ -362,6 +391,16 @@ async function onLogout() {
   display: flex;
   align-items: center;
   gap: 14px;
+}
+
+.header-right .header-meta {
+  color: #909399;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.header-right .clock {
+  font-variant-numeric: tabular-nums;
 }
 
 .user {
