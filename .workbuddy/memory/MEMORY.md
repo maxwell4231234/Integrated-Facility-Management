@@ -85,9 +85,9 @@ cd pm-web && npm run build                        # 先 mv dist /tmp/xxx，否�
 
 - Debian 13.7 / x86_64，账号 `maxwell`（口令由用户保管，**不写进仓库**）
 - 形态：MariaDB + systemd，服务名 **`pm-server`**（沿用旧名，未随系统更名 IFM 调整），端口 **18183**
-- 程序 `/opt/ifm`，配置 `/etc/ifm/pm.env`，数据 `/var/lib/ifm`
-- 备份 `/var/backups/ifm`
-- **1.3.17 目标布局（代码已发布，生产待迁移）**：裸机统一到 `/opt/ifm/{conf,data,logs,backups}`（conf `root:pm 750` + pm.env `600`、data/logs `pm:pm 750`、backups `root:root 750`；程序目录保持 `pm:pm 750`），旧 `/etc/ifm` `/var/lib/ifm` `/var/log/ifm` `/var/backups/ifm` 迁移后删除，用新包 `deploy/debian/migrate-home.sh`（先 `--dry-run`，备份落 `/root/ifm-pre-migrate-<TS>.tar.gz`，支持 `--rollback`），再 `upgrade.sh`。Docker 布局不动（镜像内 `/etc/ifm/pm.env` 与 `/data`）。严禁对 `/opt/ifm` 整体 `chown -R`
+- 程序 `/opt/ifm`，配置 `/opt/ifm/conf/pm.env`，数据/HOME `/opt/ifm/data`，日志 `/opt/ifm/logs`，备份 `/opt/ifm/backups`（1.3.17 起，生产 2026-12-20 已迁移）
+- 权限：`/opt/ifm` 程序目录 `pm:pm 750`（严禁整体 `chown -R`），`conf` `root:pm 750` + `pm.env` `pm:pm 600`、`data`/`logs` `pm:pm 750`、`backups` `root:root 750`；旧 `/etc/ifm` `/var/lib/ifm` `/var/log/ifm` `/var/backups/ifm` 已删除
+- 升级旧布局（≤1.3.16）须用新包先 `sudo migrate-home.sh`（`--dry-run` 再 `--yes`；自动备份 `/root/ifm-pre-migrate-<TS>.tar.gz`，失败自动回退；`--rollback` 可回旧布局），再 `upgrade.sh`；Docker 布局不动（镜像内 `/etc/ifm/pm.env` 与 `/data`）
 - 无 sshpass / paramiko；免密未配。用 `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` + `setsid -w` 喂密码
   - `/tmp/askpass.sh` 会被系统清理，隔天部署先重建：`printf '#!/bin/sh\necho "$PM_SSH_PASS"\n' > /tmp/askpass.sh && chmod +x /tmp/askpass.sh`
   - sudo 用 `printf "<口令>\n" | sudo -S -p "" <单条简单命令>`；**多命令 / 含 pkill 时 `echo |` 会失败**，要 `printf` 或拆开
