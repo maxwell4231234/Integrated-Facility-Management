@@ -34,7 +34,6 @@
             登 录
           </el-button>
         </el-form>
-        <p class="hint">默认账号 admin / Admin@123（首次上线请立即修改）</p>
       </div>
     </div>
   </div>
@@ -164,11 +163,5 @@ async function onSubmit() {
 .submit {
   width: 100%;
   margin-top: 6px;
-}
-
-.hint {
-  margin-top: 18px;
-  color: #a0aab8;
-  font-size: 12px;
 }
 </style>
