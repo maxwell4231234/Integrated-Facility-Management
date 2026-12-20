@@ -36,5 +36,7 @@ MariaDB 库名 `pm_portal`、应用端口 8080（生产 18183）。
 
 ### 验证
 
-- 本地 8087 H2 副本（`/tmp/pm-opt11`）用新构建 jar 跑 `smoke-contract.mjs` 等回归全部通过（回归结果见提交记录）。
-- 生产迁移与 `1.3.14 → 1.3.15` 升级记录见 `docs/六模块-优化清单.md` / `.workbuddy/memory`。
+- 本地回归（全新 H2 副本 `/tmp/pm-opt12` + 8088，新构建 jar）：9 个冒烟脚本全部通过——inventory 21/21、schedule 195/195、contract 143/143、training 102/102、project 163/163、task 105/105、doc 121/121、maintenance 17/17、inspection 20/20。
+- Release 校验：commit `21f4caf`，`check-migrations` 与 `release` 两个 workflow 均 success；`v1.3.15` 附件 `IFM-1.3.15.tar.gz` 与 `.sha256` 一致（摘要 `sha256:890c455f68077918445af5655eca71f3f071c8f2be8fdb6921a6efb258687962`）。
+- 生产 `192.168.1.63` 迁移（2026-12-20 09:31）：先做全量备份 `ifm-20261220-093102.tar.gz`（13M），停服搬迁 5 个目录并改名备份包，改写 `/etc/ifm/pm.env` 与 systemd 单元路径，`usermod -d /var/lib/ifm pm`，`daemon-reload` 后启动；1.3.14 在新路径 health UP，随后上传本地构建包（sha256 `5e280a09…`，远程校验一致）用包内 `upgrade.sh` 升级到 `1.3.15`（回滚点 `/var/backups/ifm/20261220093130`）。
+- 生产复核：`/api/health` UP `1.3.15`、`/` 与 `/m/` 200、77 张表；数据基线不变（mnt_item 52 / mnt_work 132 / mnt_report 6 / trn_plan 35 / ctr_contract alive 0 / prj_project alive 10 / doc_file alive 9 / tsk_* 0 / sys_user 5 / sys_role 4 / sys_archive_record 195 / 附件 106 文件 12,722,779 B / 归档任务目录 2 文件）；升级后日志无 ERROR/Exception；`/etc/ifm/pm.env` 属主 `pm:pm` 权限 `600`，`JWT_SECRET` 已显式配置故登录态不受默认密钥字面量变化影响。
