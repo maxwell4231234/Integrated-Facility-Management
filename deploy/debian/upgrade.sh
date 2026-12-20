@@ -11,7 +11,7 @@
 #     1. 检查（安装包完整、版本不同、磁盘够、包内 jar 可读）
 #     2. 备份当前 jar / web / VERSION（服务运行中即可）
 #     3. 停服务 → 快照数据库（此刻才一致）→ 执行 sql/02,07,08,09,10,11,12,13 增量
-#     4. 替换 jar 与 web，同步 sql/ 与 deploy/，保留 pm.env 不动
+#     4. 替换 jar 与 web，同步 sql/ 与 deploy/，保留 pm.env（仅同步 PM_VERSION 与字符编码兜底）
 #     5. 启动并轮询 /api/health；90 秒不通自动回滚（连数据库一起回）
 #
 #   环境变量覆盖（用于无 systemd 环境或演练）：
@@ -84,6 +84,16 @@ migration_failed() {
 step() { echo; echo "== $* =="; }
 run()  { if [ "$DRY" = "yes" ]; then echo "    ${YEL}(dry)${RST} $*"; else "$@"; fi; }
 env_of() { sed -n "s/^$1=//p" "$ETC_DIR/pm.env" 2>/dev/null | head -1; }
+# 补齐 pm.env 缺失的键（只在缺失时追加，不覆盖用户已有配置）
+ensure_env() {
+  local key="$1" val="$2" note="$3"
+  grep -q "^${key}=" "$ETC_DIR/pm.env" 2>/dev/null && return 0
+  if [ "$DRY" = "yes" ]; then
+    echo "    ${YEL}(dry)${RST} $ETC_DIR/pm.env 追加 $key=$val"
+  else
+    printf '\n# %s\n%s=%s\n' "$note" "$key" "$val" >> "$ETC_DIR/pm.env"
+  fi
+}
 
 # ---------------------------------------------------------------------
 # 1. 前置检查
@@ -307,7 +317,12 @@ if [ "$DRY" = "no" ]; then
   chmod -R a+rX "$APP_DIR/web"
   if id -u "$RUN_USER" >/dev/null 2>&1; then chown -R "$RUN_USER" "$APP_DIR" 2>/dev/null || true; fi
 fi
-[ "$DRY" = "yes" ] || ok "jar / web / sql / deploy 已更新（$ETC_DIR/pm.env 未改动）"
+# 字符编码兜底：JVM 的 sun.jnu.encoding 由进程 locale 推导，主机若缺某个 LC_*
+# （如 LC_TIME=en_DK.UTF-8 未生成）会让 setlocale 失败、退化成 ASCII，中文归档目录
+# 直接抛 InvalidPathException；LC_ALL 优先级最高，固定 C.UTF-8（Debian 内置）。
+ensure_env LANG C.UTF-8 "运行进程字符编码（中文归档目录/文件名依赖 UTF-8 locale）"
+ensure_env LC_ALL C.UTF-8 "进程字符编码兜底：优先级最高，压过主机里失效的 LC_TIME 等"
+[ "$DRY" = "yes" ] || ok "jar / web / sql / deploy 已更新（$ETC_DIR/pm.env 仅同步版本号与字符编码兜底）"
 
 # ---------------------------------------------------------------------
 # 5. 启动、自检、必要时回滚

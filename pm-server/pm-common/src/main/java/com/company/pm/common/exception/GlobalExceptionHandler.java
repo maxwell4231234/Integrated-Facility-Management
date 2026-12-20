@@ -2,6 +2,7 @@ package com.company.pm.common.exception;
 
 import com.company.pm.common.api.ErrorCode;
 import com.company.pm.common.api.R;
+import com.company.pm.common.base.RowGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.sql.SQLException;
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
@@ -76,8 +78,44 @@ public class GlobalExceptionHandler {
         return R.fail(ErrorCode.CONFLICT, "数据已存在或正在被修改，请刷新后重试");
     }
 
+    /**
+     * 乐观锁并发冲突：H2 在 {@code UPDATE ... WHERE version=?} 更新 0 行时由 RowGuard 抛 1009；
+     * 但 MariaDB/InnoDB 在同一行被另一事务先改过时，会对后写事务直接抛 1020
+     * （Record has changed since last read in table ...），MyBatis 包装成 UncategorizedSQLException。
+     * 这类冲突（含死锁 1213、序列化失败 40001）属于「刷一下重试」而非服务故障，统一转 1009。
+     */
+    static boolean isConcurrencyConflict(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SQLException se) {
+                int code = se.getErrorCode();
+                if (code == 1020 || code == 1213) {
+                    return true;
+                }
+                if ("40001".equals(se.getSQLState())) {
+                    return true;
+                }
+                String msg = se.getMessage();
+                if (msg != null) {
+                    String low = msg.toLowerCase();
+                    if (low.contains("record has changed since last read") || low.contains("deadlock found")) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     @ExceptionHandler(Exception.class)
     public R<Object> handleOther(Exception e, HttpServletRequest req) {
+        if (isConcurrencyConflict(e)) {
+            Throwable root = e;
+            while (root.getCause() != null && root.getCause() != root) {
+                root = root.getCause();
+            }
+            log.warn("并发写冲突 {} {} -> {}", req.getMethod(), req.getRequestURI(), root.getMessage());
+            return R.fail(ErrorCode.CONFLICT, RowGuard.DEFAULT_MSG);
+        }
         log.error("未捕获异常 {} {}", req.getMethod(), req.getRequestURI(), e);
         return R.fail(ErrorCode.INTERNAL_ERROR, "服务器内部错误：" + e.getMessage());
     }

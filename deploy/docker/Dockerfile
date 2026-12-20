@@ -26,6 +26,7 @@ LABEL org.opencontainers.image.title="IFM" \
 # ---------------------------------------------------------------------
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
     TZ=Asia/Shanghai
 
 RUN set -eux; \

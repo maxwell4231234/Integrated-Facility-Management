@@ -42,6 +42,11 @@ done < "$ENV_FILE"
 : "${SERVER_PORT:=8080}"
 : "${JAVA_OPTS:=-Xms256m -Xmx1536m}"
 
+# 字符编码兜底：中文归档目录/文件名依赖 JVM sun.jnu.encoding=UTF-8；
+# 宿主若缺某个 LC_* 会让 setlocale 失败并退化成 ASCII，LC_ALL 固定 C.UTF-8 最稳。
+: "${LANG:=C.UTF-8}"; export LANG
+: "${LC_ALL:=C.UTF-8}"; export LC_ALL
+
 # LibreOffice 无头转换要写用户配置目录，HOME 必须可写
 if [ -z "${HOME:-}" ] || [ ! -w "${HOME:-/nonexistent}" ]; then
   export HOME="${PM_ARCHIVE_ROOT:-/var/lib/pm-portal}"

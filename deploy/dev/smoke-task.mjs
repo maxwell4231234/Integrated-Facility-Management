@@ -909,7 +909,7 @@ const s7ConcWinName = s7C1.code === 0 ? `${tag}并发A` : `${tag}并发B`
 const s7ConcLose = s7C1.code === 0 ? s7C2 : s7C1
 ok('S7 并发两次 PUT 编辑同一任务：一个成功一个 1009，库内为胜方值',
   s7ConcCodes[0] === 0 && s7ConcCodes[1] === 1009
-  && s7ConcVo.name === s7ConcWinName && /任务已被他人修改/.test(s7ConcLose.message || ''),
+  && s7ConcVo.name === s7ConcWinName && /已被他人修改/.test(s7ConcLose.message || ''),
   `codes=${s7C1.code}/${s7C2.code} name=${s7ConcVo.name} msg=${s7ConcLose.message || ''}`)
 
 const s7ConcNo = `RW-CONC-${TAG}`

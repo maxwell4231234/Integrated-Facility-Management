@@ -831,6 +831,21 @@ sudo /opt/pm-portal/deploy/debian/uninstall.sh
 sudo /opt/pm-portal/deploy/debian/uninstall.sh --purge
 ```
 
+### 11. 归档/附件中文文件名报 `Malformed input or input contains unmappable characters`
+
+日志出现 `任务归档失败 ... Malformed input or input contains unmappable characters: 工程任务管理`，
+或 `/var/lib/pm-portal/archive` 下没有新文件。原因是进程 locale 不完整（如系统缺 `LC_TIME=en_DK.UTF-8`），
+JVM 的 `sun.jnu.encoding` 退化成了 ASCII，中文路径无法构造。检查并修复：
+
+```bash
+grep -E '^(LANG|LC_ALL)=' /etc/pm-portal/pm.env   # 应输出 C.UTF-8 两行
+locale -a | grep -i utf8                           # 至少要有 C.utf8 / en_US.utf8
+sudo systemctl restart pm-server
+```
+
+老版本升级时 `upgrade.sh` 会自动在 `pm.env` 补齐 `LANG=C.UTF-8` 与 `LC_ALL=C.UTF-8`；
+若手工删掉了，补回这两行重启即可（`LC_ALL` 优先级最高，不能只写 `LANG`）。
+
 ---
 
 ## 十二、目录、端口与卸载

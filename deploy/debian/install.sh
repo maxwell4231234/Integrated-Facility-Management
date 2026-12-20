@@ -31,7 +31,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------
 # 0. 常量与默认参数
 # ---------------------------------------------------------------------
-VERSION="1.3.11"
+VERSION="1.3.13"
 RUN_USER="pm"
 RUN_GROUP="pm"
 
@@ -358,6 +358,9 @@ DB_PASSWORD=$DB_PASS"
 SPRING_PROFILE=$PROFILE
 SERVER_PORT=$APP_PORT
 JAVA_OPTS=-Xms256m -Xmx1536m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8
+# 进程字符编码：中文归档目录/附件文件名要求 JVM sun.jnu.encoding=UTF-8，LC_ALL 优先级最高
+LANG=C.UTF-8
+LC_ALL=C.UTF-8
 # 部署版本，/api/health 会回显（upgrade.sh 会自动更新这一行）
 PM_VERSION=$VERSION
 
