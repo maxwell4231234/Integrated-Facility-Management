@@ -3,7 +3,7 @@
 # IFM 综合设施管理 · 备份（可挂 cron 每日执行）
 #
 #   用法：
-#     sudo ./backup.sh                     # 默认备份到 /var/backups/ifm
+#     sudo ./backup.sh                     # 默认备份到 /opt/ifm/backups
 #     sudo ./backup.sh /mnt/nas/pm-bak     # 指定输出目录（建议挂 NAS/异地盘）
 #     sudo ./backup.sh --keep 30           # 保留最近 30 份（默认 14）
 #     sudo ./backup.sh --hot               # 不停服务直接拷（H2 模式下有风险）
@@ -14,19 +14,19 @@
 # =====================================================================
 set -euo pipefail
 
-DEST="/var/backups/ifm"
 KEEP=14
 HOT="no"
 APP_DIR="${PM_APP_DIR:-${APP_DIR:-/opt/ifm}}"
-ETC_DIR="${PM_ETC_DIR:-${ETC_DIR:-/etc/ifm}}"
-DATA_DIR="${PM_DATA_DIR:-${DATA_DIR:-/var/lib/ifm}}"
+ETC_DIR="${PM_ETC_DIR:-${ETC_DIR:-$APP_DIR/conf}}"
+DATA_DIR="${PM_DATA_DIR:-${DATA_DIR:-$APP_DIR/data}}"
+DEST="${PM_BAK_DIR:-${DEST:-$APP_DIR/backups}}"
 SERVICE="${SERVICE:-pm-server}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) KEEP="${2:-14}"; shift 2 ;;
     --hot)  HOT="yes"; shift ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "未知参数：$1"; exit 1 ;;
     *)  DEST="$1"; shift ;;
   esac
@@ -43,6 +43,7 @@ die()  { echo "${RED}[FAIL]${RST} $*" >&2; exit 1; }
 PROFILE="$(grep -E '^SPRING_PROFILE=' "$ETC_DIR/pm.env" | cut -d= -f2- || echo prod-h2)"
 TS="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$DEST"
+chmod 750 "$DEST" 2>/dev/null || true
 OUT="$DEST/ifm-$TS.tar.gz"
 
 WORK="$(mktemp -d)"

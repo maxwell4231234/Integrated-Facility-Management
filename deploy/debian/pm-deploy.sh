@@ -144,12 +144,14 @@ confirm_phrase() {
 # ---------------------------------------------------------------------
 # 状态解析
 # ---------------------------------------------------------------------
-ENV_FILE="${PM_ETC_DIR:-${PREFIX:-}/etc/ifm}/pm.env"
+APP_DIR="${PM_APP_DIR:-${PREFIX:-}/opt/ifm}"
+ETC_DIR="${PM_ETC_DIR:-$APP_DIR/conf}"
+DATA_DIR="${PM_DATA_DIR:-$APP_DIR/data}"
+LOG_DIR="${PM_LOG_DIR:-$APP_DIR/logs}"
+BAK_DIR="${PM_BAK_DIR:-$APP_DIR/backups}"
+ENV_FILE="$ETC_DIR/pm.env"
 INSTALLED="no"
-APP_DIR="/opt/ifm"
-DATA_DIR="/var/lib/ifm"
-LOG_DIR="/var/log/ifm"
-ETC_DIR="/etc/ifm"
+LEGACY_LAYOUT="no"
 SERVER_PORT="8080"
 PROFILE=""
 DB_KIND=""
@@ -160,33 +162,50 @@ env_of() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | head -1; }
 
 resolve_paths() {
   [ -f "$BUNDLE_DIR/VERSION" ] && BUNDLE_VERSION="$(tr -d ' \r\n' < "$BUNDLE_DIR/VERSION")"
+  local pfx="${PREFIX:-}"
+  APP_DIR="${PM_APP_DIR:-$pfx/opt/ifm}"
+  ETC_DIR="${PM_ETC_DIR:-$APP_DIR/conf}"
+  DATA_DIR="${PM_DATA_DIR:-$APP_DIR/data}"
+  LOG_DIR="${PM_LOG_DIR:-$APP_DIR/logs}"
+  ENV_FILE="$ETC_DIR/pm.env"
+  INSTALLED="no"
+  LEGACY_LAYOUT="no"
+  SERVER_PORT="${PORT_OPT:-8080}"
+  PROFILE="${PROFILE_OPT:-}"
+  APP_VERSION=""
+
+  # 兼容 1.3.16 及以前的旧布局（/etc/ifm 等），未跑 migrate-home.sh 时仍可查看状态
+  if [ -z "$pfx" ] && [ -z "${PM_ETC_DIR:-}" ] && [ ! -f "$ENV_FILE" ] && [ -f /etc/ifm/pm.env ]; then
+    LEGACY_LAYOUT="yes"
+    ETC_DIR="/etc/ifm"
+    ENV_FILE="/etc/ifm/pm.env"
+    APP_DIR="${PM_APP_DIR:-/opt/ifm}"
+    DATA_DIR="${PM_DATA_DIR:-/var/lib/ifm}"
+    LOG_DIR="${PM_LOG_DIR:-/var/log/ifm}"
+  fi
+
   if [ -f "$ENV_FILE" ]; then
     INSTALLED="yes"
-    ETC_DIR="$(dirname "$ENV_FILE")"
-    local web arc att log
-    web="$(env_of PM_WEB_ROOT)"; arc="$(env_of PM_ARCHIVE_ROOT)"
-    att="$(env_of PM_ATTACHMENT_ROOT)"; log="$(env_of PM_LOG_FILE)"
-    APP_DIR="${PM_APP_DIR:-$(dirname "${web:-/opt/ifm/web}")}"
-    DATA_DIR="${PM_DATA_DIR:-$(dirname "${arc:-/var/lib/ifm/archive}")}"
-    LOG_DIR="${PM_LOG_DIR:-$(dirname "${log:-/var/log/ifm/pm-server.log}")}"
+    local web arc logf
+    web="$(env_of PM_WEB_ROOT)"; arc="$(env_of PM_ARCHIVE_ROOT)"; logf="$(env_of PM_LOG_FILE)"
+    [ -z "${PM_APP_DIR:-}" ] && APP_DIR="$(dirname "${web:-$APP_DIR/web}")"
+    [ -z "${PM_DATA_DIR:-}" ] && DATA_DIR="$(dirname "${arc:-$DATA_DIR/archive}")"
+    [ -z "${PM_LOG_DIR:-}" ] && LOG_DIR="$(dirname "${logf:-$LOG_DIR/pm-server.log}")"
     SERVER_PORT="${PORT_OPT:-$(env_of SERVER_PORT)}"
     SERVER_PORT="${SERVER_PORT:-8080}"
     PROFILE="$(env_of SPRING_PROFILE)"
     APP_VERSION="$(env_of PM_VERSION)"
-  else
-    INSTALLED="no"
-    local pfx="${PREFIX:-}"
-    APP_DIR="${PM_APP_DIR:-${APP_OPT:-$pfx/opt/ifm}}"
-    DATA_DIR="${PM_DATA_DIR:-${DATA_OPT:-$pfx/var/lib/ifm}}"
-    LOG_DIR="${PM_LOG_DIR:-$pfx/var/log/ifm}"
-    ETC_DIR="$(dirname "$ENV_FILE")"
-    SERVER_PORT="${PORT_OPT:-8080}"
-    PROFILE="${PROFILE_OPT:-}"
-    APP_VERSION=""
   fi
   [ -n "$PORT_OPT" ] && SERVER_PORT="$PORT_OPT"
   [ -n "$DATA_OPT" ] && DATA_DIR="$DATA_OPT"
   [ -n "$APP_OPT" ] && APP_DIR="$APP_OPT"
+  if [ "$LEGACY_LAYOUT" = "yes" ]; then
+    BAK_DIR="${PM_BAK_DIR:-/var/backups/ifm}"
+  elif [ -n "${PM_BAK_DIR:-}" ]; then
+    BAK_DIR="$PM_BAK_DIR"
+  else
+    BAK_DIR="$APP_DIR/backups"
+  fi
 
   case "$PROFILE" in
     prod-h2|dev*) DB_KIND="h2" ;;
@@ -246,6 +265,7 @@ cmd_status() {
   echo " 程序目录 $APP_DIR"
   echo " 数据目录 $DATA_DIR"
   echo " 日志目录 $LOG_DIR"
+  echo " 备份目录 $BAK_DIR"
   echo " 配置文件 $ENV_FILE"
   if [ "$INSTALLED" = "yes" ]; then
     local h
@@ -377,6 +397,18 @@ cmd_doctor() {
       _dfail "目录不存在：$d"
     fi
   done
+  if [ "$LEGACY_LAYOUT" = "yes" ]; then
+    _dwarn "仍是旧目录布局（/etc/ifm、/var/lib/ifm、/var/log/ifm、/var/backups/ifm），请执行 migrate-home.sh 迁到 $APP_DIR/{conf,data,logs,backups}"
+  else
+    if [ -d "$ETC_DIR" ]; then
+      local eown; eown="$(stat -c '%U:%G' "$ETC_DIR" 2>/dev/null)"
+      if [ "$eown" = "root:pm" ]; then _dok "配置目录 $ETC_DIR（$eown）"; else _dwarn "配置目录 $ETC_DIR 属主是 $eown，应为 root:pm"; fi
+    fi
+    if [ -d "$BAK_DIR" ]; then
+      local bown; bown="$(stat -c '%U:%G' "$BAK_DIR" 2>/dev/null)"
+      if [ "$bown" = "root:root" ]; then _dok "备份目录 $BAK_DIR（$bown）"; else _dwarn "备份目录 $BAK_DIR 属主是 $bown，应为 root:root"; fi
+    fi
+  fi
 
   step "5. 服务与端口"
   if [ "$INSTALLED" = "yes" ]; then
@@ -676,7 +708,7 @@ cmd_backup() {
 
   if [ "$CRON_OPT" = "yes" ]; then
     need_root backup
-    local dest="${ARG1:-/var/backups/ifm}"
+    local dest="${ARG1:-$BAK_DIR}"
     mkdir -p "$dest"
     cat > /etc/cron.d/ifm-backup <<EOF
 # IFM 每日备份（由 pm-deploy 生成于 $(date '+%Y-%m-%d %H:%M')）
@@ -702,10 +734,10 @@ EOF
   fi
 
   need_root backup
-  local dest="${ARG1:-/var/backups/ifm}"
+  local dest="${ARG1:-$BAK_DIR}"
   say "  备份内容：数据库 + archive + attachments + pm.env"
   say "  输出目录：$dest"
-  PM_APP_DIR="$APP_DIR" PM_ETC_DIR="$ETC_DIR" PM_DATA_DIR="$DATA_DIR" \
+  PM_APP_DIR="$APP_DIR" PM_ETC_DIR="$ETC_DIR" PM_DATA_DIR="$DATA_DIR" PM_BAK_DIR="$BAK_DIR" \
     bash "$bkp" "$dest"
 }
 
@@ -718,7 +750,7 @@ cmd_restore() {
   [ "$INSTALLED" = "yes" ] || die "本机未安装，没有可恢复的对象"
   local bkpdir="${ARG1:-}"
   if [ -z "$bkpdir" ]; then
-    bkpdir="$(ls -1t /var/backups/ifm/ifm-*.tar.gz 2>/dev/null | head -1)"
+    bkpdir="$(ls -1t "$BAK_DIR"/ifm-*.tar.gz 2>/dev/null | head -1)"
     if [ -z "$bkpdir" ]; then
       warn "默认目录没有备份文件"
       if ! is_tty; then die "用法：$0 restore <备份文件.tar.gz>"; fi
@@ -731,7 +763,7 @@ cmd_restore() {
         echo "  $i) $(basename "$f")  $(du -h "$f" | cut -f1)  $(stat -c '%y' "$f" | cut -d. -f1)"
         list+=("$f"); i=$((i + 1))
         [ $i -gt 8 ] && break
-      done < <(ls -1t /var/backups/ifm/ifm-*.tar.gz 2>/dev/null)
+      done < <(ls -1t "$BAK_DIR"/ifm-*.tar.gz 2>/dev/null)
       if is_tty; then
         local c; c="$(ask "选择序号（或直接填完整路径）" "1")"
         case "$c" in
@@ -746,11 +778,11 @@ cmd_restore() {
   step "恢复确认"
   say "  备份文件：$bkpdir（$(du -h "$bkpdir" | cut -f1)）"
   say "  将覆盖：数据库 + archive + attachments"
-  say "  当前数据会先快照到 /var/backups/ifm/pre-restore-<时间>/"
+  say "  当前数据会先快照到 $BAK_DIR/pre-restore-<时间>/"
   confirm_phrase "RESTORE" "恢复是不可逆操作，当前数据会被备份内容替换。" || return 0
 
   local ts; ts="$(date +%Y%m%d-%H%M%S)"
-  local safe="/var/backups/ifm/pre-restore-$ts"
+  local safe="$BAK_DIR/pre-restore-$ts"
   mkdir -p "$safe"
   step "1/5 快照当前数据"
   systemctl stop "$SERVICE" || die "停服务失败"
@@ -820,7 +852,7 @@ cmd_rollback() {
   local snap="$ARG1"
   if [ -z "$snap" ]; then
     step "可用快照（最新在前）"
-    ls -1t /var/backups/ifm/20* 2>/dev/null | head -10 | nl -ba -w3 -s') '
+    ls -1t "$BAK_DIR"/20* 2>/dev/null | head -10 | nl -ba -w3 -s') '
     is_tty || die "用法：$0 rollback <快照目录>"
     snap="$(ask "快照目录" "")"
   fi
@@ -970,7 +1002,7 @@ EOF
 cmd_diag() {
   resolve_paths
   local ts; ts="$(date +%Y%m%d-%H%M%S)"
-  local outdir="${ARG1:-/var/backups/ifm}"
+  local outdir="${ARG1:-$BAK_DIR}"
   mkdir -p "$outdir" 2>/dev/null || outdir="/tmp"
   local work; work="$(mktemp -d)"
   local out="$outdir/pm-diag-$ts.tar.gz"
@@ -1098,8 +1130,9 @@ cmd_uninstall() {
   local un="$BUNDLE_DIR/deploy/debian/uninstall.sh"
   [ -f "$un" ] || un="$APP_DIR/deploy/debian/uninstall.sh"
   [ -f "$un" ] || die "找不到 uninstall.sh"
+  # 默认安全卸载（保留 conf/data/logs/backups）；要彻底删除请直接执行 uninstall.sh --purge
   local args=()
-  [ "$ASSUME_YES" = "yes" ] && args+=(--purge)
+  [ "$ASSUME_YES" = "yes" ] && args+=(--yes)
   bash "$un" "${args[@]}"
 }
 

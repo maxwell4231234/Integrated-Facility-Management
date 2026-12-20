@@ -3,21 +3,22 @@
 # IFM 综合设施管理 · 回滚到指定备份
 #
 #   用法：
-#     ls -lt /var/backups/ifm/                     # 看有哪些备份
-#     sudo ./rollback.sh /var/backups/ifm/20261130120000
+#     ls -lt /opt/ifm/backups/                     # 看有哪些备份
+#     sudo ./rollback.sh /opt/ifm/backups/20261130120000
 #     sudo ./rollback.sh <备份目录> --no-db              # 只回程序，不动数据库
 #
 #   回滚前会把「当前」再存一份到 <备份根>/pre-rollback-<时间>，
 #   万一是回滚错了还能再回来。
 #
-#   环境变量覆盖：APP_DIR ETC_DIR DATA_DIR RUN_USER SERVICE SYSTEMD=auto|no
+#   环境变量覆盖：APP_DIR ETC_DIR DATA_DIR RUN_USER RUN_GROUP SERVICE SYSTEMD=auto|no
 # =====================================================================
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/ifm}"
-ETC_DIR="${ETC_DIR:-/etc/ifm}"
-DATA_DIR="${DATA_DIR:-/var/lib/ifm}"
+ETC_DIR="${ETC_DIR:-$APP_DIR/conf}"
+DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
 RUN_USER="${RUN_USER:-pm}"
+RUN_GROUP="${RUN_GROUP:-pm}"
 SERVICE="${SERVICE:-pm-server}"
 SYSTEMD="${SYSTEMD:-auto}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-90}"
@@ -80,7 +81,7 @@ if [ "$WITH_DB" = "yes" ]; then
       mv "$DATA_DIR/db" "$DATA_DIR/db.rolled-back-$TS" 2>/dev/null || true
     fi
     cp -R "$BAK/db" "$DATA_DIR/db"
-    id -u "$RUN_USER" >/dev/null 2>&1 && chown -R "$RUN_USER" "$DATA_DIR/db" || true
+    id -u "$RUN_USER" >/dev/null 2>&1 && chown -R "$RUN_USER:$RUN_GROUP" "$DATA_DIR/db" || true
     ok "H2 数据库已回退（回滚前的库留在 $DATA_DIR/db.rolled-back-$TS）"
   elif [ -f "$BAK/db.sql.gz" ]; then
     gunzip -c "$BAK/db.sql.gz" > "/tmp/pm-rollback-$TS.sql"
@@ -111,7 +112,11 @@ if [ -n "$RB_VER" ] && grep -q '^PM_VERSION=' "$ETC_DIR/pm.env" 2>/dev/null; the
   sed -i "s/^PM_VERSION=.*/PM_VERSION=$RB_VER/" "$ETC_DIR/pm.env"
 fi
 [ -f "$BAK/pm.env" ] && warn "备份里带了 pm.env，但不会自动覆盖 $ETC_DIR/pm.env（避免丢失后来改过的端口与密钥）"
-id -u "$RUN_USER" >/dev/null 2>&1 && chown -R "$RUN_USER" "$APP_DIR" 2>/dev/null || true
+# 只修程序文件属主，不碰 conf/data/logs/backups
+if id -u "$RUN_USER" >/dev/null 2>&1; then
+  chown "$RUN_USER:$RUN_GROUP" "$APP_DIR/pm-server.jar" "$APP_DIR/VERSION" 2>/dev/null || true
+  [ -d "$APP_DIR/web" ] && chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR/web" 2>/dev/null || true
+fi
 ok "程序已回退到 $(cat "$APP_DIR/VERSION" 2>/dev/null || echo unknown)"
 
 # ---------------------------------------------------------------------

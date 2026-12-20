@@ -15,16 +15,17 @@
 #     5. 启动并轮询 /api/health；90 秒不通自动回滚（连数据库一起回）
 #
 #   环境变量覆盖（用于无 systemd 环境或演练）：
-#     APP_DIR ETC_DIR DATA_DIR BAK_ROOT RUN_USER SERVICE SYSTEMD=auto|no
+#     APP_DIR ETC_DIR DATA_DIR LOG_DIR BAK_ROOT RUN_USER RUN_GROUP SERVICE SYSTEMD=auto|no
 # =====================================================================
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/ifm}"
-ETC_DIR="${ETC_DIR:-/etc/ifm}"
-DATA_DIR="${DATA_DIR:-/var/lib/ifm}"
-LOG_DIR="${LOG_DIR:-/var/log/ifm}"
-BAK_ROOT="${BAK_ROOT:-/var/backups/ifm}"
+ETC_DIR="${ETC_DIR:-$APP_DIR/conf}"
+DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
+LOG_DIR="${LOG_DIR:-$APP_DIR/logs}"
+BAK_ROOT="${BAK_ROOT:-$APP_DIR/backups}"
 RUN_USER="${RUN_USER:-pm}"
+RUN_GROUP="${RUN_GROUP:-pm}"
 SERVICE="${SERVICE:-pm-server}"
 SYSTEMD="${SYSTEMD:-auto}"        # auto = 有 systemd 就用，no = 不碰服务（容器/演练）
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-90}"
@@ -37,7 +38,7 @@ for a in "$@"; do
   case "$a" in
     --no-backup) DO_BACKUP="no" ;;
     --dry-run)   DRY="yes" ;;
-    -h|--help)   sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)   sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)          echo "未知参数：$a" >&2; exit 1 ;;
     *)           SRC="$a" ;;
   esac
@@ -99,6 +100,16 @@ ensure_env() {
 # 1. 前置检查
 # ---------------------------------------------------------------------
 step "1/5 检查"
+
+# 目录布局检查：1.3.17 起 conf/data/logs/backups 统一收到 $APP_DIR 下。
+# 旧布局（/etc/ifm 等）直接升级会改错配置/备份错位置，必须先用 migrate-home.sh 收拢。
+if [ -z "${PM_SKIP_LAYOUT_CHECK:-}" ] && [ -f /etc/ifm/pm.env ] && [ ! -f "$ETC_DIR/pm.env" ] && [ "$ETC_DIR" = "$APP_DIR/conf" ]; then
+  die "检测到旧目录布局（/etc/ifm/pm.env 存在、$APP_DIR/conf/pm.env 不存在）
+       1.3.17 起配置/数据/日志/备份统一到 $APP_DIR/{conf,data,logs,backups}
+       请先迁移（会先停服并全量备份，失败自动回退）：
+         sudo $APP_DIR/deploy/debian/migrate-home.sh
+       迁移完成后再重新执行本升级脚本"
+fi
 
 [ -n "$SRC" ] || die "用法：sudo ./upgrade.sh <新版安装包目录>"
 [ -f "$SRC/pm-server.jar" ] || die "$SRC 下没有 pm-server.jar"
@@ -272,7 +283,7 @@ if [ ${#PERM_MIGRATIONS[@]} -gt 0 ]; then
     warn "H2 形态无法直接执行 ${#PERM_MIGRATIONS[@]} 个 sql/06-*.sql（缺 H2 命令行）"
     warn "若本机是老库升级，请先停服后用 H2 Shell 执行一次，否则日常操作档仍带删除权："
     warn "  java -cp \$HOME/.m2/repository/com/h2database/h2/*/h2-*.jar org.h2.tools.RunScript \\"
-    warn "    -url 'jdbc:h2:file:/var/lib/ifm/db/pmdb;MODE=MySQL' -user sa -password '' \\"
+    warn "    -url 'jdbc:h2:file:$DATA_DIR/db/pmdb;MODE=MySQL' -user sa -password '' \\"
     warn "    -script $APP_DIR/sql/06-permission-3tier.sql"
   else
     for f in "${PERM_MIGRATIONS[@]}"; do
@@ -315,7 +326,12 @@ if [ "$DRY" = "no" ]; then
   fi
   chmod +x "$APP_DIR"/deploy/debian/*.sh 2>/dev/null || true
   chmod -R a+rX "$APP_DIR/web"
-  if id -u "$RUN_USER" >/dev/null 2>&1; then chown -R "$RUN_USER" "$APP_DIR" 2>/dev/null || true; fi
+  # 只修程序文件属主；conf/data/logs/backups 的权限由 install.sh / migrate-home.sh 负责
+  if id -u "$RUN_USER" >/dev/null 2>&1; then
+    chown "$RUN_USER:$RUN_GROUP" "$APP_DIR/pm-server.jar" "$APP_DIR/VERSION" 2>/dev/null || true
+    [ -f "$APP_DIR/README-安装说明.md" ] && chown "$RUN_USER:$RUN_GROUP" "$APP_DIR/README-安装说明.md" 2>/dev/null || true
+    chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR/web" "$APP_DIR/sql" "$APP_DIR/deploy" 2>/dev/null || true
+  fi
 fi
 # 字符编码兜底：JVM 的 sun.jnu.encoding 由进程 locale 推导，主机若缺某个 LC_*
 # （如 LC_TIME=en_DK.UTF-8 未生成）会让 setlocale 失败、退化成 ASCII，中文归档目录
@@ -342,13 +358,16 @@ rollback() {
   rm -rf "$APP_DIR/web"; cp -R "$BAK_DIR/web" "$APP_DIR/web"
   echo "$OLD_VER" > "$APP_DIR/VERSION"
   chmod -R a+rX "$APP_DIR/web"
-  id -u "$RUN_USER" >/dev/null 2>&1 && chown -R "$RUN_USER" "$APP_DIR" 2>/dev/null || true
+  if id -u "$RUN_USER" >/dev/null 2>&1; then
+    chown "$RUN_USER:$RUN_GROUP" "$APP_DIR/pm-server.jar" "$APP_DIR/VERSION" 2>/dev/null || true
+    chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR/web" 2>/dev/null || true
+  fi
   # 数据库一起回退：新版可能已经改过表结构，只回程序会对不上
   if [ -d "$BAK_DIR/db" ]; then
     rm -rf "$DATA_DIR/db.failed-$TS"
     mv "$DATA_DIR/db" "$DATA_DIR/db.failed-$TS" 2>/dev/null || true
     cp -R "$BAK_DIR/db" "$DATA_DIR/db"
-    chown -R "$RUN_USER" "$DATA_DIR/db" 2>/dev/null || true
+    chown -R "$RUN_USER:$RUN_GROUP" "$DATA_DIR/db" 2>/dev/null || true
     ok "数据库已回退（失败版本的数据留在 $DATA_DIR/db.failed-$TS）"
   elif [ -f "$BAK_DIR/db.sql.gz" ]; then
     gunzip -c "$BAK_DIR/db.sql.gz" > /tmp/pm-rollback.sql

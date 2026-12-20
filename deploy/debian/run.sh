@@ -3,7 +3,7 @@
 # IFM 综合设施管理 · 前台运行（systemd 不可用时用这个）
 #
 #   用法：
-#     sudo ./run.sh                 # 读 /etc/ifm/pm.env，前台跑
+#     sudo ./run.sh                 # 读 /opt/ifm/conf/pm.env，前台跑
 #     sudo ./run.sh --check         # 只检查配置与依赖，不启动
 #
 #   用途：
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/ifm}"
-ENV_FILE="${PM_ENV_FILE:-/etc/ifm/pm.env}"
+ENV_FILE="${PM_ENV_FILE:-$APP_DIR/conf/pm.env}"
 JAR="$APP_DIR/pm-server.jar"
 CHECK_ONLY="no"
 [ "${1:-}" = "--check" ] && CHECK_ONLY="yes"
@@ -49,7 +49,7 @@ done < "$ENV_FILE"
 
 # LibreOffice 无头转换要写用户配置目录，HOME 必须可写
 if [ -z "${HOME:-}" ] || [ ! -w "${HOME:-/nonexistent}" ]; then
-  export HOME="${PM_ARCHIVE_ROOT:-/var/lib/ifm}"
+  export HOME="${PM_ARCHIVE_ROOT:-$APP_DIR/data}"
   warn "HOME 不可写，改用 $HOME"
 fi
 
@@ -62,7 +62,7 @@ echo "数据目录 : ${PM_DB_DIR:-<profile 默认>}"
 echo "日志文件 : ${PM_LOG_FILE:-<控制台>}"
 echo "HOME     : $HOME"
 
-if [ -d /var/lib/ifm ] && [ ! -w "${PM_DB_DIR:-/var/lib/ifm}" ]; then
+if [ -d "$APP_DIR/data" ] && [ ! -w "${PM_DB_DIR:-$APP_DIR/data}" ]; then
   warn "当前用户对数据目录没有写权限，正式运行请用 pm 用户：sudo -u pm ./run.sh"
 fi
 

@@ -18,12 +18,19 @@
 #     -h|--help               帮助
 #
 #   环境变量（可选）：
-#     PM_APP_DIR / PM_ETC_DIR / PM_LOG_DIR / PM_DATA_DIR   覆盖四个默认目录
+#     PM_APP_DIR / PM_ETC_DIR / PM_LOG_DIR / PM_DATA_DIR / PM_BAK_DIR  覆盖默认目录
 #     PREFIX=/tmp/xxx                                     整棵目录前缀，用于演练
 #     JAVA_BIN=/opt/jdk-21/bin/java                       离线 JDK 时指定
 #
+#   目录布局（1.3.17 起统一收到 $APP_DIR 下，默认 /opt/ifm）：
+#     /opt/ifm/{pm-server.jar,web,sql,deploy,VERSION,README-安装说明.md}  程序（pm:pm）
+#     /opt/ifm/conf/pm.env     配置（目录 root:pm 750，文件 pm:pm 600）
+#     /opt/ifm/data/           数据（db/archive/backup/attachments/cache，pm:pm）
+#     /opt/ifm/logs/           日志（pm:pm）
+#     /opt/ifm/backups/        部署备份（root:root 750）
+#
 #   设计要点：
-#     * 幂等：重复执行不会覆盖已有 /etc/ifm/pm.env，不会重建已存在的库
+#     * 幂等：重复执行不会覆盖已有 /opt/ifm/conf/pm.env，不会重建已存在的库
 #     * 所有路径支持 PREFIX 环境变量前缀，便于在无 root 的机器上演练
 # =====================================================================
 set -euo pipefail
@@ -31,7 +38,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------
 # 0. 常量与默认参数
 # ---------------------------------------------------------------------
-VERSION="1.3.16"
+VERSION="1.3.17"
 RUN_USER="pm"
 RUN_GROUP="pm"
 
@@ -47,11 +54,13 @@ DEPS_ONLY="no"
 
 PREFIX="${PREFIX:-}"
 
-# 四个目录允许单独覆盖（pm-deploy.sh 的「路径设置」用它把数据挪到独立数据盘）
+# 统一目录布局：conf/data/logs/backups 默认都在 APP_DIR 下，也可单独覆盖
+# （pm-deploy.sh 的「路径设置」用 PM_DATA_DIR 把数据挪到独立数据盘）
 APP_DIR="${PM_APP_DIR:-$PREFIX/opt/ifm}"
-ETC_DIR="${PM_ETC_DIR:-$PREFIX/etc/ifm}"
-LOG_DIR="${PM_LOG_DIR:-$PREFIX/var/log/ifm}"
-DATA_DIR="${PM_DATA_DIR:-$PREFIX/var/lib/ifm}"
+ETC_DIR="${PM_ETC_DIR:-$APP_DIR/conf}"
+DATA_DIR="${PM_DATA_DIR:-$APP_DIR/data}"
+LOG_DIR="${PM_LOG_DIR:-$APP_DIR/logs}"
+BAK_DIR="${PM_BAK_DIR:-$APP_DIR/backups}"
 UNIT_DIR="$PREFIX/etc/systemd/system"
 NGINX_AVAIL="$PREFIX/etc/nginx/sites-available"
 NGINX_ENABLED="$PREFIX/etc/nginx/sites-enabled"
@@ -73,7 +82,7 @@ run()  {
 # ---------------------------------------------------------------------
 # 1. 参数解析
 # ---------------------------------------------------------------------
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -258,6 +267,8 @@ else
   if [ -n "$PREFIX" ]; then
     warn "PREFIX 模式下跳过建用户（正式环境会创建系统用户 $RUN_USER）"
   else
+    # 父目录先建好，否则 useradd --create-home 在 /opt/ifm 不存在时会失败
+    run mkdir -p "$(dirname "$DATA_DIR")"
     # 系统用户 + 家目录（LibreOffice 要写 ~/.config，必须有可写 HOME）
     run useradd --system --create-home --home-dir "$DATA_DIR" \
                 --shell /usr/sbin/nologin --comment "IFM 综合设施管理" "$RUN_USER"
@@ -265,19 +276,27 @@ else
   fi
 fi
 
-for d in "$APP_DIR" "$ETC_DIR" "$LOG_DIR" \
+for d in "$APP_DIR" "$ETC_DIR" "$LOG_DIR" "$BAK_DIR" \
          "$DATA_DIR" "$DATA_DIR/db" "$DATA_DIR/archive" "$DATA_DIR/backup" \
          "$DATA_DIR/attachments" "$DATA_DIR/cache"; do
   run mkdir -p "$d"
 done
 if [ -z "$PREFIX" ]; then
-  run chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR" "$LOG_DIR" "$DATA_DIR"
-  run chmod 750 "$APP_DIR" "$ETC_DIR" "$LOG_DIR" "$DATA_DIR"
+  # 权限按目录职责分开，禁止对 $APP_DIR 整体递归 chown/chmod
+  # （conf/ 归 root 防运行用户自改配置，backups/ 归 root 防误删备份）
+  run chown "$RUN_USER:$RUN_GROUP" "$APP_DIR"
+  run chmod 750 "$APP_DIR"
+  run chown -R "$RUN_USER:$RUN_GROUP" "$DATA_DIR" "$LOG_DIR"
+  run chmod 750 "$DATA_DIR" "$LOG_DIR"
   run chmod 750 "$DATA_DIR"/*
+  run chown root:"$RUN_GROUP" "$ETC_DIR"
+  run chmod 750 "$ETC_DIR"
+  run chown root:root "$BAK_DIR"
+  run chmod 750 "$BAK_DIR"
 else
   warn "PREFIX 模式下跳过 chown/chmod"
 fi
-ok "目录就绪：$APP_DIR  $ETC_DIR  $LOG_DIR  $DATA_DIR"
+ok "目录就绪：$APP_DIR（conf/data/logs/backups 均在程序目录下）"
 
 # ---------------------------------------------------------------------
 # 6. 部署程序文件
@@ -311,7 +330,11 @@ if [ "$DRY_RUN" = "no" ]; then
   chmod +x "$APP_DIR"/deploy/debian/*.sh 2>/dev/null || true
   [ -f "$BUNDLE_DIR/README-安装说明.md" ] && cp -R "$BUNDLE_DIR/README-安装说明.md" "$APP_DIR/"
   echo "$VERSION" > "$APP_DIR/VERSION"
-  chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR" 2>/dev/null || true
+  # 只把程序文件交给运行用户，conf/data/logs/backups 的属主保持上面设好的
+  chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR/web" "$APP_DIR/sql" "$APP_DIR/deploy" 2>/dev/null || true
+  for f in "$APP_DIR/pm-server.jar" "$APP_DIR/VERSION" "$APP_DIR/README-安装说明.md"; do
+    [ -e "$f" ] && chown "$RUN_USER:$RUN_GROUP" "$f" 2>/dev/null || true
+  done
 fi
 ok "附随文件：$APP_DIR/{sql,deploy/debian,README-安装说明.md,VERSION}"
 
@@ -497,7 +520,17 @@ else
     echo "    ${YEL}(dry)${RST} 安装 $UNIT_SRC → $UNIT_DIR/pm-server.service"
   else
     mkdir -p "$UNIT_DIR"
-    sed "s#^ExecStart=/usr/bin/java#ExecStart=$JAVA_BIN#" "$UNIT_SRC" \
+    # 单元模板按默认 /opt/ifm 布局写；这里按实际目录改写，支持自定义路径与 PREFIX 演练
+    # 先换成占位符再回填，避免 PREFIX 路径本身含 /opt/ifm 时被二次替换
+    sed -e "s#^ExecStart=/usr/bin/java#ExecStart=$JAVA_BIN#" \
+        -e "s#/opt/ifm/conf#@ETC@#g" \
+        -e "s#/opt/ifm/data#@DATA@#g" \
+        -e "s#/opt/ifm/logs#@LOGS@#g" \
+        -e "s#/opt/ifm#@APP@#g" \
+        -e "s#@ETC@#${ETC_DIR}#g" \
+        -e "s#@DATA@#${DATA_DIR}#g" \
+        -e "s#@LOGS@#${LOG_DIR}#g" \
+        -e "s#@APP@#${APP_DIR}#g" "$UNIT_SRC" \
       > "$UNIT_DIR/pm-server.service"
     chmod 644 "$UNIT_DIR/pm-server.service"
     # PREFIX 演练时依样画葫芦，但不真的碰系统
@@ -598,10 +631,11 @@ cat <<EOF
   默认账号    : admin（初始口令见《README-安装说明》第七章「首次使用配置」）
   管理密码    : 高危操作二次校验用，同上文档说明
 
-  程序目录    : $APP_DIR
+  程序目录    : $APP_DIR   （jar / web / sql / deploy）
   配置        : $ENV_FILE
   数据目录    : $DATA_DIR   （db / archive / backup / attachments / cache）
-  日志        : $LOG_DIR/pm-server.log
+  日志        : $LOG_DIR   （pm-server.log / stdout.log / stderr.log）
+  备份目录    : $BAK_DIR   （部署备份与升级快照）
 
   数据库      : $DB_MODE$([ "$DB_MODE" = "h2" ] && echo "（文件库，无需维护）")
   服务管理    : sudo systemctl {status|restart|stop} pm-server

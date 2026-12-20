@@ -200,7 +200,7 @@ sudo ./deploy/debian/install.sh --db mariadb --with-nginx --server-name pm.examp
 
 - **形态**：本机测试用 `dev`（H2 前台运行），部署发布包用 `prod`（**MariaDB + systemd**，默认）；另有 `prod-h2`（内置 H2 + systemd，单机小规模）。
 - **单进程部署**：`pm-server.jar` 同时提供接口与前端页面，不需要 nginx，也不需要单独放 dist。
-- **目录约定**：程序 `/opt/ifm`，配置 `/etc/ifm/pm.env`，数据 `/var/lib/ifm/{db,archive,backup,attachments,cache}`，日志 `/var/log/ifm`。`pm-deploy paths` 可把数据目录整体挪到独立数据盘。
+- **目录约定**（1.3.17 起统一收在 `/opt/ifm` 下）：程序 `/opt/ifm`，配置 `/opt/ifm/conf/pm.env`，数据 `/opt/ifm/data/{db,archive,backup,attachments,cache}`，日志 `/opt/ifm/logs`，部署备份 `/opt/ifm/backups`。权限：程序/数据/日志归 `pm:pm`，`conf/` 归 `root:pm 750`，`backups/` 归 `root:root 750`。`pm-deploy paths` 可把数据目录整体挪到独立数据盘。旧布局（1.3.16 及以前）用新包内 `migrate-home.sh` 迁移。
 - **运维脚本**：`pm-deploy.sh`（引导程序，编排下面这些）+ `install.sh` / `upgrade.sh`（失败自动回滚）/ `rollback.sh` / `backup.sh` / `uninstall.sh` / `run.sh`（无 systemd 时前台运行）。两者可混用。
 
 ## 四之三、容器部署（可选）

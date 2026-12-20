@@ -9,8 +9,8 @@
 
 spring:
   datasource:
-    # 数据文件放在 /var/lib/ifm/db，和归档/附件同一个数据盘，便于整体备份
-    url: jdbc:h2:file:${PM_DB_DIR:/var/lib/ifm/db}/pmdb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;NON_KEYWORDS=YEAR,MONTH,DAY,HOUR,MINUTE,SECOND
+    # 数据文件放在 /opt/ifm/data/db，和归档/附件同一个数据盘，便于整体备份
+    url: jdbc:h2:file:${PM_DB_DIR:/opt/ifm/data/db}/pmdb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;NON_KEYWORDS=YEAR,MONTH,DAY,HOUR,MINUTE,SECOND
     driver-class-name: org.h2.Driver
     username: ${DB_USER:sa}
     password: ${DB_PASSWORD:}
@@ -32,10 +32,10 @@ app:
   version: ${PM_VERSION:1.0.0}
   # 前端产物目录；install.sh 把 dist 拷到 ${APP_DIR}/web
   web-root: ${PM_WEB_ROOT:/opt/ifm/web}
-  archive-root: ${PM_ARCHIVE_ROOT:/var/lib/ifm/archive}
-  backup-root: ${PM_BACKUP_ROOT:/var/lib/ifm/backup}
-  attachment-root: ${PM_ATTACHMENT_ROOT:/var/lib/ifm/attachments}
-  preview-cache: ${PM_PREVIEW_CACHE:/var/lib/ifm/cache}
+  archive-root: ${PM_ARCHIVE_ROOT:/opt/ifm/data/archive}
+  backup-root: ${PM_BACKUP_ROOT:/opt/ifm/data/backup}
+  attachment-root: ${PM_ATTACHMENT_ROOT:/opt/ifm/data/attachments}
+  preview-cache: ${PM_PREVIEW_CACHE:/opt/ifm/data/cache}
   soffice: ${PM_SOFFICE:soffice}
   manage-password:
     session-minutes: 30
@@ -48,6 +48,6 @@ app:
 
 logging:
   file:
-    name: ${PM_LOG_FILE:/var/log/ifm/pm-server.log}
+    name: ${PM_LOG_FILE:/opt/ifm/logs/pm-server.log}
   level:
     com.company.pm: INFO

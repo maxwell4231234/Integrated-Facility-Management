@@ -103,6 +103,10 @@ sudo /opt/ifm/deploy/debian/pm-deploy.sh upgrade /root/IFM-1.0.1
 
 会先问要不要全量备份，然后交给 `upgrade.sh`：快照 → 停服 → 替换 → 自检，健康检查超时自动回滚（含数据库）。
 
+> **1.3.16 及以前（旧目录布局）升级到 1.3.17+**：先用新包里的 `migrate-home.sh` 把 `/etc/ifm`、`/var/lib/ifm`、`/var/log/ifm`、`/var/backups/ifm`
+> 收拢到 `/opt/ifm/{conf,data,logs,backups}`（自动备份 + 失败回退），再用新包里的 `upgrade.sh` 升级；
+> 直接跑新包 `upgrade.sh` 会被布局检查拦下并提示。
+
 > **升级到带三档权限的版本时**，`upgrade.sh` 会自动执行 `sql/06-permission-3tier.sql`
 > 收回老库里的超配授权（`ENGINEER` 的 `manage`/`import`/`template`、`OPERATOR` 的 `export`），
 > 起服后 `DataSeeder` 再补齐 `write` / `export` / `system:archive` / `system:job`。
@@ -121,7 +125,7 @@ sudo ./deploy/debian/pm-deploy.sh backup --cron
 
 ```bash
 sudo ./deploy/debian/pm-deploy.sh diag
-# → /var/backups/ifm/pm-diag-<时间>.tar.gz
+# → /opt/ifm/backups/pm-diag-<时间>.tar.gz
 ```
 
 包含：系统与依赖版本、资源占用、端口、服务状态、journalctl 最近 200 行、应用日志末 2000 行、巡检结果、**脱敏后的** `pm.env`、各表行数、文件计数。**不含业务数据和附件内容**，`JWT_SECRET` 与 `DB_PASSWORD` 已替换为 `***已脱敏***`。
@@ -157,7 +161,7 @@ sudo ./deploy/debian/pm-deploy.sh nginx https-letsencrypt  # Let's Encrypt（需
 ## 五、安全设计
 
 - **危险操作要打确认词**：`restore` 要输入 `RESTORE`，`paths` 搬数据要输入 `MOVE`；非交互模式必须显式 `--yes` 才放行。
-- **先快照再动手**：`restore` 会把当前 `db` + `archive` + `attachments` 快照到 `/var/backups/ifm/pre-restore-<时间>/`。
+- **先快照再动手**：`restore` 会把当前 `db` + `archive` + `attachments` 快照到 `/opt/ifm/backups/pre-restore-<时间>/`。
 - **失败自动退回**：`paths` 改目录后健康检查不过，会自动把 `pm.env` 改回原路径并重启；`upgrade.sh` 健康检查超时自动回滚。
 - **不覆盖已有配置**：`install` 重跑时 `pm.env` 保留不动，只补缺失的键。
 
@@ -167,7 +171,7 @@ sudo ./deploy/debian/pm-deploy.sh nginx https-letsencrypt  # Let's Encrypt（需
 
 | 旧脚本 | pm-deploy 里对应 | 说明 |
 | --- | --- | --- |
-| `install.sh` | `install` / `env` | 新增 `--deps-only`（只装依赖）与 `PM_APP_DIR/PM_ETC_DIR/PM_LOG_DIR/PM_DATA_DIR` 四个路径覆盖 |
+| `install.sh` | `install` / `env` | 新增 `--deps-only`（只装依赖）与 `PM_APP_DIR/PM_ETC_DIR/PM_LOG_DIR/PM_DATA_DIR/PM_BAK_DIR` 五个路径覆盖 |
 | `upgrade.sh` | `upgrade` | 原样调用，额外加了「升级前备份」询问 |
 | `backup.sh` | `backup` | 新增 `--cron` 定时备份与 logrotate；路径改为可被 `PM_*_DIR` 覆盖 |
 | `rollback.sh` | `rollback` | 原样调用 |
@@ -194,7 +198,7 @@ sudo ./deploy/debian/pm-deploy.sh nginx https-letsencrypt  # Let's Encrypt（需
 `sudo apt install -y fonts-wqy-microhei fonts-wqy-zenhei`，然后 `pm-deploy service restart`。
 
 **Q：`restore` 之后发现恢复错了？**
-`/var/backups/ifm/pre-restore-<时间>/` 里有恢复前的 `db` 和 `files`，手工拷回数据目录再重启即可（脚本没有做「恢复的回退」，因为那等于又覆盖一次）。
+`/opt/ifm/backups/pre-restore-<时间>/` 里有恢复前的 `db` 和 `files`，手工拷回数据目录再重启即可（脚本没有做「恢复的回退」，因为那等于又覆盖一次）。
 
 **Q：`diag` 的包能直接发给外部吗？**
 可以。已脱敏 `JWT_SECRET` 和 `DB_PASSWORD`，不含业务数据、附件内容、用户密码哈希。但仍含内网 IP、主机名、表名与行数，对外分享前按需确认。
