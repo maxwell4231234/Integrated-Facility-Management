@@ -49,6 +49,8 @@ public interface CtrContractMapper extends BaseMapper<CtrContract> {
     List<CtrContract> selectByIdsIgnoreScope(@Param("ids") Collection<Long> ids);
 
     // ---------------------------------------------------------------- 概览 / 到期清单（S6-06）
+    // 注意：别名 terminated 是 MariaDB 保留字（LOAD DATA ... TERMINATED BY），必须加反引号，
+    // 否则 H2 能跑、生产 MariaDB 报 1064 语法错误（1.3.14 修复）。
 
     /**
      * 看板摘要：一次 SQL 聚合（不加载全表）。
@@ -56,7 +58,7 @@ public interface CtrContractMapper extends BaseMapper<CtrContract> {
      * （不信任库里可能过期的 status=EXPIRED）；无到期日为长期有效不计到期档位。
      */
     @Select("SELECT COUNT(*) AS total, "
-            + "COALESCE(SUM(CASE WHEN status = 'TERMINATED' THEN 1 ELSE 0 END), 0) AS terminated, "
+            + "COALESCE(SUM(CASE WHEN status = 'TERMINATED' THEN 1 ELSE 0 END), 0) AS `terminated`, "
             + "COALESCE(SUM(CASE WHEN status <> 'TERMINATED' AND effective_end IS NOT NULL "
             + "  AND effective_end < #{today} THEN 1 ELSE 0 END), 0) AS expired, "
             + "COALESCE(SUM(CASE WHEN status = 'TERMINATED' THEN 0 "
