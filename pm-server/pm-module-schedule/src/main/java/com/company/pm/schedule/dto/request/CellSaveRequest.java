@@ -1,30 +1,22 @@
 package com.company.pm.schedule.dto.request;
 
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
-/** 手工调整单元格：换班次；shiftId 传空表示置休（删掉这天的班）。 */
+import java.time.LocalDate;
+
+/** 手工调整排班格：换班 / 置休 / 锁定。shiftId 为空表示清掉该人当天该班。 */
 @Data
 public class CellSaveRequest {
-
-    @NotNull
+    private Long planId;
     private Integer year;
-
-    @NotNull
-    @Min(1)
-    @Max(12)
     private Integer month;
-
-    @NotNull
-    @Min(1)
-    @Max(31)
+    private Long personId;
+    private LocalDate date;
     private Integer day;
-
-    @NotNull
-    private Long staffId;
-
-    /** 为空 = 置休 */
     private Long shiftId;
+    /** 不传 = 沿用/按主岗匹配；可显式指定岗位 */
+    private Long positionId;
+    /** 可选：同时设置锁定状态 */
+    private Boolean locked;
+    private String remark;
 }

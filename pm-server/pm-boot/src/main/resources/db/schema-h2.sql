@@ -504,6 +504,386 @@ CREATE TABLE IF NOT EXISTS sch_version (
 );
 CREATE INDEX IF NOT EXISTS idx_sch_version_ym ON sch_version (year, month);
 
+-- ============================================================ 排班管理 V2（重做）
+-- 旧表（sch_post/sch_staff/sch_shift/sch_schedule/sch_demand/sch_version）保留不再写入，
+-- 升级时由 sql/17-schedule-v2.sql 把旧数据搬到下面这套新表。开发库（H2）全新空表即可。
+
+CREATE TABLE IF NOT EXISTS sch_team (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name            VARCHAR(64)  NOT NULL,
+    team_type       VARCHAR(16)  DEFAULT 'OTHER',
+    leader_staff_id BIGINT,
+    sort_no         INT          DEFAULT 0,
+    active          TINYINT      DEFAULT 1,
+    remark          VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_team_name UNIQUE (name)
+);
+
+CREATE TABLE IF NOT EXISTS sch_qualification (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code         VARCHAR(32)  NOT NULL,
+    name         VARCHAR(64)  NOT NULL,
+    valid_months INT          DEFAULT 0,
+    remark       VARCHAR(500),
+    active       TINYINT      DEFAULT 1,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_qual_code UNIQUE (code),
+    CONSTRAINT uk_sch_qual_name UNIQUE (name)
+);
+
+CREATE TABLE IF NOT EXISTS sch_shift_template (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name           VARCHAR(32)  NOT NULL,
+    short_name     VARCHAR(8),
+    start_time     VARCHAR(8),
+    end_time       VARCHAR(8),
+    cross_day      TINYINT      DEFAULT 0,
+    night          TINYINT      DEFAULT 0,
+    duration_hours DECIMAL(5,2) DEFAULT 8,
+    segments       VARCHAR(200),
+    color          VARCHAR(16),
+    sort_no        INT          DEFAULT 0,
+    active         TINYINT      DEFAULT 1,
+    remark         VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_shift_tpl_name UNIQUE (name)
+);
+
+CREATE TABLE IF NOT EXISTS sch_position (
+    id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name                  VARCHAR(64)  NOT NULL,
+    team_id               BIGINT,
+    headcount             INT          DEFAULT 1,
+    schedulable           TINYINT      DEFAULT 1,
+    require_cert          TINYINT      DEFAULT 0,
+    qualification_id      BIGINT,
+    allow_multi_position  TINYINT      DEFAULT 1,
+    max_night_streak      INT          DEFAULT 3,
+    min_rest_hours        INT          DEFAULT 11,
+    sort_no               INT          DEFAULT 0,
+    active                TINYINT      DEFAULT 1,
+    remark                VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_position_name UNIQUE (name)
+);
+CREATE INDEX IF NOT EXISTS idx_sch_position_team ON sch_position (team_id);
+
+CREATE TABLE IF NOT EXISTS sch_person (
+    id                   BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name                 VARCHAR(64)  NOT NULL,
+    staff_no             VARCHAR(32),
+    phone                VARCHAR(32),
+    team_id              BIGINT,
+    primary_position_id  BIGINT,
+    employment_status    VARCHAR(16)  DEFAULT 'ACTIVE',
+    hire_date            DATE,
+    allow_night          TINYINT      DEFAULT 1,
+    preferred_shift_id   BIGINT,
+    holiday_work         TINYINT      DEFAULT 1,
+    max_weekly_hours     INT,
+    max_continuous_days  INT,
+    min_rest_hours       INT,
+    user_id              BIGINT,
+    sort_no              INT          DEFAULT 0,
+    active               TINYINT      DEFAULT 1,
+    remark               VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_person_team ON sch_person (team_id);
+CREATE INDEX IF NOT EXISTS idx_sch_person_pos ON sch_person (primary_position_id);
+CREATE INDEX IF NOT EXISTS idx_sch_person_user ON sch_person (user_id);
+
+CREATE TABLE IF NOT EXISTS sch_person_position (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    person_id     BIGINT  NOT NULL,
+    position_id   BIGINT  NOT NULL,
+    primary_flag  TINYINT DEFAULT 0,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_person_position UNIQUE (person_id, position_id)
+);
+
+CREATE TABLE IF NOT EXISTS sch_person_qual (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    person_id       BIGINT       NOT NULL,
+    qualification_id BIGINT      NOT NULL,
+    cert_no         VARCHAR(64),
+    valid_from      DATE,
+    valid_to        DATE,
+    status          VARCHAR(16)  DEFAULT 'VALID',
+    remark          VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_person_qual_person ON sch_person_qual (person_id);
+CREATE INDEX IF NOT EXISTS idx_sch_person_qual_valid ON sch_person_qual (valid_to);
+
+CREATE TABLE IF NOT EXISTS sch_rest_rule (
+    id                   BIGINT AUTO_INCREMENT PRIMARY KEY,
+    scope                VARCHAR(16)  NOT NULL,
+    scope_id             BIGINT       DEFAULT 0,
+    max_shifts_per_day   INT          DEFAULT 1,
+    max_weekly_hours     INT          DEFAULT 40,
+    max_weekly_days      INT          DEFAULT 6,
+    max_continuous_days  INT          DEFAULT 6,
+    min_rest_hours       INT          DEFAULT 11,
+    night_rest           TINYINT      DEFAULT 1,
+    max_night_streak     INT          DEFAULT 3,
+    holiday_work_allowed TINYINT      DEFAULT 1,
+    fixed_rest_weekdays  VARCHAR(16)  DEFAULT '',
+    allow_swap           TINYINT      DEFAULT 1,
+    allow_consecutive    TINYINT      DEFAULT 1,
+    hard_codes           VARCHAR(500) DEFAULT 'maxShiftsPerDay,maxWeeklyHours,maxWeeklyDays,maxContinuousDays,minRestHours,nightRest,maxNightStreak,holidayWork,fixedRest,leaveBlock',
+    remark               VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_rest_rule_scope UNIQUE (scope, scope_id)
+);
+
+CREATE TABLE IF NOT EXISTS sch_coverage_demand (
+    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name              VARCHAR(100),
+    position_id       BIGINT       NOT NULL,
+    shift_template_id BIGINT       NOT NULL,
+    start_time        VARCHAR(8),
+    end_time          VARCHAR(8),
+    min_count         INT          DEFAULT 1,
+    max_count         INT          DEFAULT 0,
+    priority          INT          DEFAULT 1,
+    allow_overstaff   TINYINT      DEFAULT 0,
+    template_type     VARCHAR(16)  DEFAULT 'DAILY',
+    weekdays          VARCHAR(16),
+    date_from         DATE         NOT NULL,
+    date_to           DATE,
+    active            TINYINT      DEFAULT 1,
+    remark            VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_cov_pos ON sch_coverage_demand (position_id);
+CREATE INDEX IF NOT EXISTS idx_sch_cov_shift ON sch_coverage_demand (shift_template_id);
+
+CREATE TABLE IF NOT EXISTS sch_leave_request (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+    person_id        BIGINT       NOT NULL,
+    leave_type       VARCHAR(16)  DEFAULT 'PERSONAL',
+    start_date       DATE         NOT NULL,
+    end_date         DATE         NOT NULL,
+    start_time       VARCHAR(8),
+    end_time         VARCHAR(8),
+    reason           VARCHAR(500),
+    status           VARCHAR(16)  DEFAULT 'PENDING',
+    approver_id      BIGINT,
+    approved_at      DATETIME,
+    approve_remark   VARCHAR(500),
+    attachment       VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_leave_person ON sch_leave_request (person_id);
+CREATE INDEX IF NOT EXISTS idx_sch_leave_status ON sch_leave_request (status);
+
+CREATE TABLE IF NOT EXISTS sch_swap_request (
+    id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+    requester_person_id   BIGINT       NOT NULL,
+    origin_assignment_id  BIGINT,
+    origin_date           DATE         NOT NULL,
+    origin_shift_id       BIGINT,
+    origin_position_id    BIGINT,
+    target_person_id      BIGINT,
+    target_date           DATE,
+    target_shift_id       BIGINT,
+    swap_type             VARCHAR(16)  DEFAULT 'SWAP',
+    reason                VARCHAR(500),
+    status                VARCHAR(16)  DEFAULT 'PENDING',
+    validation_json       TEXT,
+    approver_id           BIGINT,
+    approved_at           DATETIME,
+    approve_remark        VARCHAR(500),
+    plan_id               BIGINT,
+    result_plan_id        BIGINT,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_swap_requester ON sch_swap_request (requester_person_id);
+CREATE INDEX IF NOT EXISTS idx_sch_swap_status ON sch_swap_request (status);
+
+CREATE TABLE IF NOT EXISTS sch_plan (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name          VARCHAR(100),
+    year          INT          NOT NULL,
+    month         INT          NOT NULL,
+    date_from     DATE         NOT NULL,
+    date_to       DATE         NOT NULL,
+    version_no    INT          NOT NULL DEFAULT 1,
+    status        VARCHAR(16)  DEFAULT 'DRAFT',
+    parent_id     BIGINT,
+    strategy      VARCHAR(16),
+    solve_status  VARCHAR(16),
+    soft_score    INT,
+    summary       VARCHAR(1000),
+    generated_at  DATETIME,
+    generated_by  BIGINT,
+    published_at  DATETIME,
+    published_by  BIGINT,
+    remark        VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_plan_version UNIQUE (year, month, version_no)
+);
+CREATE INDEX IF NOT EXISTS idx_sch_plan_status ON sch_plan (status);
+
+CREATE TABLE IF NOT EXISTS sch_assignment (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    plan_id      BIGINT       NOT NULL,
+    work_date    DATE         NOT NULL,
+    position_id  BIGINT       NOT NULL,
+    shift_id     BIGINT       NOT NULL,
+    person_id    BIGINT       NOT NULL,
+    start_time   VARCHAR(8),
+    end_time     VARCHAR(8),
+    status       VARCHAR(16)  DEFAULT 'NORMAL',
+    source       VARCHAR(16)  DEFAULT 'AUTO',
+    locked       TINYINT      DEFAULT 0,
+    confirmed    TINYINT      DEFAULT 0,
+    confirmed_at DATETIME,
+    remark       VARCHAR(255),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_assign_plan_date ON sch_assignment (plan_id, work_date);
+CREATE INDEX IF NOT EXISTS idx_sch_assign_person_date ON sch_assignment (person_id, work_date);
+
+CREATE TABLE IF NOT EXISTS sch_change_request (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    change_type    VARCHAR(24)  NOT NULL,
+    target_type    VARCHAR(16)  DEFAULT 'PERSON',
+    target_id      BIGINT,
+    date_from      DATE,
+    date_to        DATE,
+    description    VARCHAR(1000),
+    status         VARCHAR(16)  DEFAULT 'OPEN',
+    impact_json    TEXT,
+    result_plan_id BIGINT,
+    handled_by     BIGINT,
+    handled_at     DATETIME,
+    remark         VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_change_status ON sch_change_request (status);
+
+CREATE TABLE IF NOT EXISTS sch_notice (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    receiver_type VARCHAR(8)   DEFAULT 'PERSON',
+    receiver_id   BIGINT,
+    kind          VARCHAR(16),
+    title         VARCHAR(200),
+    content       VARCHAR(1000),
+    ref_type      VARCHAR(24),
+    ref_id        BIGINT,
+    read_flag     TINYINT      DEFAULT 0,
+    read_at       DATETIME,
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sch_notice_receiver ON sch_notice (receiver_type, receiver_id);
+
+CREATE TABLE IF NOT EXISTS sch_config (
+    id        BIGINT AUTO_INCREMENT PRIMARY KEY,
+    cfg_key   VARCHAR(64)  NOT NULL,
+    cfg_value VARCHAR(500),
+    remark    VARCHAR(255),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_config_key UNIQUE (cfg_key)
+);
+
+CREATE TABLE IF NOT EXISTS sch_holiday (
+    id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+    holiday_date DATE         NOT NULL,
+    name         VARCHAR(64),
+    holiday_type VARCHAR(16)  DEFAULT 'HOLIDAY',
+    remark       VARCHAR(255),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_sch_holiday_date UNIQUE (holiday_date)
+);
+
 -- ============================================================ 合同管理 ctr_
 -- 合同台账：合同号唯一。status 存 ACTIVE/EXPIRED/TERMINATED；
 -- 展示状态按 effective_end 与今天实时计算，refresh-status 负责批量落库。

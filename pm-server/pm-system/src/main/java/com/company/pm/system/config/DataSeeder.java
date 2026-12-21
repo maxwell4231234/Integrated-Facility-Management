@@ -172,6 +172,14 @@ public class DataSeeder implements ApplicationRunner {
             }
         }
 
+        // ---- 员工自助：只读角色（OPERATOR）只给查看；可提交申请的角色才给 write（否则只读角色可写排班相关数据） ----
+        String selfCode = PermissionCatalog.subCode(ModuleCode.SCHEDULE, "self");
+        ensurePermission(operatorRoleId, selfCode, PermissionAction.VIEW);
+        for (Long roleId : new Long[]{engineerRoleId, inspectorRoleId}) {
+            ensurePermission(roleId, selfCode, PermissionAction.VIEW);
+            ensurePermission(roleId, selfCode, PermissionAction.WRITE);
+        }
+
         // ---- 部门（仅在部门表为空时播种，已有部门的现场不动） ----
         // 注意「空表判断」只能做一次：逐次判断的话，插了第一个部门后后面的就全被跳过了
         Long rootDept = null;

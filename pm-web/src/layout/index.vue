@@ -35,13 +35,31 @@
           <el-menu-item index="/training/plans">年度培训计划</el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu v-if="can('schedule.schedules', 'view') || can('schedule.shifts', 'view')" index="schedule">
+        <el-sub-menu
+          v-if="anyCan(
+            ['schedule.plans', 'view'], ['schedule.schedules', 'view'], ['schedule.teams', 'view'],
+            ['schedule.positions', 'view'], ['schedule.shifts', 'view'], ['schedule.qualifications', 'view'],
+            ['schedule.persons', 'view'], ['schedule.rules', 'view'], ['schedule.demands', 'view'],
+            ['schedule.leaves', 'view'], ['schedule.swaps', 'view'], ['schedule.changes', 'view'],
+            ['schedule.notices', 'view'], ['schedule.self', 'view']
+          )"
+          index="schedule"
+        >
           <template #title>
             <el-icon><Calendar /></el-icon>
             <span>排班管理</span>
           </template>
-          <el-menu-item v-if="can('schedule.schedules', 'view')" index="/schedule/month">月度排班</el-menu-item>
-          <el-menu-item v-if="can('schedule.shifts', 'view')" index="/schedule/base">基础资料</el-menu-item>
+          <el-menu-item v-if="can('schedule.plans', 'view')" index="/schedule/plans">排班计划与版本</el-menu-item>
+          <el-menu-item v-if="can('schedule.schedules', 'view')" index="/schedule/board">排班表</el-menu-item>
+          <el-menu-item v-if="can('schedule.leaves', 'view') || can('schedule.swaps', 'view') || can('schedule.changes', 'view') || can('schedule.notices', 'view')" index="/schedule/approvals">审批中心</el-menu-item>
+          <el-menu-item v-if="can('schedule.rules', 'view')" index="/schedule/rules">工作休息规则</el-menu-item>
+          <el-menu-item v-if="can('schedule.demands', 'view')" index="/schedule/demands">覆盖需求</el-menu-item>
+          <el-menu-item v-if="can('schedule.persons', 'view')" index="/schedule/persons">排班人员</el-menu-item>
+          <el-menu-item v-if="can('schedule.teams', 'view')" index="/schedule/teams">班组管理</el-menu-item>
+          <el-menu-item v-if="can('schedule.positions', 'view')" index="/schedule/positions">岗位管理</el-menu-item>
+          <el-menu-item v-if="can('schedule.shifts', 'view')" index="/schedule/shifts">班次模板</el-menu-item>
+          <el-menu-item v-if="can('schedule.qualifications', 'view')" index="/schedule/quals">资质管理</el-menu-item>
+          <el-menu-item v-if="can('schedule.self', 'view')" index="/schedule/self">员工自助</el-menu-item>
         </el-sub-menu>
 
         <el-sub-menu v-if="can('equipment.assets', 'view')" index="equipment">

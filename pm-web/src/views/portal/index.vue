@@ -269,11 +269,11 @@ const modules = [
   {
     code: 'schedule',
     label: '排班管理',
-    desc: '岗位班次约束排班 → 手工换班 → 版本对比回滚 → 排班表导出',
+    desc: '班组/岗位/资质/人员 → 四级工作休息规则 → 周期覆盖需求 → 求解生成 → 调班/请假/变更审批 → 员工自助',
     icon: 'Calendar',
     color: 'linear-gradient(135deg,#e6a23c,#b8761f)',
     enabled: true,
-    path: '/schedule/month'
+    path: '/schedule/plans'
   },
   {
     code: 'equipment',

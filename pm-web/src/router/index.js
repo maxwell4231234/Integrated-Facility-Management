@@ -164,16 +164,70 @@ const routes = [
         meta: { title: '作业文件', module: 'doc', action: 'view' }
       },
       {
-        path: 'schedule/month',
-        name: 'schedule-month',
-        component: () => import('@/views/schedule/index.vue'),
-        meta: { title: '月度排班', module: 'schedule', action: 'view' }
+        path: 'schedule/plans',
+        name: 'schedule-plans',
+        component: () => import('@/views/schedule/plans/index.vue'),
+        meta: { title: '排班计划与版本', module: 'schedule.plans', action: 'view' }
       },
       {
-        path: 'schedule/base',
-        name: 'schedule-base',
-        component: () => import('@/views/schedule/base/index.vue'),
-        meta: { title: '排班基础资料', module: 'schedule', action: 'view' }
+        path: 'schedule/board',
+        name: 'schedule-board',
+        component: () => import('@/views/schedule/board/index.vue'),
+        meta: { title: '排班表', module: 'schedule.schedules', action: 'view' }
+      },
+      {
+        path: 'schedule/teams',
+        name: 'schedule-teams',
+        component: () => import('@/views/schedule/teams/index.vue'),
+        meta: { title: '班组管理', module: 'schedule.teams', action: 'view' }
+      },
+      {
+        path: 'schedule/positions',
+        name: 'schedule-positions',
+        component: () => import('@/views/schedule/positions/index.vue'),
+        meta: { title: '岗位管理', module: 'schedule.positions', action: 'view' }
+      },
+      {
+        path: 'schedule/shifts',
+        name: 'schedule-shifts',
+        component: () => import('@/views/schedule/shifts/index.vue'),
+        meta: { title: '班次模板', module: 'schedule.shifts', action: 'view' }
+      },
+      {
+        path: 'schedule/quals',
+        name: 'schedule-quals',
+        component: () => import('@/views/schedule/quals/index.vue'),
+        meta: { title: '资质管理', module: 'schedule.qualifications', action: 'view' }
+      },
+      {
+        path: 'schedule/persons',
+        name: 'schedule-persons',
+        component: () => import('@/views/schedule/persons/index.vue'),
+        meta: { title: '排班人员', module: 'schedule.persons', action: 'view' }
+      },
+      {
+        path: 'schedule/rules',
+        name: 'schedule-rules',
+        component: () => import('@/views/schedule/rules/index.vue'),
+        meta: { title: '工作休息规则', module: 'schedule.rules', action: 'view' }
+      },
+      {
+        path: 'schedule/demands',
+        name: 'schedule-demands',
+        component: () => import('@/views/schedule/demands/index.vue'),
+        meta: { title: '覆盖需求', module: 'schedule.demands', action: 'view' }
+      },
+      {
+        path: 'schedule/approvals',
+        name: 'schedule-approvals',
+        component: () => import('@/views/schedule/approvals/index.vue'),
+        meta: { title: '审批中心', module: 'schedule.leaves', action: 'view' }
+      },
+      {
+        path: 'schedule/self',
+        name: 'schedule-self',
+        component: () => import('@/views/schedule/self/index.vue'),
+        meta: { title: '员工自助', module: 'schedule.self', action: 'view' }
       },
       {
         path: 'inventory/dashboard',
