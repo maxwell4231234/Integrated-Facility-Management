@@ -42,7 +42,7 @@
 
     <!-- 新增 / 编辑 -->
     <el-dialog v-model="formVisible" :title="form.id ? '编辑类别' : '新增类别'" width="440px" destroy-on-close append-to-body>
-      <el-form label-width="80px" class="cm-form">
+      <el-form label-width="100px" class="cm-form">
         <el-form-item label="类别名称" required>
           <el-input v-model="form.name" maxlength="32" show-word-limit placeholder="如：安全管理制度" @keyup.enter="onSave" />
         </el-form-item>

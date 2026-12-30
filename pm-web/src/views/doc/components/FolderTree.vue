@@ -32,7 +32,7 @@
 
     <!-- 新建 / 重命名 -->
     <el-dialog v-model="formVisible" :title="formTitle" width="440px" destroy-on-close append-to-body>
-      <el-form label-width="80px" class="ft-form">
+      <el-form label-width="100px" class="ft-form">
         <el-form-item label="文件夹名称" required>
           <el-input v-model="form.name" maxlength="50" show-word-limit placeholder="如：安全管理制度"
                     @keyup.enter="onSave" />
