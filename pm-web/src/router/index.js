@@ -161,7 +161,7 @@ const routes = [
         path: 'doc/list',
         name: 'doc-list',
         component: () => import('@/views/doc/index.vue'),
-        meta: { title: '作业文件', module: 'doc', action: 'view' }
+        meta: { title: '文件管理', module: 'doc', action: 'view' }
       },
       {
         path: 'schedule/plans',

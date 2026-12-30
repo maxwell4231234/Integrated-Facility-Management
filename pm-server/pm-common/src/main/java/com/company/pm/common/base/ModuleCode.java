@@ -11,7 +11,7 @@ public enum ModuleCode {
     CONTRACT("contract", "ctr_", 4000, "合同管理"),
     PROJECT("project", "prj_", 5000, "工程施工"),
     SCHEDULE("schedule", "sch_", 6000, "排班管理"),
-    DOC("doc", "doc_", 7000, "作业文件"),
+    DOC("doc", "doc_", 7000, "文件管理"),
     EQUIPMENT("equipment", "eqp_", 9000, "设备台账"),
     INVENTORY("inventory", "inv_", 10000, "仓库管理"),
     TASK("task", "tsk_", 11000, "工程任务管理"),

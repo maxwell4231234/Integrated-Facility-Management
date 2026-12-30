@@ -61,7 +61,7 @@ const modules = [
   { label: '合同管理', value: 'contract' },
   { label: '工程施工', value: 'project' },
   { label: '排班管理', value: 'schedule' },
-  { label: '作业文件', value: 'doc' }
+  { label: '文件管理', value: 'doc' }
 ]
 
 async function reload() {

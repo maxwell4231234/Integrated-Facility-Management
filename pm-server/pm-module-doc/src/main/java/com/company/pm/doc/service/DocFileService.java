@@ -16,13 +16,16 @@ import com.company.pm.common.storage.StoredFile;
 import com.company.pm.common.util.JsonUtils;
 import com.company.pm.doc.constant.DocConstants;
 import com.company.pm.doc.dto.query.DocQuery;
+import com.company.pm.doc.dto.request.DocFileMoveRequest;
 import com.company.pm.doc.dto.request.DocSaveRequest;
 import com.company.pm.doc.dto.request.PublishRequest;
+import com.company.pm.doc.dto.vo.DocCategoryVo;
 import com.company.pm.doc.dto.vo.DocDashStat;
 import com.company.pm.doc.dto.vo.DocDashboardVo;
 import com.company.pm.doc.dto.vo.DocFileVo;
 import com.company.pm.doc.dto.vo.DocVersionVo;
 import com.company.pm.doc.entity.DocFile;
+import com.company.pm.doc.entity.DocFolder;
 import com.company.pm.doc.entity.DocVersion;
 import com.company.pm.doc.excel.DocExportRow;
 import com.company.pm.doc.mapper.DocFileMapper;
@@ -50,11 +53,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 作业文件：台账 CRUD、版本上传（version_no 递增）、发布（管理密码 + 归档 PDF）、作废、预览、导出。
- * 只写 doc_ 两张表；归档、序号、附件存储全部走公共能力。
+ * 文件管理（原作业文件）：台账 CRUD、版本上传（version_no 递增）、发布（管理密码 + 归档 PDF）、
+ * 作废、预览、导出、文件夹归属与批量移动；类别/文件夹由 DocCategoryService / DocFolderService 提供。
+ * 只写 doc_ 表；归档、序号、附件存储全部走公共能力。
  */
 @Service
 public class DocFileService {
@@ -63,6 +68,8 @@ public class DocFileService {
 
     private final DocFileMapper fileMapper;
     private final DocVersionMapper versionMapper;
+    private final DocFolderService folderService;
+    private final DocCategoryService categoryService;
     private final SeqService seqService;
     private final ArchiveService archiveService;
     private final FileStorageService storageService;
@@ -72,11 +79,14 @@ public class DocFileService {
     private final TransactionTemplate txTemplate;
 
     public DocFileService(DocFileMapper fileMapper, DocVersionMapper versionMapper,
+                          DocFolderService folderService, DocCategoryService categoryService,
                           SeqService seqService, ArchiveService archiveService,
                           FileStorageService storageService, JobLogService jobLogService,
                           AppProperties appProperties, PlatformTransactionManager txManager) {
         this.fileMapper = fileMapper;
         this.versionMapper = versionMapper;
+        this.folderService = folderService;
+        this.categoryService = categoryService;
         this.seqService = seqService;
         this.archiveService = archiveService;
         this.storageService = storageService;
@@ -104,11 +114,25 @@ public class DocFileService {
     private LambdaQueryWrapper<DocFile> wrapper(DocQuery q, boolean ordered) {
         LambdaQueryWrapper<DocFile> w = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(q.getKeyword())) {
-            String kw = q.getKeyword().trim();
+            // % _ \ 按字面匹配；匹配 编号 / 名称 / 当前原始文件名 / 适用岗位 / 编制人
+            String kw = escapeLike(q.getKeyword().trim());
             w.and(x -> x.like(DocFile::getFileNo, kw)
                     .or().like(DocFile::getName, kw)
+                    .or().like(DocFile::getVerName, kw)
                     .or().like(DocFile::getApplyPost, kw)
                     .or().like(DocFile::getAuthor, kw));
+        }
+        if (q.getFolderId() != null) {
+            long fid = q.getFolderId();
+            if (fid <= 0) {
+                // 根目录（未分类）：兼容老数据 folder_id 为空的行
+                w.and(x -> x.eq(DocFile::getFolderId, 0L).or().isNull(DocFile::getFolderId));
+            } else if (Boolean.FALSE.equals(q.getIncludeSub())) {
+                w.eq(DocFile::getFolderId, fid);
+            } else {
+                Set<Long> ids = folderService.subtreeIds(fid);
+                w.in(DocFile::getFolderId, ids);
+            }
         }
         w.eq(StringUtils.hasText(q.getCategory()), DocFile::getCategory, q.getCategory());
         if (StringUtils.hasText(q.getStatus())) {
@@ -135,7 +159,7 @@ public class DocFileService {
     public DocFile getEntity(Long id) {
         DocFile f = fileMapper.selectById(id);
         if (f == null) {
-            throw BizException.notFound("作业文件不存在或已删除");
+            throw BizException.notFound("文件不存在或已删除");
         }
         return f;
     }
@@ -157,10 +181,9 @@ public class DocFileService {
     public Long create(DocSaveRequest req) {
         String no = StringUtils.hasText(req.getFileNo()) ? req.getFileNo().trim() : nextFileNo();
         checkNoUnique(no, null);
-        if (!DocConstants.isCategory(req.getCategory())) {
-            throw BizException.param("文件类别不合法：" + req.getCategory());
-        }
+        categoryService.requireUsable(req.getCategory());
         DocFile f = new DocFile();
+        f.setFolderId(DocConstants.ROOT_FOLDER);
         apply(f, req);
         f.setFileNo(no);
         f.setVersionNo(0);
@@ -182,9 +205,7 @@ public class DocFileService {
         }
         String no = StringUtils.hasText(req.getFileNo()) ? req.getFileNo().trim() : f.getFileNo();
         checkNoUnique(no, id);
-        if (!DocConstants.isCategory(req.getCategory())) {
-            throw BizException.param("文件类别不合法：" + req.getCategory());
-        }
+        categoryService.requireUsable(req.getCategory());
         AuditContext.setBefore(JsonUtils.toJsonQuietly(toVos(List.of(f)).get(0), 4000));
         AuditContext.setTargetId(id);
         apply(f, req);
@@ -202,6 +223,41 @@ public class DocFileService {
         // 只删台账（版本行物理删释放唯一键）；文件按 MD5 内容寻址，同内容可能被其他版本共用
         versionMapper.deleteByFile(id);
         fileMapper.deleteById(id);
+    }
+
+    /** 批量移动文件到目标文件夹（folderId 0 = 根目录）：只改 folder_id，磁盘路径不变 */
+    @Transactional
+    public Map<String, Object> move(DocFileMoveRequest req) {
+        List<Long> ids = req.getIds() == null ? List.of() : req.getIds().stream()
+                .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        if (ids.isEmpty()) {
+            throw BizException.param("请选择要移动的文件");
+        }
+        if (ids.size() > 200) {
+            throw BizException.param("一次最多移动 200 个文件");
+        }
+        long target = folderService.requireFolder(req.getFolderId());
+        List<DocFile> files = fileMapper.selectBatchIds(ids);
+        if (files.size() != ids.size()) {
+            throw BizException.notFound("部分文件不存在或已删除，请刷新后重试");
+        }
+        for (DocFile f : files) {
+            long cur = f.getFolderId() == null ? DocConstants.ROOT_FOLDER : f.getFolderId();
+            if (cur == target) {
+                continue;
+            }
+            f.setFolderId(target);
+            RowGuard.updated(fileMapper.updateById(f), "文件已被他人修改，请刷新后重试");
+        }
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("ids", ids);
+        after.put("folderId", target);
+        AuditContext.setAfter(JsonUtils.toJsonQuietly(after, 2000));
+
+        Map<String, Object> ret = new LinkedHashMap<>();
+        ret.put("moved", files.size());
+        ret.put("folderId", target);
+        return ret;
     }
 
     // ---------------------------------------------------------------- 版本
@@ -270,7 +326,7 @@ public class DocFileService {
         after.put("versionFileSize", stored.getSize());
         AuditContext.setAfter(JsonUtils.toJsonQuietly(after, 4000));
 
-        log.info("作业文件 {} 上传版本 V{}：{}", f.getFileNo(), next, stored.getOriginalName());
+        log.info("文件 {} 上传版本 V{}：{}", f.getFileNo(), next, stored.getOriginalName());
         return toVersionVo(v, next);
     }
 
@@ -278,7 +334,7 @@ public class DocFileService {
 
     /**
      * 发布：需管理密码（接口注解）。写 publish_date / effective_date，状态置 ACTIVE，
-     * 并把当前版本转成 PDF 归档，命名 作业文件_<编号>_<名称>_V<版本>_yyyyMMdd_NN.pdf。
+     * 并把当前版本转成 PDF 归档，命名 文件管理_<编号>_<名称>_V<版本>_yyyyMMdd_NN.pdf。
      */
     public Map<String, Object> publish(Long id, PublishRequest req) {
         DocFile f = getEntity(id);
@@ -346,7 +402,7 @@ public class DocFileService {
         f.setRemark(remark);
         RowGuard.updated(fileMapper.updateById(f), "文件已被他人修改，请刷新后重试");
         AuditContext.setAfter(auditSnapshot(f));
-        log.info("作业文件 {} 作废：{}", f.getFileNo(), note);
+        log.info("文件 {} 作废：{}", f.getFileNo(), note);
     }
 
     // ---------------------------------------------------------------- 概览 / 导出 / 匹配
@@ -385,13 +441,16 @@ public class DocFileService {
         vo.setRecentPublished(nvl(s.getRecentPublished()));
 
         Map<String, DocDashboardVo.CategoryStat> catMap = new LinkedHashMap<>();
-        for (String code : DocConstants.CATEGORIES.keySet()) {
-            catMap.put(code, new DocDashboardVo.CategoryStat(code, DocConstants.categoryLabel(code), 0));
+        for (DocCategoryVo c : categoryService.list(true)) {
+            catMap.put(c.getCode(), new DocDashboardVo.CategoryStat(c.getCode(), c.getName(), 0));
         }
         for (DocDashboardVo.CategoryStat cs : fileMapper.selectCategoryCounts()) {
             DocDashboardVo.CategoryStat target = catMap.get(cs.getCode());
             if (target != null) {
                 target.setCount(cs.getCount());
+            } else {
+                // 类别已被删除但历史文件仍引用：保留统计，保证 byCategory 之和 = total
+                catMap.put(cs.getCode(), new DocDashboardVo.CategoryStat(cs.getCode(), cs.getCode(), cs.getCount()));
             }
         }
         vo.setByCategory(new ArrayList<>(catMap.values()));
@@ -408,10 +467,12 @@ public class DocFileService {
             response.setHeader("Access-Control-Expose-Headers",
                     "Content-Disposition, X-Export-Truncated, X-Export-Total");
         }
-        ExcelHelper.write(response, "作业文件台账", "作业文件台账", DocExportRow.class, rows);
+        ExcelHelper.write(response, "文件管理台账", "文件管理台账", DocExportRow.class, rows);
     }
 
     public List<DocExportRow> buildRows(List<DocFile> list) {
+        Map<String, String> labels = categoryService.labelMap();
+        Map<Long, DocFolder> folders = folderService.folderMap();
         List<DocExportRow> rows = new ArrayList<>();
         int no = 0;
         for (DocFile f : list) {
@@ -419,7 +480,8 @@ public class DocFileService {
             r.setNo(++no);
             r.setFileNo(f.getFileNo());
             r.setName(f.getName());
-            r.setCategory(DocConstants.categoryLabel(f.getCategory()));
+            r.setCategory(categoryService.labelOf(f.getCategory(), labels));
+            r.setFolderPath(folderPathOf(f, folders));
             r.setApplyPost(nvl(f.getApplyPost()));
             r.setVersionLabel(versionLabel(f.getVersionNo()));
             r.setStatus(DocConstants.statusLabel(f.getStatus()));
@@ -475,7 +537,7 @@ public class DocFileService {
         try {
             Path src = storageService.resolve(v.getFilePath());
             if (!Files.exists(src)) {
-                log.warn("作业文件 {} 的版本文件不存在，跳过归档：{}", f.getFileNo(), v.getFilePath());
+                log.warn("文件 {} 的版本文件不存在，跳过归档：{}", f.getFileNo(), v.getFilePath());
                 return null;
             }
             String ext = DocConstants.extOf(v.getFileName());
@@ -500,7 +562,7 @@ public class DocFileService {
                     .setTriggerType("publish"));
             return result.getFileName();
         } catch (IOException | RuntimeException e) {
-            log.warn("作业文件 {} 发布归档失败：{}", f.getFileNo(), e.getMessage());
+            log.warn("文件 {} 发布归档失败：{}", f.getFileNo(), e.getMessage());
             recordArchiveFailure(f, v, e);
             return null;
         }
@@ -536,7 +598,10 @@ public class DocFileService {
 
     private void apply(DocFile f, DocSaveRequest req) {
         f.setName(req.getName().trim());
-        f.setCategory(req.getCategory());
+        f.setCategory(req.getCategory().trim());
+        if (req.getFolderId() != null) {
+            f.setFolderId(folderService.requireFolder(req.getFolderId()));
+        }
         f.setApplyPost(trimToNull(req.getApplyPost()));
         f.setAuthor(trimToNull(req.getAuthor()));
         f.setReviewer(trimToNull(req.getReviewer()));
@@ -561,13 +626,24 @@ public class DocFileService {
                 .in(DocVersion::getFileId, ids))) {
             counts.merge(v.getFileId(), 1, Integer::sum);
         }
+        Map<String, String> labels = categoryService.labelMap();
+        Map<Long, DocFolder> folders = folderService.folderMap();
         for (DocFile f : list) {
             DocFileVo vo = new DocFileVo();
             vo.setId(f.getId());
             vo.setFileNo(f.getFileNo());
             vo.setName(f.getName());
             vo.setCategory(f.getCategory());
-            vo.setCategoryLabel(DocConstants.categoryLabel(f.getCategory()));
+            vo.setCategoryLabel(categoryService.labelOf(f.getCategory(), labels));
+            long folderId = f.getFolderId() == null ? DocConstants.ROOT_FOLDER : f.getFolderId();
+            vo.setFolderId(folderId);
+            if (folderId > 0) {
+                DocFolder folder = folders.get(folderId);
+                if (folder != null) {
+                    vo.setFolderName(folder.getName());
+                    vo.setFolderPath(folderService.pathLabel(folder, folders));
+                }
+            }
             vo.setApplyPost(f.getApplyPost());
             vo.setVersionNo(f.getVersionNo() == null ? 0 : f.getVersionNo());
             vo.setVersionLabel(versionLabel(f.getVersionNo()));
@@ -603,6 +679,21 @@ public class DocFileService {
         String ext = DocConstants.extOf(v.getFileName());
         vo.setPreviewable("pdf".equals(ext) || DocConstants.isImage(ext) || DocConstants.isOffice(ext));
         return vo;
+    }
+
+    /** LIKE 通配符按字面匹配（MySQL / H2 默认转义符为反斜杠） */
+    private static String escapeLike(String kw) {
+        return kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    /** 文件所在文件夹全路径（根目录返回空串） */
+    private String folderPathOf(DocFile f, Map<Long, DocFolder> folders) {
+        long fid = f.getFolderId() == null ? DocConstants.ROOT_FOLDER : f.getFolderId();
+        if (fid <= 0) {
+            return "";
+        }
+        DocFolder folder = folders.get(fid);
+        return folder == null ? "" : folderService.pathLabel(folder, folders);
     }
 
     private static String versionLabel(Integer no) {

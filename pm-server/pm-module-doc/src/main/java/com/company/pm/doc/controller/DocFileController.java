@@ -9,6 +9,7 @@ import com.company.pm.common.exception.BizException;
 import com.company.pm.common.storage.FileStorageService;
 import com.company.pm.doc.constant.DocConstants;
 import com.company.pm.doc.dto.query.DocQuery;
+import com.company.pm.doc.dto.request.DocFileMoveRequest;
 import com.company.pm.doc.dto.request.DocSaveRequest;
 import com.company.pm.doc.dto.request.ObsoleteRequest;
 import com.company.pm.doc.dto.request.PublishRequest;
@@ -40,7 +41,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 作业文件台账：CRUD、版本上传/下载/预览、发布（管理密码 + 归档）、作废、导出。
+ * 文件管理台账：CRUD、版本上传/下载/预览、发布（管理密码 + 归档）、作废、导出、批量移动。
  * Bean 名必须显式指定，避免与其它模块同名 Controller 冲突。
  */
 @RestController("docFileController")
@@ -98,6 +99,14 @@ public class DocFileController {
     public R<Void> delete(@PathVariable Long id) {
         docService.delete(id);
         return R.ok();
+    }
+
+    /** 批量移动文件到目标文件夹（folderId = 0 为根目录）；只改逻辑归属，磁盘路径不变 */
+    @PostMapping("/move")
+    @RequirePermission(module = DocConstants.SUB_FILES, action = "write")
+    @AuditLog(module = DocConstants.MODULE, action = "move", target = "doc_file")
+    public R<Map<String, Object>> move(@Valid @RequestBody DocFileMoveRequest req) {
+        return R.ok(docService.move(req));
     }
 
     // ---------------------------------------------------------------- 版本

@@ -23,6 +23,10 @@ public class DocExportRow {
     @ColumnWidth(14)
     private String category;
 
+    @ExcelProperty("所在文件夹")
+    @ColumnWidth(22)
+    private String folderPath;
+
     @ExcelProperty("适用岗位")
     @ColumnWidth(22)
     private String applyPost;

@@ -277,8 +277,8 @@ public final class PermissionCatalog {
                         PermissionAction.DELETE, PermissionAction.EXPORT, PermissionAction.IMPORT),
                 s("deliverables", "交付物", PermissionAction.VIEW, PermissionAction.WRITE)
         ));
-        list.add(m("doc", "文档管理",
-                s("files", "文档库", PermissionAction.VIEW, PermissionAction.WRITE,
+        list.add(m("doc", "文件管理",
+                s("files", "文件库", PermissionAction.VIEW, PermissionAction.WRITE,
                         PermissionAction.DELETE, PermissionAction.EXPORT)
         ));
         list.add(m("inventory", "库存管理",

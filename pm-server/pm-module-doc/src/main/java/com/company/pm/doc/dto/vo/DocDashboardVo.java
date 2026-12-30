@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 作业文件概览（S6-05 口径）。
+ * 文件管理概览（S6-05 口径）。
  * <ul>
  *   <li>total：全部台账（含已作废）；active/draft/obsolete 之和 = total。</li>
  *   <li>missingFile：未作废且一版文件都没上传（version_no 为空或 0），与默认列表

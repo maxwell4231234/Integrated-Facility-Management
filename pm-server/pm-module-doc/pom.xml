@@ -11,7 +11,7 @@
 
     <artifactId>pm-module-doc</artifactId>
     <name>pm-module-doc</name>
-    <description>作业文件：文件台账 → 多版本管理 → 发布归档 → 作废 → 在线预览 → 与维保作业按类别/岗位匹配</description>
+    <description>文件管理：文件夹树 → 自定义类别 → 多版本管理 → 发布归档 → 在线预览 → 移动整理 → 与维保作业按类别/岗位匹配</description>
 
     <dependencies>
         <dependency>

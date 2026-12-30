@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 作业文件概览：台账总数、发布/待发布/作废、缺文件、近 30 天发布、按类别分布。
+ * 文件管理概览：台账总数、发布/待发布/作废、缺文件、近 30 天发布、按类别分布。
  */
 @RestController("docDashboardController")
 @RequestMapping("/api/doc/dashboard")

@@ -5,7 +5,7 @@
         <div class="logo">IFM</div>
         <h1>综合设施管理</h1>
         <p class="en">Integrated Facility Management</p>
-        <p>维保计划 · 培训 · 合同 · 工程 · 排班 · 作业文件</p>
+        <p>维保计划 · 培训 · 合同 · 工程 · 排班 · 文件管理</p>
         <ul>
           <li>周期 + 起始月 + 基准日，一次排定全年 12 个月</li>
           <li>年度计划、月度计划、现场登记同源，一条作业一条记录</li>

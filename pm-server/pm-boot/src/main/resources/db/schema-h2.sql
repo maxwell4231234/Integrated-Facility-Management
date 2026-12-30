@@ -1009,13 +1009,14 @@ CREATE TABLE IF NOT EXISTS prj_archive (
 CREATE INDEX IF NOT EXISTS idx_prj_archive_project ON prj_archive (project_id);
 CREATE INDEX IF NOT EXISTS idx_prj_archive_category ON prj_archive (project_id, category);
 
--- ---------------------------------------------------------------- 作业文件（doc_）
+-- ---------------------------------------------------------------- 文件管理（doc_，原作业文件）
 -- 一份文件一行台账；版本单独存 doc_version，version_no 递增，当前版本 = doc_file.version_no
 CREATE TABLE IF NOT EXISTS doc_file (
     id            BIGINT AUTO_INCREMENT PRIMARY KEY,
     file_no       VARCHAR(64)  NOT NULL,
     name          VARCHAR(200) NOT NULL,
     category      VARCHAR(32)  NOT NULL,
+    folder_id     BIGINT       DEFAULT 0,
     apply_post    VARCHAR(200),
     version_no    INT          DEFAULT 0,
     publish_date  DATE,
@@ -1035,9 +1036,12 @@ CREATE TABLE IF NOT EXISTS doc_file (
     version    INT     DEFAULT 0,
     CONSTRAINT uk_doc_file_no UNIQUE (file_no)
 );
+-- 已存在的本地 H2 库补列（新建表已有则跳过）
+ALTER TABLE doc_file ADD COLUMN IF NOT EXISTS folder_id BIGINT DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_doc_file_category ON doc_file (category);
 CREATE INDEX IF NOT EXISTS idx_doc_file_status ON doc_file (status);
 CREATE INDEX IF NOT EXISTS idx_doc_file_post ON doc_file (apply_post);
+CREATE INDEX IF NOT EXISTS idx_doc_file_folder ON doc_file (folder_id);
 
 CREATE TABLE IF NOT EXISTS doc_version (
     id          BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -1059,6 +1063,53 @@ CREATE TABLE IF NOT EXISTS doc_version (
     CONSTRAINT uk_doc_version_no UNIQUE (file_id, version_no)
 );
 CREATE INDEX IF NOT EXISTS idx_doc_version_file ON doc_version (file_id);
+
+-- 文件管理（1.3.21）：文件夹树 + 自定义类别（与 sql/18-file-manager.sql 同步）
+CREATE TABLE IF NOT EXISTS doc_folder (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    parent_id   BIGINT       DEFAULT 0,
+    name        VARCHAR(100) NOT NULL,
+    path        VARCHAR(500),
+    depth       INT          DEFAULT 1,
+    sort_no     INT          DEFAULT 0,
+    remark      VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_doc_folder_parent ON doc_folder (parent_id);
+CREATE INDEX IF NOT EXISTS idx_doc_folder_path ON doc_folder (path);
+
+CREATE TABLE IF NOT EXISTS doc_category (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code        VARCHAR(32)  NOT NULL,
+    name        VARCHAR(64)  NOT NULL,
+    sort_no     INT          DEFAULT 100,
+    active      TINYINT      DEFAULT 1,
+    remark      VARCHAR(500),
+    created_by BIGINT,
+    created_at DATETIME,
+    updated_by BIGINT,
+    updated_at DATETIME,
+    deleted    TINYINT DEFAULT 0,
+    version    INT     DEFAULT 0,
+    CONSTRAINT uk_doc_category_code UNIQUE (code)
+);
+CREATE INDEX IF NOT EXISTS idx_doc_category_sort ON doc_category (sort_no);
+
+-- 内置类别种子（幂等；NOT EXISTS 不带 deleted 过滤，删了不会复活）
+INSERT INTO doc_category (code, name, sort_no, active, remark, created_at, updated_at)
+SELECT 'GUIDE', '作业指导书', 1, 1, '内置类别（原作业文件模块）', NOW(), NOW() FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM doc_category WHERE code = 'GUIDE');
+INSERT INTO doc_category (code, name, sort_no, active, remark, created_at, updated_at)
+SELECT 'RULE', '操作规程', 2, 1, '内置类别（原作业文件模块）', NOW(), NOW() FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM doc_category WHERE code = 'RULE');
+INSERT INTO doc_category (code, name, sort_no, active, remark, created_at, updated_at)
+SELECT 'EMERGENCY', '应急预案', 3, 1, '内置类别（原作业文件模块）', NOW(), NOW() FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM doc_category WHERE code = 'EMERGENCY');
 
 -- ---------------------------- 设备台账 eqp_ ----------------------------
 -- 位置树：园区 → 楼栋 → 楼层 → 机房 / 区域

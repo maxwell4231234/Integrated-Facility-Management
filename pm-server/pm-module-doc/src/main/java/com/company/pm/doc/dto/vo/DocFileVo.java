@@ -13,6 +13,14 @@ public class DocFileVo {
     private String name;
     private String category;
     private String categoryLabel;
+
+    /** 所属文件夹，0 = 根目录（未分类） */
+    private Long folderId;
+    /** 所属文件夹名称（根目录为空） */
+    private String folderName;
+    /** 所属文件夹全路径 A / B / C（根目录为空） */
+    private String folderPath;
+
     private String applyPost;
 
     /** 当前版本号（0 = 未上传文件） */

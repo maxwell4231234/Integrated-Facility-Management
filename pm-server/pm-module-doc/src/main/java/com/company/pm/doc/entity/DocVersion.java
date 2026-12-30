@@ -8,7 +8,7 @@ import lombok.EqualsAndHashCode;
 import java.time.LocalDateTime;
 
 /**
- * 作业文件版本。同一文件 version_no 从 1 递增，(file_id, version_no) 唯一。
+ * 文件版本。同一文件 version_no 从 1 递增，(file_id, version_no) 唯一。
  * 不做单版本删除：历史版本是「可追溯到哪一版」的依据，只有删整份文件时才连带清理。
  */
 @Data

@@ -59,10 +59,10 @@ PROBES = [
     ('排班', 'delete',   'DELETE', '/api/schedule/staffs/99999999', None),
     ('排班', 'export',   'GET',    '/api/schedule/schedules/export', None),
 
-    ('作业文件', 'view',   'GET',    '/api/doc/files?page=1&size=1', None),
-    ('作业文件', 'write',  'POST',   '/api/doc/files', {}),
-    ('作业文件', 'delete', 'DELETE', '/api/doc/files/99999999', None),
-    ('作业文件', 'export', 'GET',    '/api/doc/files/export', None),
+    ('文件管理', 'view',   'GET',    '/api/doc/files?page=1&size=1', None),
+    ('文件管理', 'write',  'POST',   '/api/doc/files', {}),
+    ('文件管理', 'delete', 'DELETE', '/api/doc/files/99999999', None),
+    ('文件管理', 'export', 'GET',    '/api/doc/files/export', None),
 
     ('系统', 'archive', 'GET', '/api/system/archives?page=1&size=1', None),
     ('系统', 'job',     'GET', '/api/system/job-logs?page=1&size=1', None),

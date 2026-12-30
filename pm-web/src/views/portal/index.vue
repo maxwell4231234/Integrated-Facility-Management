@@ -331,8 +331,8 @@ const modules = [
   },
   {
     code: 'doc',
-    label: '作业文件',
-    desc: '文件台账 → 多版本追溯 → 发布归档 → 作废留档 → 在线预览',
+    label: '文件管理',
+    desc: '文件夹归档 → 自定义类别 → 多版本追溯 → 在线预览 → 移动整理',
     icon: 'Files',
     color: 'linear-gradient(135deg,#5b8c85,#3c645f)',
     enabled: true,

@@ -64,7 +64,7 @@ public final class UploadPolicy {
         POLICIES.put("project/photo", PHOTO);
         // 工程施工资料：允许压缩包（竣工资料常打包）
         POLICIES.put("project/doc", union(IMAGE, IMAGE_EXT, OFFICE, TEXT, ARCHIVE, Set.of("pdf")));
-        // 作业文件版本：正文以 Office/PDF 为主，也允许图片版
+        // 文件管理版本：正文以 Office/PDF 为主，也允许图片版
         POLICIES.put("doc/version", union(IMAGE, OFFICE, Set.of("pdf")));
         // 设备台账附件：铭牌照、合格证、说明书、验收单
         POLICIES.put("equipment/asset", union(IMAGE, IMAGE_EXT, OFFICE, TEXT, ARCHIVE, Set.of("pdf")));

@@ -127,9 +127,9 @@
         <el-sub-menu v-if="can('doc.files', 'view')" index="doc">
           <template #title>
             <el-icon><Files /></el-icon>
-            <span>作业文件</span>
+            <span>文件管理</span>
           </template>
-          <el-menu-item index="/doc/list">作业文件台账</el-menu-item>
+          <el-menu-item index="/doc/list">文件库</el-menu-item>
         </el-sub-menu>
 
         <el-sub-menu

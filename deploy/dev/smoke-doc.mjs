@@ -1,4 +1,4 @@
-// 作业文件模块接口回归脚本
+// 文件管理模块（原作业文件）接口回归脚本
 //
 // 用法（Node 18+，无需安装依赖）：
 //   node deploy/dev/smoke-doc.mjs
@@ -19,7 +19,17 @@ const MANAGE_PWD = process.env.PM_MANAGE_PWD || 'Manage@123'
 let TOKEN = ''
 const results = []
 const created = []
+const createdFolders = []
+const createdCategories = []
 const num = (v) => Number(v)
+const short = (o) => {
+  try {
+    const s = typeof o === 'string' ? o : JSON.stringify(o)
+    return s && s.length > 300 ? s.slice(0, 300) + '…' : s
+  } catch (e) {
+    return String(o)
+  }
+}
 
 function ok(name, cond, extra = '') {
   results.push({ name, pass: !!cond, extra })
@@ -176,13 +186,14 @@ async function main() {
   // ---------------------------------------------------------------- meta
   const meta = await api('GET', '/doc/meta')
   ok('meta 可用', meta.code === 0)
-  ok('类别 3 个（作业指导书/操作规程/应急预案）', meta.data.categories.length === 3
-    && meta.data.categories.map((c) => c.label).join(',') === '作业指导书,操作规程,应急预案',
+  ok('类别含内置 3 个（作业指导书/操作规程/应急预案）', ['作业指导书', '操作规程', '应急预案']
+    .every((l) => meta.data.categories.some((c) => c.label === l)),
     meta.data.categories.map((c) => c.value).join(','))
   ok('状态 3 个（待发布/已发布/已作废）', meta.data.statuses.length === 3
     && meta.data.statuses.map((s) => s.label).join(',') === '待发布,已发布,已作废')
   ok('返回编号规则文案', /ZY-年-三位序号/.test(meta.data.fileNoRule || ''), meta.data.fileNoRule)
-  ok('归档前缀为「作业文件」', meta.data.archiveLabel === '作业文件', meta.data.archiveLabel)
+  ok('归档前缀为「文件管理」', meta.data.archiveLabel === '文件管理', meta.data.archiveLabel)
+  ok('meta 返回文件夹最大层级 maxFolderDepth=5', num(meta.data.maxFolderDepth) === 5, String(meta.data.maxFolderDepth))
   ok('S6 meta 返回上传白名单 accept（含 wps/et/dps/pdf/图片）',
     /\.wps/.test(meta.data.accept || '') && /\.et/.test(meta.data.accept || '')
     && /\.dps/.test(meta.data.accept || '') && /\.pdf/.test(meta.data.accept || '')
@@ -304,7 +315,7 @@ async function main() {
   ok('发布 V2 成功', pub1.code === 0, pub1.message)
   ok('发布后状态 ACTIVE/已发布', pub1.data.status === 'ACTIVE' && pub1.data.statusLabel === '已发布')
   ok('归档文件名含编号/名称/版本/日期',
-    /^作业文件_ZY-SMK-.*_V2_\d{8}_\d{2}\.pdf$/.test(pub1.data.archived || ''), pub1.data.archived)
+    /^文件管理_ZY-SMK-.*_V2_\d{8}_\d{2}\.pdf$/.test(pub1.data.archived || ''), pub1.data.archived)
   ok('发布日期/生效日期写入', pub1.data.publishDate === '2026-11-01' && pub1.data.effectiveDate === '2026-11-05',
     `${pub1.data.publishDate} / ${pub1.data.effectiveDate}`)
 
@@ -314,7 +325,7 @@ async function main() {
   ok('归档 objectId 挂在本文件上（不是序号）', arcRows.every((a) => num(a.objectId) === A))
   ok('归档版本号 = 发布版本 V2', arcRows.some((a) => num(a.versionNo) === 2),
     arcRows.map((a) => a.versionNo).join(','))
-  ok('归档目录前缀为「作业文件」', arcRows.every((a) => (a.filePath || '').startsWith('作业文件/')),
+  ok('归档目录前缀为「文件管理」', arcRows.every((a) => (a.filePath || '').startsWith('文件管理/')),
     arcRows[0]?.filePath)
 
   // 生效日期早于发布日期应被拒
@@ -372,8 +383,8 @@ async function main() {
   // ---------------------------------------------------------------- S6-05 看板口径 / 岗位精确匹配 / 上传策略
   const dash0 = (await api('GET', '/doc/dashboard')).data || {}
   const byCat = dash0.byCategory || []
-  ok('S6 看板 byCategory 固定 3 类且顺序 GUIDE,RULE,EMERGENCY',
-    byCat.length === 3 && byCat.map((c) => c.code).join(',') === 'GUIDE,RULE,EMERGENCY',
+  ok('S6 看板 byCategory 含 GUIDE/RULE/EMERGENCY 三类',
+    ['GUIDE', 'RULE', 'EMERGENCY'].every((c) => byCat.some((x) => x.code === c)),
     byCat.map((c) => `${c.code}:${c.count}`).join(','))
   ok('S6 看板 byCategory 计数之和 = total',
     byCat.reduce((s, c) => s + num(c.count), 0) === num(dash0.total),
@@ -662,14 +673,282 @@ async function main() {
   const expAudit = auditRows.find((r) => r.action === 'export')
   ok('S7 导出审计存在（module=doc，action=export）', !!expAudit && expAudit.module === 'doc',
     `${expAudit?.action}/${expAudit?.targetType}`)
+
+  await folderAndCategoryChecks()
+}
+
+// ================================================================ 文件管理 1.3.21：自定义类别 / 文件夹 / 移动 / 图片预览
+
+async function folderAndCategoryChecks() {
+  // ---------------------------------------------------------------- 自定义类别
+  const CAT_NAME = `[SMK]安全制度-${stamp}`
+  const cCat = await api('POST', '/doc/categories', { name: CAT_NAME, sortNo: 50, remark: 'smoke' })
+  ok('新增自定义类别成功', cCat.code === 0, `${cCat.code} ${cCat.message}`)
+  const CAT_ID = num(cCat.data)
+  if (cCat.code === 0) createdCategories.push(CAT_ID)
+  const catsAll = (await api('GET', '/doc/categories?all=true')).data || []
+  const myCat = catsAll.find((c) => num(c.id) === CAT_ID) || {}
+  ok('自定义类别编码自动生成 CAT-%04d', /^CAT-\d{4}$/.test(myCat.code || ''), myCat.code)
+  const dupCat = await api('POST', '/doc/categories', { name: CAT_NAME })
+  ok('类别重名被拒（1009）', dupCat.code === 1009, `${dupCat.code} ${dupCat.message}`)
+
+  const cK = await api('POST', '/doc/files', {
+    fileNo: `ZY-SMK-${stamp}-K`, name: `[SMK] 自定义类别文件-${stamp}`, category: myCat.code
+  })
+  ok('用自定义类别新建文件成功', cK.code === 0, `${cK.code} ${cK.message}`)
+  const K = num(cK.data)
+  if (cK.code === 0) created.push(K)
+  const detK = (await api('GET', `/doc/files/${K}`)).data || {}
+  ok('详情类别名取自定义类别名', detK.categoryLabel === CAT_NAME, detK.categoryLabel)
+
+  const disCat = await api('PUT', `/doc/categories/${CAT_ID}`, { name: CAT_NAME, sortNo: 50, active: 0, remark: 'smoke' })
+  ok('停用类别成功', disCat.code === 0, disCat.message)
+  const metaDis = (await api('GET', '/doc/meta')).data || {}
+  ok('停用类别不出现在 meta 下拉', !(metaDis.categories || []).some((c) => c.value === myCat.code))
+  const cK2 = await api('POST', '/doc/files', { name: `[SMK] 停用类别-${stamp}`, category: myCat.code })
+  ok('停用类别新建文件被拒（1001）', cK2.code === 1001, `${cK2.code} ${cK2.message}`)
+  ok('停用后历史文件仍显示类别名', ((await api('GET', `/doc/files/${K}`)).data || {}).categoryLabel === CAT_NAME)
+  const enCat = await api('PUT', `/doc/categories/${CAT_ID}`, { name: CAT_NAME, sortNo: 50, active: 1, remark: 'smoke' })
+  ok('重新启用类别成功', enCat.code === 0)
+  ok('启用类别回到 meta 下拉', ((await api('GET', '/doc/meta')).data?.categories || []).some((c) => c.value === myCat.code))
+  const delUsedCat = await api('DELETE', `/doc/categories/${CAT_ID}`)
+  ok('被文件使用的类别禁删（1009）', delUsedCat.code === 1009, `${delUsedCat.code} ${delUsedCat.message}`)
+
+  const cCat2 = await api('POST', '/doc/categories', { name: `[SMK]临时类别-${stamp}` })
+  const CAT2 = num(cCat2.data)
+  if (cCat2.code === 0) createdCategories.push(CAT2)
+  await api('POST', '/system/manage-auth/logout')
+  const delCatNoPwd = await api('DELETE', `/doc/categories/${CAT2}`)
+  ok('删除类别需要管理密码（1002）', delCatNoPwd.code === 1002, `${delCatNoPwd.code} ${delCatNoPwd.message}`)
+  await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+  const delCat = await api('DELETE', `/doc/categories/${CAT2}`)
+  ok('删除未被引用类别成功', delCat.code === 0, delCat.message)
+  if (delCat.code === 0) {
+    const i = createdCategories.indexOf(CAT2)
+    if (i >= 0) createdCategories.splice(i, 1)
+  }
+
+  // ---------------------------------------------------------------- 文件夹树
+  const findNode = (list, id) => {
+    for (const n of list || []) {
+      if (String(n.id) === String(id)) return n
+      const s = findNode(n.children, id)
+      if (s) return s
+    }
+    return null
+  }
+  const mkFolder = async (name, parentId) => {
+    const r = await api('POST', '/doc/folders', { name, parentId })
+    if (r.code === 0) createdFolders.push(num(r.data))
+    return r
+  }
+  const tree0 = (await api('GET', '/doc/folders/tree')).data || {}
+  ok('文件夹树接口可用（allCount/rootCount/folders）',
+    Array.isArray(tree0.folders) && tree0.allCount !== undefined && tree0.rootCount !== undefined,
+    `all=${tree0.allCount} root=${tree0.rootCount}`)
+
+  const FN = `[SMK]目录-${stamp}`
+  const f1r = await mkFolder(FN, 0)
+  const F1 = num(f1r.data)
+  ok('新建根文件夹成功', f1r.code === 0, `${f1r.code} ${f1r.message}`)
+  const f1dup = await mkFolder(FN, 0)
+  ok('同级同名文件夹被拒（1009）', f1dup.code === 1009, `${f1dup.code} ${f1dup.message}`)
+  const f2r = await mkFolder('二级', F1); const F2 = num(f2r.data)
+  const f3r = await mkFolder('三级', F2); const F3 = num(f3r.data)
+  const f4r = await mkFolder('四级', F3); const F4 = num(f4r.data)
+  const f5r = await mkFolder('五级', F4); const F5 = num(f5r.data)
+  ok('连续建 5 级子文件夹成功', [f2r, f3r, f4r, f5r].every((r) => r.code === 0),
+    [f2r, f3r, f4r, f5r].map((r) => r.code).join('/'))
+  const f6r = await mkFolder('六级', F5)
+  ok('超过 5 级被拒（1001）', f6r.code === 1001, `${f6r.code} ${f6r.message}`)
+
+  const rnF1 = await api('PUT', `/doc/folders/${F1}`, { name: `${FN}-改`, sortNo: 5, remark: 'renamed' })
+  ok('重命名文件夹成功', rnF1.code === 0, rnF1.message)
+  const f1b = await mkFolder(`${FN}-2`, 0); const F1B = num(f1b.data)
+  const rnDup = await api('PUT', `/doc/folders/${F1B}`, { name: `${FN}-改` })
+  ok('重命名为同级同名被拒（1009）', rnDup.code === 1009, `${rnDup.code} ${rnDup.message}`)
+
+  const mvSelf = await api('PUT', `/doc/folders/${F1}/move`, { parentId: F1 })
+  ok('移动文件夹到自身被拒（1001）', mvSelf.code === 1001, `${mvSelf.code} ${mvSelf.message}`)
+  const mvDesc = await api('PUT', `/doc/folders/${F1}/move`, { parentId: F2 })
+  ok('移动文件夹到自己的子文件夹被拒（1001）', mvDesc.code === 1001, `${mvDesc.code} ${mvDesc.message}`)
+  const mvDeep = await api('PUT', `/doc/folders/${F1}/move`, { parentId: F1B })
+  ok('移动导致层级超过 5 级被拒（1001）', mvDeep.code === 1001, `${mvDeep.code} ${mvDeep.message}`)
+
+  const h1r = await mkFolder(`${FN}-H1`, 0); const H1 = num(h1r.data)
+  const h2r = await mkFolder(`${FN}-H2`, 0); const H2 = num(h2r.data)
+  const h3r = await mkFolder(`${FN}-H3`, H2); const H3 = num(h3r.data)
+  const mvH = await api('PUT', `/doc/folders/${H2}/move`, { parentId: H1 })
+  ok('移动文件夹到另一文件夹成功（子树随迁）', mvH.code === 0, mvH.message)
+  const treeMv = (await api('GET', '/doc/folders/tree')).data || {}
+  const h1Node = findNode(treeMv.folders, H1)
+  const h2Node = findNode(treeMv.folders, H2)
+  const h3Node = findNode(treeMv.folders, H3)
+  ok('移动后 H1 下含 H2，H2/H3 的 path 已重算',
+    !!h1Node && (h1Node.children || []).some((c) => String(c.id) === String(H2))
+    && String(h2Node?.path) === `${h1Node.path}/${H2}`
+    && String(h3Node?.path) === `${h1Node.path}/${H2}/${H3}`,
+    `H2.path=${h2Node?.path} H3.path=${h3Node?.path} H1.path=${h1Node?.path}`)
+  const mvBack = await api('PUT', `/doc/folders/${H2}/move`, { parentId: 0 })
+  ok('移动文件夹回根目录成功', mvBack.code === 0)
+  const treeBack = (await api('GET', '/doc/folders/tree')).data || {}
+  const h2Back = findNode(treeBack.folders, H2)
+  const h3Back = findNode(treeBack.folders, H3)
+  ok('回根后 path 还原（H2=id，H3=H2/H3）',
+    String(h2Back?.path) === String(H2) && String(h3Back?.path) === `${H2}/${H3}`,
+    `${h2Back?.path} / ${h3Back?.path}`)
+
+  // ---------------------------------------------------------------- 文件归属文件夹 + 筛选
+  const cF = await api('POST', '/doc/files', {
+    fileNo: `ZY-SMK-${stamp}-M1`, name: `[SMK] 文件夹文件M1-${stamp}`, category: 'GUIDE', folderId: F2
+  })
+  ok('新建文件指定文件夹成功', cF.code === 0, `${cF.code} ${cF.message}`)
+  const M1 = num(cF.data)
+  if (cF.code === 0) created.push(M1)
+  const dM1 = (await api('GET', `/doc/files/${M1}`)).data || {}
+  ok('详情 folderId/folderName/folderPath 正确',
+    num(dM1.folderId) === F2 && dM1.folderName === '二级' && dM1.folderPath === `${FN}-改 / 二级`,
+    `${dM1.folderId}/${dM1.folderName}/${dM1.folderPath}`)
+
+  const cM2 = await api('POST', '/doc/files', {
+    fileNo: `ZY-SMK-${stamp}-M2`, name: `[SMK] 根目录文件M2-${stamp}`, category: 'GUIDE'
+  })
+  const M2 = num(cM2.data)
+  if (cM2.code === 0) created.push(M2)
+  const dM2 = (await api('GET', `/doc/files/${M2}`)).data || {}
+  ok('不传 folderId 新建文件默认挂根目录（folderId=0）',
+    cM2.code === 0 && num(dM2.folderId) === 0 && !dM2.folderPath,
+    `folderId=${dM2.folderId} path=${dM2.folderPath}`)
+  const badFolder = await api('POST', '/doc/files', { name: '坏文件夹', category: 'GUIDE', folderId: 99999999 })
+  ok('指定不存在的文件夹被拒（1008）', badFolder.code === 1008, `${badFolder.code} ${badFolder.message}`)
+
+  const listF1Sub = await api('GET', `/doc/files?folderId=${F1}&includeSub=true&pageNum=1&pageSize=50`)
+  ok('folderId=F1 includeSub=true 命中子孙文件夹里的 M1',
+    listF1Sub.code === 0 && (listF1Sub.data.list || []).some((r) => num(r.id) === M1),
+    `total=${listF1Sub.data?.total}`)
+  const listF1Direct = await api('GET', `/doc/files?folderId=${F1}&includeSub=false&pageNum=1&pageSize=50`)
+  ok('folderId=F1 includeSub=false 不含 F2 下的 M1',
+    listF1Direct.code === 0 && !(listF1Direct.data.list || []).some((r) => num(r.id) === M1))
+  const listF2 = await api('GET', `/doc/files?folderId=${F2}&pageNum=1&pageSize=50`)
+  ok('folderId=F2 命中 M1 且列表带 folderName/folderPath',
+    (listF2.data.list || []).some((r) => num(r.id) === M1 && r.folderName === '二级'
+      && r.folderPath === `${FN}-改 / 二级`))
+  const listRootM2 = await api('GET', `/doc/files?folderId=0&keyword=${encodeURIComponent('[SMK] 根目录文件M2')}&pageNum=1&pageSize=20`)
+  ok('folderId=0 命中根目录的 M2', num(listRootM2.data?.total) >= 1 && (listRootM2.data.list || []).some((r) => num(r.id) === M2),
+    `total=${listRootM2.data?.total}`)
+  const listRootM1 = await api('GET', `/doc/files?folderId=0&keyword=${encodeURIComponent('[SMK] 文件夹文件M1')}&pageNum=1&pageSize=20`)
+  ok('folderId=0 不命中子文件夹里的 M1', num(listRootM1.data?.total) === 0, `total=${listRootM1.data?.total}`)
+
+  const treeC = (await api('GET', '/doc/folders/tree')).data || {}
+  const f2Node = findNode(treeC.folders, F2)
+  const f1Node2 = findNode(treeC.folders, F1)
+  ok('文件夹树计数：F2 直系 1、含子树 1；F1 含子树 1；根目录 ≥1',
+    num(f2Node?.fileCount) === 1 && num(f2Node?.totalCount) === 1
+    && num(f1Node2?.totalCount) === 1 && num(treeC.rootCount) >= 1,
+    `F2=${f2Node?.fileCount}/${f2Node?.totalCount} F1=${f1Node2?.totalCount} root=${treeC.rootCount}`)
+
+  // ---------------------------------------------------------------- 文件名搜索（原始文件名 + 通配符字面匹配）
+  const cS = await api('POST', '/doc/files', {
+    fileNo: `ZY-SMK-${stamp}-S`, name: `[SMK] 搜索源文件-${stamp}`, category: 'GUIDE'
+  })
+  const SF = num(cS.data)
+  if (cS.code === 0) created.push(SF)
+  const vS = await api('POST', `/doc/files/${SF}/versions`, form(PDF, `独特文件名-${stamp}.pdf`, '搜索测试'))
+  ok('上传带独特原始文件名的版本', cS.code === 0 && vS.code === 0, `${cS.code}/${vS.code}`)
+  const searchVer = await api('GET', `/doc/files?keyword=${encodeURIComponent(`独特文件名-${stamp}`)}&pageNum=1&pageSize=20`)
+  ok('按原始文件名（ver_name）搜索命中 SF',
+    num(searchVer.data?.total) >= 1 && (searchVer.data.list || []).some((r) => num(r.id) === SF),
+    `total=${searchVer.data?.total}`)
+  const searchPct = await api('GET', `/doc/files?keyword=${encodeURIComponent('%')}&pageNum=1&pageSize=20`)
+  ok('关键字 % 按字面匹配（不报错、不全量返回）',
+    searchPct.code === 0 && num(searchPct.data?.total) === 0, `total=${searchPct.data?.total}`)
+  const searchEsc = await api('GET', `/doc/files?keyword=${encodeURIComponent('_')}&pageNum=1&pageSize=20`)
+  ok('关键字 _ 按字面匹配（不报错、不全量返回）', searchEsc.code === 0 && num(searchEsc.data?.total) === 0,
+    `total=${searchEsc.data?.total}`)
+
+  // ---------------------------------------------------------------- 移动文件
+  const mvFiles = await api('POST', '/doc/files/move', { ids: [String(M1), String(SF)], folderId: F3 })
+  ok('批量移动文件到 F3 成功（moved=2）',
+    mvFiles.code === 0 && num(mvFiles.data?.moved) === 2, `${mvFiles.code} ${short(mvFiles.data)}`)
+  const dM1b = (await api('GET', `/doc/files/${M1}`)).data || {}
+  const dSFb = (await api('GET', `/doc/files/${SF}`)).data || {}
+  ok('移动后归属 F3 且 folderPath 为三级路径',
+    num(dM1b.folderId) === F3 && dM1b.folderPath === `${FN}-改 / 二级 / 三级` && num(dSFb.folderId) === F3,
+    `${dM1b.folderPath} / ${dSFb.folderPath}`)
+  const dlAfterMove = await raw('GET', `/doc/files/${SF}/versions/${num(vS.data.id)}/file`)
+  ok('移动后文件仍可下载（版本与磁盘路径不变）', dlAfterMove.status === 200 && dlAfterMove.buf.equals(PDF))
+  const mvToRoot = await api('POST', '/doc/files/move', { ids: [String(M1)], folderId: 0 })
+  ok('移动文件回根目录成功',
+    mvToRoot.code === 0 && num(((await api('GET', `/doc/files/${M1}`)).data || {}).folderId) === 0)
+  const mvEmpty = await api('POST', '/doc/files/move', { ids: [], folderId: F2 })
+  ok('移动空列表被拒（1001）', mvEmpty.code === 1001, `${mvEmpty.code} ${mvEmpty.message}`)
+  const mvBadTarget = await api('POST', '/doc/files/move', { ids: [String(M1)], folderId: 99999999 })
+  ok('移动到不存在的文件夹被拒（1008）', mvBadTarget.code === 1008, `${mvBadTarget.code} ${mvBadTarget.message}`)
+  const mvBadId = await api('POST', '/doc/files/move', { ids: ['99999999'], folderId: F2 })
+  ok('移动不存在的文件被拒（1008）', mvBadId.code === 1008, `${mvBadId.code} ${mvBadId.message}`)
+  const mvPartial = await api('POST', '/doc/files/move', { ids: [String(M1), '99999999'], folderId: F2 })
+  ok('批量含不存在文件整批被拒（1008）', mvPartial.code === 1008, `${mvPartial.code} ${mvPartial.message}`)
+  ok('被拒的批量移动未改动 M1 归属',
+    num(((await api('GET', `/doc/files/${M1}`)).data || {}).folderId) === 0)
+
+  // ---------------------------------------------------------------- 删除文件夹
+  const delF1 = await api('DELETE', `/doc/folders/${F1}`)
+  ok('删除有子文件夹/文件的文件夹被拒（1009）', delF1.code === 1009, `${delF1.code} ${delF1.message}`)
+  await api('POST', '/doc/files/move', { ids: [String(SF)], folderId: 0 })
+  const delH1 = await api('DELETE', `/doc/folders/${H1}`)
+  ok('删除空文件夹成功', delH1.code === 0, delH1.message)
+  const delH1Again = await api('DELETE', `/doc/folders/${H1}`)
+  ok('重复删除文件夹返回不存在（1008）', delH1Again.code === 1008, `${delH1Again.code} ${delH1Again.message}`)
+  await api('POST', '/system/manage-auth/logout')
+  const delFNoPwd = await api('DELETE', `/doc/folders/${H2}`)
+  ok('删除文件夹需要管理密码（1002）', delFNoPwd.code === 1002, `${delFNoPwd.code} ${delFNoPwd.message}`)
+  await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+
+  // ---------------------------------------------------------------- 图片预览（需求 4）
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+  const vImg = await api('POST', `/doc/files/${SF}/versions`, form(PNG, '现场照片.png', '图片预览'))
+  ok('上传 PNG 图片版本成功', vImg.code === 0, `${vImg.code} ${vImg.message}`)
+  const prevImg = await raw('GET', `/doc/files/${SF}/versions/${num(vImg.data.id)}/preview`)
+  ok('图片预览 200 且 Content-Type 为 image/png、内容一致',
+    prevImg.status === 200 && (prevImg.headers.get('content-type') || '').includes('image/png')
+    && prevImg.buf.equals(PNG),
+    `${prevImg.status} ${prevImg.headers.get('content-type')}`)
+
+  // ---------------------------------------------------------------- 新增审计动作
+  const auditRes2 = await api('GET', '/system/audit-logs?module=doc&page=1&size=1000')
+  const acts2 = new Set((auditRes2.data?.list || []).map((r) => r.action))
+  const newActs = ['move', 'folder_create', 'folder_update', 'folder_move', 'folder_delete',
+    'category_create', 'category_update', 'category_delete']
+  const missNew = newActs.filter((a) => !acts2.has(a))
+  ok('审计动作覆盖 文件移动/文件夹/类别 增改删移动', missNew.length === 0,
+    `missing=${missNew.join(',')} have=${[...acts2].sort().join(',')}`)
 }
 
 function cleanup() {
-  // 兜底：出错时把已建的文件删掉，避免污染演示库
+  // 兜底：出错时把已建的文件/文件夹/类别删掉，避免污染演示库（文件夹按创建逆序删，子先于父）
   return (async () => {
     for (const id of created) {
       try {
         await api('DELETE', `/doc/files/${id}`)
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    try {
+      await api('POST', '/system/manage-auth/verify', { password: MANAGE_PWD })
+    } catch (e) {
+      /* ignore */
+    }
+    for (const id of createdFolders.slice().reverse()) {
+      try {
+        await api('DELETE', `/doc/folders/${id}`)
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    for (const id of createdCategories.slice()) {
+      try {
+        await api('DELETE', `/doc/categories/${id}`)
       } catch (e) {
         /* ignore */
       }

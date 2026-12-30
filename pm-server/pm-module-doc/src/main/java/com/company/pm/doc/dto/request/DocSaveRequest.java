@@ -15,9 +15,12 @@ public class DocSaveRequest {
     @Size(max = 200, message = "文件名称最多 200 字")
     private String name;
 
-    /** GUIDE / RULE / EMERGENCY */
+    /** 类别编码（doc_category.code，须存在且启用） */
     @NotBlank(message = "请选择文件类别")
     private String category;
+
+    /** 所属文件夹 id：新建不传按 0（根目录）；编辑不传则保持原文件夹，传 0 移到根目录 */
+    private Long folderId;
 
     @Size(max = 200, message = "适用岗位最多 200 字")
     private String applyPost;
