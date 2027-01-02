@@ -86,6 +86,7 @@ const modules = [
   { label: '工程施工', value: 'project' },
   { label: '排班管理', value: 'schedule' },
   { label: '文件管理', value: 'doc' },
+  { label: '能源管理', value: 'energy' },
   { label: '系统管理', value: 'system' }
 ]
 

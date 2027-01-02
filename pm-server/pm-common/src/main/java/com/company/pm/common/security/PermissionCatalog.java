@@ -281,6 +281,13 @@ public final class PermissionCatalog {
                 s("files", "文件库", PermissionAction.VIEW, PermissionAction.WRITE,
                         PermissionAction.DELETE, PermissionAction.EXPORT)
         ));
+        list.add(m("energy", "能源管理",
+                s("records", "月度能耗", PermissionAction.VIEW, PermissionAction.WRITE,
+                        PermissionAction.DELETE, PermissionAction.EXPORT, PermissionAction.IMPORT),
+                s("budgets", "能源预算", PermissionAction.VIEW, PermissionAction.WRITE,
+                        PermissionAction.DELETE, PermissionAction.EXPORT),
+                s("analysis", "能源分析", PermissionAction.VIEW, PermissionAction.EXPORT)
+        ));
         list.add(m("inventory", "库存管理",
                 s("materials", "物料档案", PermissionAction.VIEW, PermissionAction.WRITE,
                         PermissionAction.DELETE, PermissionAction.EXPORT, PermissionAction.IMPORT),

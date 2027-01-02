@@ -32,6 +32,7 @@
         <module>pm-module-task</module>
         <module>pm-module-supplier</module>
         <module>pm-module-inspection</module>
+        <module>pm-module-energy</module>
         <module>pm-boot</module>
     </modules>
 
@@ -110,6 +111,11 @@
             <dependency>
                 <groupId>com.company.pm</groupId>
                 <artifactId>pm-module-inspection</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.company.pm</groupId>
+                <artifactId>pm-module-energy</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

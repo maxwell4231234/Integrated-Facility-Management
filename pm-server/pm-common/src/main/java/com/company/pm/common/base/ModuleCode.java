@@ -17,6 +17,7 @@ public enum ModuleCode {
     TASK("task", "tsk_", 11000, "工程任务管理"),
     SUPPLIER("supplier", "sup_", 12000, "供应商管理"),
     INSPECTION("inspection", "ins_", 13000, "点检管理"),
+    ENERGY("energy", "enm_", 14000, "能源管理"),
     SYSTEM("system", "sys_", 8000, "系统管理");
 
     private final String code;

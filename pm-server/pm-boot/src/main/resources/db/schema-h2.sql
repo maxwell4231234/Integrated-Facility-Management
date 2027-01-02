@@ -2202,3 +2202,42 @@ CREATE INDEX IF NOT EXISTS idx_ins_issue_log ON ins_issue_log (issue_id, created
 ALTER TABLE eqp_asset ADD COLUMN IF NOT EXISTS keeper_id BIGINT;
 ALTER TABLE eqp_asset ADD COLUMN IF NOT EXISTS qr_ver INT NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS idx_eqp_asset_keeper ON eqp_asset (keeper_id);
+
+-- ---------------------------- 能源管理 enm_ ----------------------------
+-- 月度能耗记录：每（年、月、能源类型）一条公司级汇总；费用 = ROUND(用量×单价,2) 由后端落库
+CREATE TABLE IF NOT EXISTS enm_record (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    year        INT           NOT NULL,
+    month       TINYINT       NOT NULL,
+    energy_type VARCHAR(16)   NOT NULL,
+    consumption DECIMAL(18,3) NOT NULL DEFAULT 0,
+    unit_price  DECIMAL(18,4) NOT NULL DEFAULT 0,
+    amount      DECIMAL(18,2) NOT NULL DEFAULT 0,
+    remark      VARCHAR(500),
+    created_by  BIGINT,
+    created_at  DATETIME,
+    updated_by  BIGINT,
+    updated_at  DATETIME,
+    deleted     TINYINT DEFAULT 0,
+    version     INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_enm_record_ym ON enm_record (year, month);
+CREATE INDEX IF NOT EXISTS idx_enm_record_type ON enm_record (energy_type);
+
+-- 能源费用预算：每（年、月、能源类型）一条；年预算 = 12 个月之和，0/无记录 = 未编
+CREATE TABLE IF NOT EXISTS enm_budget (
+    id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    year        INT           NOT NULL,
+    month       TINYINT       NOT NULL,
+    energy_type VARCHAR(16)   NOT NULL,
+    amount      DECIMAL(18,2) NOT NULL DEFAULT 0,
+    remark      VARCHAR(500),
+    created_by  BIGINT,
+    created_at  DATETIME,
+    updated_by  BIGINT,
+    updated_at  DATETIME,
+    deleted     TINYINT DEFAULT 0,
+    version     INT     DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_enm_budget_ym ON enm_budget (year, month);
+CREATE INDEX IF NOT EXISTS idx_enm_budget_type ON enm_budget (energy_type);

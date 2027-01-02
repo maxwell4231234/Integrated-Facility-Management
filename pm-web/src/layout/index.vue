@@ -148,6 +148,19 @@
           <el-menu-item v-if="can('inventory.warehouses', 'view')" index="/inventory/base">基础资料</el-menu-item>
         </el-sub-menu>
 
+        <el-sub-menu
+          v-if="anyCan(['energy.analysis', 'view'], ['energy.records', 'view'], ['energy.budgets', 'view'])"
+          index="energy"
+        >
+          <template #title>
+            <el-icon><TrendCharts /></el-icon>
+            <span>能源管理</span>
+          </template>
+          <el-menu-item v-if="can('energy.analysis', 'view')" index="/energy/dashboard">能源看板</el-menu-item>
+          <el-menu-item v-if="can('energy.records', 'view')" index="/energy/records">月度能耗</el-menu-item>
+          <el-menu-item v-if="can('energy.budgets', 'view')" index="/energy/budgets">预算管理</el-menu-item>
+        </el-sub-menu>
+
         <el-menu-item v-for="m in plannedModules" :key="m.code" :index="`/placeholder/${m.code}`">
           <el-icon><component :is="m.icon" /></el-icon>
           <span>{{ m.label }}</span>
@@ -261,7 +274,8 @@ const openeds = route.path.startsWith('/system')
           : route.path.startsWith('/inventory') ? ['inventory']
           : route.path.startsWith('/project') ? ['project']
           : route.path.startsWith('/task') ? ['task']
-            : route.path.startsWith('/inspection') ? ['inspection'] : []
+            : route.path.startsWith('/inspection') ? ['inspection']
+              : route.path.startsWith('/energy') ? ['energy'] : []
 
 const can = (module, action) => userStore.hasPerm(module, action)
 

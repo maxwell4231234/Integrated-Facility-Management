@@ -346,6 +346,15 @@ const modules = [
     color: 'linear-gradient(135deg,#f39c12,#c8771f)',
     enabled: true,
     path: '/inventory/dashboard'
+  },
+  {
+    code: 'energy',
+    label: '能源管理',
+    desc: '水电燃气燃油月度能耗 → 费用预算 → 看板分析（达成率 / 环比 / 同比）',
+    icon: 'TrendCharts',
+    color: 'linear-gradient(135deg,#0ea5e9,#0369a1)',
+    enabled: true,
+    path: '/energy/dashboard'
   }
 ]
 

@@ -266,6 +266,24 @@ const routes = [
         meta: { title: '仓库基础资料', module: 'inventory', action: 'view' }
       },
       {
+        path: 'energy/dashboard',
+        name: 'energy-dashboard',
+        component: () => import('@/views/energy/dashboard.vue'),
+        meta: { title: '能源看板', module: 'energy.analysis', action: 'view' }
+      },
+      {
+        path: 'energy/records',
+        name: 'energy-records',
+        component: () => import('@/views/energy/records.vue'),
+        meta: { title: '月度能耗', module: 'energy.records', action: 'view' }
+      },
+      {
+        path: 'energy/budgets',
+        name: 'energy-budgets',
+        component: () => import('@/views/energy/budgets.vue'),
+        meta: { title: '预算管理', module: 'energy.budgets', action: 'view' }
+      },
+      {
         path: 'system/users',
         name: 'users',
         component: () => import('@/views/system/user/index.vue'),
